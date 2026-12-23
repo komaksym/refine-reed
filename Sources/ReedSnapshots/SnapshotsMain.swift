@@ -1,0 +1,513 @@
+import AppKit
+import Foundation
+import ReedCore
+import ReedKit
+import SwiftUI
+
+@main
+struct ReedSnapshotsMain {
+    static func main() async throws {
+        let outputPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "artifacts/verification"
+        let outputURL = URL(fileURLWithPath: outputPath, isDirectory: true)
+        try await MainActor.run {
+            try ReedSnapshotRenderer.renderAll(to: outputURL)
+        }
+    }
+}
+
+private final class SnapshotLaunchAtLogin: LaunchAtLoginControlling {
+    var isEnabled: Bool
+    var statusDescription: String { isEnabled ? "On" : "Off" }
+
+    init(enabled: Bool) {
+        isEnabled = enabled
+    }
+
+    func setEnabled(_ enabled: Bool) throws {
+        isEnabled = enabled
+    }
+}
+
+private final class SnapshotConfigStore: ConfigStore {
+    var config: AppConfig
+
+    init(config: AppConfig) {
+        self.config = config
+    }
+
+    func load() -> AppConfig { config }
+    func save(_ config: AppConfig) { self.config = config }
+}
+
+private final class SnapshotSecretStore: SecretStore {
+    var key: String?
+
+    init(key: String?) {
+        self.key = key
+    }
+
+    func readAPIKey() throws -> String? { key }
+    func writeAPIKey(_ key: String) throws { self.key = key }
+    func deleteAPIKey() throws { key = nil }
+}
+
+@MainActor
+private final class SnapshotSurface: TextEditingSurface {
+    func currentSnapshot() -> FieldSnapshot? { nil }
+    func replaceText(with newText: String, selection: NSRange) -> Bool { false }
+}
+
+private struct SnapshotClient: SuggestionCompleting {
+    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload? {
+        nil
+    }
+}
+
+private final class SnapshotWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+enum SnapshotError: Error {
+    case bitmapFailed
+    case pngFailed
+}
+
+@MainActor
+enum ReedSnapshotRenderer {
+    private static let calendar = fixedCalendar()
+
+    private static func fixedCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Warsaw") ?? TimeZone(secondsFromGMT: 3600)!
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
+    private static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = hour
+        components.minute = minute
+        components.second = 0
+        return calendar.date(from: components)!
+    }
+
+    static func renderAll(to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let now = date(2026, 12, 23, 12, 0)
+        let store = try HistoryStore(path: ":memory:")
+
+        let seeds: [(Date, String, String, MistakeCategory, String)] = [
+            (
+                date(2026, 12, 17, 9, 15),
+                "Lubie kawe.",
+                "Lubię kawę.",
+                .spelling,
+                "Added the missing diacritics in „Lubię” and „kawę”."
+            ),
+            (
+                date(2026, 12, 17, 14, 30),
+                "Dzień dobry , jak się masz ?",
+                "Dzień dobry, jak się masz?",
+                .punctuation,
+                "Removed spaces before punctuation and kept the comma."
+            ),
+            (
+                date(2026, 12, 18, 8, 40),
+                "Wczoraj poszłem do sklepu po chleb.",
+                "Wczoraj poszedłem do sklepu po chleb.",
+                .inflection,
+                "The first-person past form of „pójść” is „poszedłem”."
+            ),
+            (
+                date(2026, 12, 18, 16, 5),
+                "Zrób review tego PR przed merge.",
+                "Zrób przegląd tego PR przed scaleniem.",
+                .loanword,
+                "Replaced English insertions „review” and „merge” with natural Polish terms."
+            ),
+            (
+                date(2026, 12, 19, 11, 20),
+                "To jest bardzo dobre rozwiązanie.",
+                "To jest świetne rozwiązanie.",
+                .style,
+                "Tightened „bardzo dobre” into the more direct „świetne”."
+            ),
+            (
+                date(2026, 12, 20, 10, 10),
+                "Wczoraj poszłem do sklepu po chleb.",
+                "Wczoraj poszedłem do sklepu po chleb.",
+                .inflection,
+                "The first-person past form of „pójść” is „poszedłem”."
+            ),
+            (
+                date(2026, 12, 20, 18, 45),
+                "Dziś kota widziałem w ogrodzie.",
+                "Dziś widziałem kota w ogrodzie.",
+                .syntax,
+                "Moved „widziałem” before its object for natural Polish word order."
+            ),
+            (
+                date(2026, 12, 21, 9, 5),
+                "Lubie kawe.",
+                "Lubię kawę.",
+                .spelling,
+                "Added the missing diacritics in „Lubię” and „kawę”."
+            ),
+            (
+                date(2026, 12, 21, 13, 15),
+                "Proszę zrobić review tego PR.",
+                "Proszę zrobić przegląd tego PR.",
+                .loanword,
+                "Replaced the English insertion „review” with „przegląd”."
+            ),
+            (
+                date(2026, 12, 22, 8, 50),
+                "Lubie kawe.",
+                "Lubię kawę.",
+                .spelling,
+                "Added the missing diacritics in „Lubię” and „kawę”."
+            ),
+            (
+                date(2026, 12, 22, 15, 40),
+                "Wczoraj poszłem do sklepu po chleb.",
+                "Wczoraj poszedłem do sklepu po chleb.",
+                .inflection,
+                "The first-person past form of „pójść” is „poszedłem”."
+            ),
+            (
+                date(2026, 12, 23, 9, 30),
+                "Dzień dobry , jak się masz ?",
+                "Dzień dobry, jak się masz?",
+                .punctuation,
+                "Removed spaces before punctuation and kept the comma."
+            ),
+            (
+                date(2026, 12, 12, 10, 0),
+                "Stare zdanie",
+                "Stare zdanie.",
+                .punctuation,
+                "Added the missing closing period."
+            ),
+        ]
+
+        for (timestamp, original, suggestion, category, explanation) in seeds {
+            try store.recordAccepted(
+                original: original,
+                suggestion: suggestion,
+                explanation: explanation,
+                category: category,
+                edits: TextDiff.edits(original: original, suggestion: suggestion),
+                appBundleID: "com.apple.TextEdit",
+                at: timestamp
+            )
+        }
+
+        let scheduledDate = date(2026, 12, 20, 19, 5)
+        let scheduledReport = CoachingReportGenerator.generate(
+            corrections: try store.fetchCorrections(range: .allTime, now: scheduledDate, calendar: calendar),
+            generatedAt: scheduledDate,
+            trigger: .scheduled,
+            calendar: calendar
+        )
+        _ = try store.saveReport(scheduledReport)
+        let onDemandReport = CoachingReportGenerator.generate(
+            corrections: try store.fetchCorrections(range: .allTime, now: now, calendar: calendar),
+            generatedAt: now,
+            trigger: .onDemand,
+            calendar: calendar
+        )
+        _ = try store.saveReport(onDemandReport)
+
+        let config = AppConfig(
+            modelID: "google/gemma-4-26b-a4b-it",
+            promptOverride: "Prefer concise, neutral Polish. Keep product names and job titles unchanged.",
+            excludedBundleIDs: ExclusionPolicy.defaultExcludedBundleIDs,
+            launchAtLogin: true
+        )
+        let configStore = SnapshotConfigStore(config: config)
+        let secretStore = SnapshotSecretStore(key: "fixture-key-not-real")
+        let coordinator = SuggestionCoordinator(
+            client: SnapshotClient(),
+            configProvider: { configStore.load() },
+            apiKeyProvider: { try secretStore.readAPIKey() },
+            surface: SnapshotSurface(),
+            history: store,
+            now: { now },
+            debounceNanoseconds: 1_000_000_000
+        )
+        let model = AppModel(
+            historyStore: store,
+            configStore: configStore,
+            secretStore: secretStore,
+            coordinator: coordinator,
+            launchAtLoginController: SnapshotLaunchAtLogin(enabled: true),
+            calendar: calendar,
+            now: { now },
+            accessibilityProvider: { true }
+        )
+        model.refreshAll()
+
+        let windowSize = CGSize(width: 800, height: 735)
+
+        model.openSection(.insights)
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("insights.png")
+        )
+
+        model.openSection(.coaching)
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("coaching.png")
+        )
+
+        model.openSection(.settings)
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("settings.png")
+        )
+
+        model.openSection(.insights)
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("insights-light.png")
+        )
+
+        let collapsedSuggestion = Suggestion(
+            original: "Lubie kawe.",
+            suggested: "Lubię kawę.",
+            explanation: "Added the missing diacritics in „Lubię” and „kawę”.",
+            category: .spelling,
+            edits: TextDiff.edits(original: "Lubie kawe.", suggestion: "Lubię kawę."),
+            selection: NSRange(location: 11, length: 0),
+            revision: 1
+        )
+        let collapsed = SuggestionCardBuilder.build(
+            suggestion: collapsedSuggestion,
+            enabledEditIDs: Set(collapsedSuggestion.edits.map(\.id)),
+            showWhy: false
+        )
+        try render(
+            CardScenarioView(presentation: collapsed, cardTopOffset: 150, editorTopOffset: 336),
+            size: CGSize(width: 860, height: 600),
+            scheme: .light,
+            opaque: false,
+            to: directory.appendingPathComponent("card.png")
+        )
+
+        let explainedSuggestion = Suggestion(
+            original: "Zrób review tego PR przed merge.",
+            suggested: "Zrób przegląd tego PR przed scaleniem.",
+            explanation:
+                "„Review” is an English insertion; „przegląd” is the natural Polish term.\n„Merge” is replaced by „scalenie” in neutral Polish.",
+            category: .loanword,
+            edits: TextDiff.edits(
+                original: "Zrób review tego PR przed merge.",
+                suggestion: "Zrób przegląd tego PR przed scaleniem."
+            ),
+            selection: NSRange(location: 32, length: 0),
+            revision: 2
+        )
+        let explained = SuggestionCardBuilder.build(
+            suggestion: explainedSuggestion,
+            enabledEditIDs: Set(explainedSuggestion.edits.map(\.id)),
+            showWhy: true
+        )
+        try render(
+            CardScenarioView(presentation: explained, cardTopOffset: 84, editorTopOffset: 340),
+            size: CGSize(width: 860, height: 600),
+            scheme: .light,
+            opaque: false,
+            to: directory.appendingPathComponent("card-why.png")
+        )
+
+        let summary = """
+            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-why.png
+            Window: 800x735pt · Sidebar: 220pt · Model: \(config.modelID)
+            """
+        try summary.write(
+            to: directory.appendingPathComponent("snapshots.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+    }
+
+    private static func render<V: View>(
+        _ view: V,
+        size: CGSize,
+        scheme: ColorScheme,
+        opaque: Bool,
+        to url: URL
+    ) throws {
+        let root =
+            view
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, scheme)
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+
+        let window = SnapshotWindow(
+            contentRect: NSRect(x: -30_000, y: -30_000, width: size.width, height: size.height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.backgroundColor =
+            opaque
+            ? (scheme == .dark ? NSColor(calibratedWhite: 0.11, alpha: 1) : NSColor(calibratedWhite: 0.95, alpha: 1))
+            : NSColor.clear
+        window.isOpaque = opaque
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        hosting.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        hosting.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+            window.orderOut(nil)
+            window.close()
+            throw SnapshotError.bitmapFailed
+        }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            window.orderOut(nil)
+            window.close()
+            throw SnapshotError.pngFailed
+        }
+        try png.write(to: url, options: .atomic)
+        window.orderOut(nil)
+        window.close()
+    }
+}
+
+private struct CardScenarioView: View {
+    let presentation: SuggestionCardPresentation
+    let cardTopOffset: CGFloat
+    let editorTopOffset: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.16, green: 0.38, blue: 0.55),
+                    Color(red: 0.29, green: 0.58, blue: 0.68),
+                    Color(red: 0.93, green: 0.62, blue: 0.43),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(Color.white.opacity(0.10))
+                .frame(width: 380, height: 380)
+                .offset(x: 520, y: -150)
+            Circle()
+                .fill(Color(red: 0.98, green: 0.72, blue: 0.48).opacity(0.55))
+                .frame(width: 340, height: 340)
+                .offset(x: -130, y: 280)
+
+            editorWindow
+                .offset(x: 145, y: editorTopOffset)
+
+            SuggestionCardView(
+                presentation: presentation,
+                onApply: {},
+                onDismiss: {},
+                onToggleWhy: {},
+                onToggleEdit: { _ in }
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.regularMaterial)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.black.opacity(0.12), lineWidth: 0.9)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: Color.black.opacity(0.26), radius: 22, x: 0, y: 12)
+            .offset(x: 150, y: cardTopOffset)
+            .environment(\.colorScheme, .light)
+        }
+        .frame(width: 860, height: 600)
+        .clipped()
+    }
+
+    private var editorWindow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(Color(red: 0.98, green: 0.45, blue: 0.42)).frame(width: 10, height: 10)
+                Circle().fill(Color(red: 0.98, green: 0.76, blue: 0.32)).frame(width: 10, height: 10)
+                Circle().fill(Color(red: 0.28, green: 0.80, blue: 0.45)).frame(width: 10, height: 10)
+                Spacer()
+                Text("List do Ani.md")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color(red: 0.38, green: 0.43, blue: 0.48))
+                Spacer()
+                Text("Polish")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color(red: 0.55, green: 0.60, blue: 0.65))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(Color(red: 0.93, green: 0.95, blue: 0.97))
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                editorText
+                    .font(.system(size: 15, weight: .regular))
+                    .lineSpacing(4)
+                Spacer()
+                Text("Always on · Accessibility field watcher · Tab applies, Esc dismisses")
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(Color(red: 0.50, green: 0.55, blue: 0.60))
+            }
+            .padding(18)
+        }
+        .frame(width: 520, height: 196)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.55), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 24, x: 0, y: 12)
+        .environment(\.colorScheme, .light)
+    }
+
+    private var editorText: Text {
+        let ink = Color(red: 0.10, green: 0.12, blue: 0.15)
+        let removed = Color(red: 0.71, green: 0.23, blue: 0.18)
+        return Text("Lubie ")
+            .foregroundColor(removed)
+            .underline(true, color: removed)
+            + Text("kawe")
+            .foregroundColor(removed)
+            .underline(true, color: removed)
+            + Text(".")
+            .foregroundColor(ink)
+    }
+}
