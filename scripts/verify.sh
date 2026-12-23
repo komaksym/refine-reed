@@ -64,61 +64,41 @@ fi
 cat "$ART/typecheck.log" "$ART/typecheck-tests.log" >> "$LOG"
 record "typecheck: passed (swift build + test targets, warnings as errors)"
 
-run_suite() {
+section "3/7 Swift tests (all compiled suites)"
+TESTS_LOG="$ART/tests.log"
+if ! swift test --skip-build > "$TESTS_LOG" 2>&1; then
+    cat "$TESTS_LOG" | tee -a "$LOG"
+    record "tests: FAILED (swift test --skip-build)"
+    exit 1
+fi
+cat "$TESTS_LOG" >> "$LOG"
+
+TEST_SUMMARY="$(grep -E 'Test run with' "$TESTS_LOG" | tail -1 || true)"
+TEST_COUNT="$(printf '%s' "$TEST_SUMMARY" | sed -nE 's/.*Test run with ([0-9]+) tests?.*/\1/p')"
+if [ -z "$TEST_COUNT" ] || [ "$TEST_COUNT" -eq 0 ]; then
+    say "Missing test summary or zero tests executed: ${TEST_SUMMARY:-<none>}"
+    record "tests: FAILED (no tests executed)"
+    exit 1
+fi
+record "tests: $TEST_SUMMARY"
+
+check_suite_passed() {
     local label="$1"
     local suite="$2"
-    local tmp="$ART/.last-test.log"
-    if ! swift test "${TEST_FLAGS[@]}" --filter "$suite" > "$tmp" 2>&1; then
-        cat "$tmp" | tee -a "$LOG"
-        record "$label: FAILED ($suite)"
+    local evidence
+    evidence="$(grep -F "Suite \"$suite\" passed" "$TESTS_LOG" | tail -1 || true)"
+    if [ -z "$evidence" ]; then
+        record "$label: FAILED ($suite did not run or did not pass)"
         exit 1
     fi
-    cat "$tmp" >> "$LOG"
-    local summary
-    summary="$(grep -E 'Test run with' "$tmp" | tail -1 || true)"
-    if [ -z "$summary" ]; then
-        summary="Test run passed ($suite)"
-    fi
-    echo "$suite|$summary"
-    rm -f "$tmp"
+    record "$label: $evidence"
 }
 
-section "3/7 Unit and integration suites"
-UNIT_SUITES=(
-    LanguageGateTests
-    WatcherStateMachineTests
-    TextDiffTests
-    MistakeCategoryTests
-    ExclusionPolicyTests
-    PromptBuilderTests
-    HistoryStoreTests
-    CoachingTests
-    SuggestionCoordinatorTests
-    AppModelTests
-    SuggestionCardPresentationTests
-)
-UNIT_TESTS=0
-UNIT_SUITE_COUNT=0
-for suite in "${UNIT_SUITES[@]}"; do
-    result="$(run_suite "unit/integration" "$suite")"
-    summary="${result#*|}"
-    count="$(printf '%s' "$summary" | sed -nE 's/.*Test run with ([0-9]+) tests?.*/\1/p')"
-    if [ -z "$count" ]; then count=0; fi
-    UNIT_TESTS=$((UNIT_TESTS + count))
-    UNIT_SUITE_COUNT=$((UNIT_SUITE_COUNT + 1))
-    say "  $suite: $summary"
-done
-record "unit/integration: $UNIT_TESTS tests across $UNIT_SUITE_COUNT suites passed"
-
 section "4/7 Mock HTTP OpenRouter contract"
-result="$(run_suite "mock HTTP" "OpenRouterHTTPTests")"
-summary="${result#*|}"
-record "mock HTTP: $summary"
+check_suite_passed "mock HTTP" "OpenRouter over mock HTTP"
 
 section "5/7 Native NSTextView end-to-end"
-result="$(run_suite "native NSTextView E2E" "NSTextViewE2ETests")"
-summary="${result#*|}"
-record "native NSTextView E2E: $summary"
+check_suite_passed "native NSTextView E2E" "NSTextView native E2E"
 
 section "6/7 Package and snapshots"
 if ! scripts/package.sh > "$ART/package.log" 2>&1; then
