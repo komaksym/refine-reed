@@ -222,6 +222,14 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             accessibilityProvider: { AccessibilityWatcher.isAccessibilityTrusted }
         )
         self.model = model
+        model.onStatusRefresh = { [weak self] in
+            guard let self else { return }
+            if let model = self.model {
+                self.statusAPIKeyPresent = model.hasAPIKey
+                self.statusKeychainError = false
+            }
+            self.statusController?.refresh()
+        }
         accessibilityTrusted = model.accessibilityTrusted
         statusAPIKeyPresent = model.hasAPIKey
         statusKeychainError = false

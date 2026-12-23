@@ -47,7 +47,7 @@ struct CoachingTests {
         #expect(report.trigger == .onDemand)
         #expect(report.totalAccepted == 3)
         #expect(report.periodEnd == now)
-        #expect(report.periodStart == makeDate(2026, 12, 16, 12))
+        #expect(report.periodStart == makeDate(2026, 12, 17, 0, 0))
         #expect(report.categoryCounts.first?.category == .inflection)
         #expect(report.count(for: .inflection) == 2)
         #expect(report.count(for: .loanword) == 1)
@@ -69,6 +69,34 @@ struct CoachingTests {
         #expect(inflectionExamples.first?.original == "Wczoraj poszłem do sklepu.")
         #expect(inflectionExamples.first?.suggestion == "Wczoraj poszedłem do sklepu.")
         #expect(report.examples(for: .punctuation).isEmpty)
+    }
+
+    @Test("Weekly report window is seven inclusive calendar days")
+    func weeklyWindowBoundary() {
+        let now = makeDate(2026, 12, 23, 12)
+        let corrections = [
+            correction(
+                "Stare zdanie", "Stare zdanie.", category: .punctuation,
+                at: makeDate(2026, 12, 16, 23, 59)),
+            correction(
+                "Pierwszy dzien", "Pierwszy dzień.", category: .spelling,
+                at: makeDate(2026, 12, 17, 0, 0)),
+            correction(
+                "Ostatnie zdanie", "Ostatnie zdanie.", category: .style,
+                at: makeDate(2026, 12, 23, 11, 59)),
+        ]
+        let report = CoachingReportGenerator.generate(
+            corrections: corrections,
+            generatedAt: now,
+            trigger: .onDemand,
+            calendar: calendar
+        )
+        #expect(report.periodStart == makeDate(2026, 12, 17, 0, 0))
+        #expect(report.periodEnd == now)
+        #expect(report.totalAccepted == 2)
+        #expect(report.count(for: .punctuation) == 0)
+        #expect(report.count(for: .spelling) == 1)
+        #expect(report.count(for: .style) == 1)
     }
 
     @Test("Empty week produces a direction-filled report")

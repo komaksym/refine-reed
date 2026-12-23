@@ -36,6 +36,9 @@ public final class AppModel: ObservableObject {
     public let secretStore: SecretStore
     public let coordinator: SuggestionCoordinator
 
+    /// Called after the API key state is saved or removed so the menu bar can refresh immediately.
+    public var onStatusRefresh: (() -> Void)?
+
     private let launchAtLoginController: LaunchAtLoginControlling
     private let calendar: Calendar
     private let nowProvider: () -> Date
@@ -49,9 +52,13 @@ public final class AppModel: ObservableObject {
     @Published public var corrections: [AcceptedCorrection] = []
     @Published public var stats: InsightStats = InsightStats(
         totalAccepted: 0,
+        sentencesChecked: 0,
+        wordsChecked: 0,
+        suggestionsDismissed: 0,
         categoryCounts: [],
         recurringEdits: [],
-        buckets: []
+        buckets: [],
+        checkedBuckets: []
     )
     @Published public var insightsError: String?
     @Published public var reports: [WeeklyCoachingReport] = []
@@ -143,9 +150,8 @@ public final class AppModel: ObservableObject {
         formatter.timeStyle = .none
         switch insightRange {
         case .last7Days, .last30Days:
-            let days = insightRange.days ?? 7
             let end = calendar.startOfDay(for: now)
-            let start = calendar.date(byAdding: .day, value: -(days - 1), to: end) ?? end
+            let start = insightRange.windowStart(now: now, calendar: calendar) ?? end
             return formatter.string(from: start, to: end)
         case .allTime:
             if let latest = corrections.first?.timestamp, let earliest = corrections.last?.timestamp {
@@ -376,6 +382,7 @@ public final class AppModel: ObservableObject {
             keyMessage = secretStoreMessage(error, fallback: "Could not save the key to Keychain.")
             keyMessageIsError = true
         }
+        onStatusRefresh?()
     }
 
     public func removeAPIKey() {
@@ -390,6 +397,7 @@ public final class AppModel: ObservableObject {
             keyMessage = secretStoreMessage(error, fallback: "Could not remove the key from Keychain.")
             keyMessageIsError = true
         }
+        onStatusRefresh?()
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {

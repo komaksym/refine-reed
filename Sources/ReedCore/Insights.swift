@@ -20,6 +20,49 @@ public enum InsightRange: String, CaseIterable, Codable, Equatable, Sendable {
         case .allTime: return nil
         }
     }
+
+    /// Start of the first calendar day included in a bounded range, inclusive of today.
+    public func windowStart(now: Date, calendar: Calendar = .current) -> Date? {
+        guard let days else { return nil }
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: -(days - 1), to: today)
+    }
+}
+
+public enum ActivityMetric: String, CaseIterable, Codable, Equatable, Sendable {
+    case sentencesChecked
+    case wordsChecked
+    case suggestionsDismissed
+}
+
+public struct ActivityEvent: Equatable, Sendable {
+    public let timestamp: Date
+    public let metric: ActivityMetric
+    public let count: Int
+
+    public init(timestamp: Date, metric: ActivityMetric, count: Int = 1) {
+        self.timestamp = timestamp
+        self.metric = metric
+        self.count = count
+    }
+}
+
+public enum WordCounter {
+    public static func count(in text: String) -> Int {
+        var count = 0
+        var inWord = false
+        for character in text {
+            if character.isLetter || character.isNumber {
+                if !inWord {
+                    count += 1
+                    inWord = true
+                }
+            } else {
+                inWord = false
+            }
+        }
+        return count
+    }
 }
 
 public struct InsightBucket: Equatable, Sendable {
@@ -58,20 +101,32 @@ public struct RecurringEdit: Codable, Equatable, Sendable, Identifiable {
 
 public struct InsightStats: Equatable, Sendable {
     public let totalAccepted: Int
+    public let sentencesChecked: Int
+    public let wordsChecked: Int
+    public let suggestionsDismissed: Int
     public let categoryCounts: [CategoryCount]
     public let recurringEdits: [RecurringEdit]
     public let buckets: [InsightBucket]
+    public let checkedBuckets: [InsightBucket]
 
     public init(
         totalAccepted: Int,
+        sentencesChecked: Int = 0,
+        wordsChecked: Int = 0,
+        suggestionsDismissed: Int = 0,
         categoryCounts: [CategoryCount],
         recurringEdits: [RecurringEdit],
-        buckets: [InsightBucket]
+        buckets: [InsightBucket],
+        checkedBuckets: [InsightBucket] = []
     ) {
         self.totalAccepted = totalAccepted
+        self.sentencesChecked = sentencesChecked
+        self.wordsChecked = wordsChecked
+        self.suggestionsDismissed = suggestionsDismissed
         self.categoryCounts = categoryCounts
         self.recurringEdits = recurringEdits
         self.buckets = buckets
+        self.checkedBuckets = checkedBuckets
     }
 
     public func count(for category: MistakeCategory) -> Int {
@@ -82,6 +137,22 @@ public struct InsightStats: Equatable, Sendable {
 public enum InsightsCalculator {
     public static func stats(
         corrections: [AcceptedCorrection],
+        range: InsightRange,
+        now: Date,
+        calendar: Calendar = .current
+    ) -> InsightStats {
+        stats(
+            corrections: corrections,
+            activity: [],
+            range: range,
+            now: now,
+            calendar: calendar
+        )
+    }
+
+    public static func stats(
+        corrections: [AcceptedCorrection],
+        activity: [ActivityEvent],
         range: InsightRange,
         now: Date,
         calendar: Calendar = .current
@@ -98,13 +169,34 @@ public enum InsightsCalculator {
                 return orderIndex(lhs.category) < orderIndex(rhs.category)
             }
 
+        var sentencesChecked = 0
+        var wordsChecked = 0
+        var suggestionsDismissed = 0
+        for event in activity {
+            switch event.metric {
+            case .sentencesChecked: sentencesChecked += event.count
+            case .wordsChecked: wordsChecked += event.count
+            case .suggestionsDismissed: suggestionsDismissed += event.count
+            }
+        }
+
         let recurring = recurringEdits(from: corrections)
-        let buckets = makeBuckets(corrections: corrections, range: range, now: now, calendar: calendar)
+        let (buckets, checkedBuckets) = makeBuckets(
+            corrections: corrections,
+            activity: activity,
+            range: range,
+            now: now,
+            calendar: calendar
+        )
         return InsightStats(
             totalAccepted: corrections.count,
+            sentencesChecked: sentencesChecked,
+            wordsChecked: wordsChecked,
+            suggestionsDismissed: suggestionsDismissed,
             categoryCounts: categoryCounts,
             recurringEdits: recurring,
-            buckets: buckets
+            buckets: buckets,
+            checkedBuckets: checkedBuckets
         )
     }
 
@@ -154,62 +246,61 @@ public enum InsightsCalculator {
 
     private static func makeBuckets(
         corrections: [AcceptedCorrection],
+        activity: [ActivityEvent],
         range: InsightRange,
         now: Date,
         calendar: Calendar
-    ) -> [InsightBucket] {
+    ) -> (applied: [InsightBucket], checked: [InsightBucket]) {
+        let starts: [Date]
+        let bucketKey: (Date) -> Date?
         switch range {
-        case .last7Days:
-            return dayBuckets(corrections: corrections, days: 7, now: now, calendar: calendar)
-        case .last30Days:
-            return dayBuckets(corrections: corrections, days: 30, now: now, calendar: calendar)
+        case .last7Days, .last30Days:
+            let days = range.days ?? 7
+            guard let first = range.windowStart(now: now, calendar: calendar) else {
+                return ([], [])
+            }
+            starts = (0..<days).compactMap { calendar.date(byAdding: .day, value: $0, to: first) }
+            bucketKey = { calendar.startOfDay(for: $0) }
         case .allTime:
-            return monthBuckets(corrections: corrections, now: now, calendar: calendar)
-        }
-    }
-
-    private static func dayBuckets(
-        corrections: [AcceptedCorrection],
-        days: Int,
-        now: Date,
-        calendar: Calendar
-    ) -> [InsightBucket] {
-        let today = calendar.startOfDay(for: now)
-        let starts: [Date] = (0..<days).reversed().compactMap { offset in
-            calendar.date(byAdding: .day, value: -offset, to: today)
-        }
-        var counts = Dictionary(uniqueKeysWithValues: starts.map { ($0, 0) })
-        for correction in corrections {
-            let day = calendar.startOfDay(for: correction.timestamp)
-            if counts[day] != nil { counts[day, default: 0] += 1 }
-        }
-        return starts.map { InsightBucket(start: $0, count: counts[$0] ?? 0) }
-    }
-
-    private static func monthBuckets(
-        corrections: [AcceptedCorrection],
-        now: Date,
-        calendar: Calendar
-    ) -> [InsightBucket] {
-        let currentComponents = calendar.dateComponents([.year, .month], from: now)
-        guard let currentMonth = calendar.date(from: currentComponents) else { return [] }
-        var starts: [Date] = []
-        for offset in (0..<12).reversed() {
-            if let month = calendar.date(byAdding: .month, value: -offset, to: currentMonth) {
-                starts.append(month)
+            let currentComponents = calendar.dateComponents([.year, .month], from: now)
+            guard let currentMonth = calendar.date(from: currentComponents) else {
+                return ([], [])
+            }
+            var months: [Date] = []
+            for offset in (0..<12).reversed() {
+                if let month = calendar.date(byAdding: .month, value: -offset, to: currentMonth) {
+                    months.append(month)
+                }
+            }
+            starts = months
+            bucketKey = { date in
+                let components = calendar.dateComponents([.year, .month], from: date)
+                return calendar.date(from: components)
             }
         }
-        var counts = Dictionary(uniqueKeysWithValues: starts.map { ($0, 0) })
+
+        let allowed = Set(starts)
+        var appliedCounts: [Date: Int] = [:]
         for correction in corrections {
-            let comps = calendar.dateComponents([.year, .month], from: correction.timestamp)
-            if let month = calendar.date(from: comps), counts[month] != nil {
-                counts[month, default: 0] += 1
-            }
+            guard let key = bucketKey(correction.timestamp), allowed.contains(key) else { continue }
+            appliedCounts[key, default: 0] += 1
         }
-        let buckets = starts.map { InsightBucket(start: $0, count: counts[$0] ?? 0) }
-        if buckets.allSatisfy({ $0.count == 0 }), let last = buckets.last {
-            return [last]
+        var checkedCounts: [Date: Int] = [:]
+        for event in activity where event.metric == .sentencesChecked {
+            guard let key = bucketKey(event.timestamp), allowed.contains(key) else { continue }
+            checkedCounts[key, default: 0] += event.count
         }
-        return buckets
+
+        var buckets = starts.map { InsightBucket(start: $0, count: appliedCounts[$0] ?? 0) }
+        var checkedBuckets = starts.map { InsightBucket(start: $0, count: checkedCounts[$0] ?? 0) }
+        if range == .allTime,
+            buckets.allSatisfy({ $0.count == 0 }),
+            checkedBuckets.allSatisfy({ $0.count == 0 }),
+            let last = starts.last
+        {
+            buckets = [InsightBucket(start: last, count: 0)]
+            checkedBuckets = [InsightBucket(start: last, count: 0)]
+        }
+        return (buckets, checkedBuckets)
     }
 }

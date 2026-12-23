@@ -344,4 +344,95 @@ struct AppModelTests {
         #expect(model.accessibilityTrusted)
         #expect(model.statusText == "Watching · Idle")
     }
+
+    @Test("Insights expose checked, word and dismissal counters with aligned buckets")
+    func activityStats() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        try fixture.history.recordActivity(.sentencesChecked, count: 2, at: makeDate(2026, 12, 22, 10))
+        try fixture.history.recordActivity(.wordsChecked, count: 14, at: makeDate(2026, 12, 22, 10))
+        try fixture.history.recordActivity(.suggestionsDismissed, count: 1, at: makeDate(2026, 12, 22, 11))
+        try fixture.history.recordActivity(.sentencesChecked, count: 1, at: makeDate(2026, 12, 16, 11))
+        model.refreshInsights()
+        #expect(model.stats.sentencesChecked == 2)
+        #expect(model.stats.wordsChecked == 14)
+        #expect(model.stats.suggestionsDismissed == 1)
+        #expect(model.stats.buckets.count == 7)
+        #expect(model.stats.checkedBuckets.count == 7)
+        #expect(model.stats.checkedBuckets.map(\.count).reduce(0, +) == 2)
+
+        model.setInsightRange(.allTime)
+        #expect(model.stats.sentencesChecked == 3)
+        #expect(model.stats.checkedBuckets.count == 12)
+
+        model.setInsightRange(.last7Days)
+        #expect(model.stats.sentencesChecked == 2)
+    }
+
+    @Test("Seven and 30 day labels match inclusive calendar windows")
+    func calendarWindowLabels() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        #expect(model.insightRange == .last7Days)
+        #expect(model.periodLabel.contains("Dec 17"))
+        #expect(model.periodLabel.contains("23, 2026"))
+        #expect(!model.periodLabel.contains("Dec 16"))
+
+        model.setInsightRange(.last30Days)
+        #expect(model.periodLabel.contains("Nov 24"))
+        #expect(model.periodLabel.contains("Dec 23"))
+
+        model.setInsightRange(.allTime)
+        #expect(model.periodLabel == "All recorded history")
+
+        model.setInsightRange(.last7Days)
+        model.generateCoachingNow()
+        #expect(model.selectedReport?.periodStart == makeDate(2026, 12, 17, 0, 0))
+        #expect(model.selectedReportPeriodLabel.contains("Dec 17"))
+        #expect(model.selectedReportPeriodLabel.contains("23, 2026"))
+        #expect(!model.selectedReportPeriodLabel.contains("Dec 16"))
+    }
+
+    @Test("Menu-bar status refresh callback fires after saving and removing the API key")
+    func apiKeyRefreshCallback() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        var refreshes = 0
+        model.onStatusRefresh = { refreshes += 1 }
+
+        model.apiKeyDraft = "   "
+        model.saveAPIKey()
+        #expect(refreshes == 0)
+
+        model.apiKeyDraft = "fixture-key-not-real"
+        model.saveAPIKey()
+        #expect(refreshes == 1)
+        #expect(model.hasAPIKey)
+
+        model.removeAPIKey()
+        #expect(refreshes == 2)
+        #expect(!model.hasAPIKey)
+
+        fixture.secretStore.writeError = SecretStoreError.write(errSecInteractionNotAllowed)
+        model.apiKeyDraft = "fixture-key-not-real"
+        model.saveAPIKey()
+        #expect(refreshes == 3)
+        #expect(!model.hasAPIKey)
+
+        fixture.secretStore.writeError = nil
+        model.apiKeyDraft = "fixture-key-not-real"
+        model.saveAPIKey()
+        #expect(refreshes == 4)
+        #expect(model.hasAPIKey)
+
+        fixture.secretStore.deleteError = SecretStoreError.delete(errSecInteractionNotAllowed)
+        model.removeAPIKey()
+        #expect(refreshes == 5)
+        #expect(model.hasAPIKey)
+
+        fixture.secretStore.deleteError = nil
+        model.removeAPIKey()
+        #expect(refreshes == 6)
+        #expect(!model.hasAPIKey)
+    }
 }

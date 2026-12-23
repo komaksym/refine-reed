@@ -180,7 +180,9 @@ public final class SuggestionCoordinator {
 
     @discardableResult
     public func dispatch(_ event: WatcherEvent) -> [WatcherEffect] {
+        let previousPhase = machine.phase
         let previousRevision = machine.revision
+        let activeSnapshot = machine.active
         let effects = machine.handle(event)
 
         if let suggestion = machine.phase.suggestion {
@@ -193,9 +195,40 @@ public final class SuggestionCoordinator {
             enabledEditIDs = []
         }
 
+        recordActivityIfNeeded(event: event, previousPhase: previousPhase, snapshot: activeSnapshot)
         apply(effects)
         onStateChange?(machine.phase)
         return effects
+    }
+
+    private func recordActivityIfNeeded(
+        event: WatcherEvent,
+        previousPhase: WatcherPhase,
+        snapshot: FieldSnapshot?
+    ) {
+        switch event {
+        case .dismissed where previousPhase.suggestion != nil:
+            recordActivity(.suggestionsDismissed, count: 1)
+        case .reply(_, _, let outcome):
+            guard case .checking = previousPhase, machine.phase != .checking else { return }
+            switch outcome {
+            case .suggestion, .unchanged:
+                guard let snapshot else { return }
+                recordActivity(.sentencesChecked, count: 1)
+                let words = WordCounter.count(in: snapshot.sentenceText)
+                if words > 0 {
+                    recordActivity(.wordsChecked, count: words)
+                }
+            case .failure:
+                break
+            }
+        default:
+            break
+        }
+    }
+
+    private func recordActivity(_ metric: ActivityMetric, count: Int) {
+        try? history.recordActivity(metric, count: count, at: now())
     }
 
     private func apply(_ effects: [WatcherEffect]) {

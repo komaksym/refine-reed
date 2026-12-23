@@ -188,6 +188,114 @@ struct HistoryStoreTests {
         #expect(stats.buckets[5].count == 2)  // Dec 22
     }
 
+    @Test("Activity metrics aggregate counts per range and align checked buckets")
+    func activityMetrics() throws {
+        let store = try makeStore()
+        let now = makeDate(2026, 12, 23, 12)
+        try store.recordActivity(.sentencesChecked, count: 1, at: makeDate(2026, 12, 17, 9))
+        try store.recordActivity(.sentencesChecked, count: 3, at: makeDate(2026, 12, 22, 9))
+        try store.recordActivity(.wordsChecked, count: 18, at: makeDate(2026, 12, 17, 9))
+        try store.recordActivity(.wordsChecked, count: 24, at: makeDate(2026, 12, 22, 9))
+        try store.recordActivity(.suggestionsDismissed, count: 2, at: makeDate(2026, 12, 22, 10))
+        try store.recordActivity(.sentencesChecked, count: 5, at: makeDate(2026, 12, 16, 23))
+        try store.recordActivity(.sentencesChecked, count: 2, at: makeDate(2026, 12, 12, 10))
+        try store.recordActivity(.sentencesChecked, count: 0, at: makeDate(2026, 12, 22, 11))
+
+        let last7 = try store.stats(range: .last7Days, now: now, calendar: fixedCalendar())
+        #expect(last7.sentencesChecked == 4)
+        #expect(last7.wordsChecked == 42)
+        #expect(last7.suggestionsDismissed == 2)
+        #expect(last7.checkedBuckets.count == 7)
+        #expect(last7.checkedBuckets.map(\.count).reduce(0, +) == 4)
+        #expect(last7.checkedBuckets.first?.start == makeDate(2026, 12, 17, 0))
+        #expect(last7.checkedBuckets.first?.count == 1)
+        #expect(last7.checkedBuckets.last?.start == makeDate(2026, 12, 23, 0))
+        #expect(last7.checkedBuckets.last?.count == 0)
+        #expect(last7.checkedBuckets[5].start == makeDate(2026, 12, 22, 0))
+        #expect(last7.checkedBuckets[5].count == 3)
+
+        let all = try store.stats(range: .allTime, now: now, calendar: fixedCalendar())
+        #expect(all.sentencesChecked == 11)
+        #expect(all.wordsChecked == 42)
+        #expect(all.suggestionsDismissed == 2)
+        #expect(all.checkedBuckets.count == 12)
+        #expect(all.buckets.count == 12)
+        #expect(all.checkedBuckets.map(\.count).reduce(0, +) == 11)
+        #expect(all.checkedBuckets.last?.count == 11)
+
+        let events = try store.fetchActivityEvents(range: .last7Days, now: now, calendar: fixedCalendar())
+        #expect(events.count == 5)
+        #expect(events.allSatisfy { $0.metric != .sentencesChecked || $0.count > 0 })
+    }
+
+    @Test("Last 7 and 30 days use inclusive calendar-day windows for filters and buckets")
+    func inclusiveCalendarWindows() throws {
+        let store = try makeStore()
+        let now = makeDate(2026, 12, 23, 12)
+        try record(
+            store,
+            original: "Stare zdanie",
+            suggestion: "Stare zdanie.",
+            category: .punctuation,
+            at: makeDate(2026, 12, 16, 23, 59)
+        )
+        try record(
+            store,
+            original: "Pierwszy dzien",
+            suggestion: "Pierwszy dzień.",
+            category: .spelling,
+            at: makeDate(2026, 12, 17, 0, 0)
+        )
+        try record(
+            store,
+            original: "Dzis",
+            suggestion: "Dziś.",
+            category: .spelling,
+            at: makeDate(2026, 12, 23, 11, 59)
+        )
+
+        let last7 = try store.fetchCorrections(
+            range: .last7Days,
+            now: now,
+            calendar: fixedCalendar()
+        )
+        #expect(last7.count == 2)
+        #expect(!last7.contains { $0.original == "Stare zdanie" })
+        #expect(last7.allSatisfy { $0.timestamp >= makeDate(2026, 12, 17, 0, 0) })
+
+        let stats = try store.stats(range: .last7Days, now: now, calendar: fixedCalendar())
+        #expect(stats.buckets.count == 7)
+        #expect(stats.buckets.first?.start == makeDate(2026, 12, 17, 0, 0))
+        #expect(stats.buckets.last?.start == makeDate(2026, 12, 23, 0, 0))
+        #expect(stats.buckets.map(\.count).reduce(0, +) == 2)
+        #expect(stats.buckets.first?.count == 1)
+        #expect(stats.buckets.last?.count == 1)
+
+        try record(
+            store,
+            original: "Za stary",
+            suggestion: "Za stary.",
+            category: .punctuation,
+            at: makeDate(2026, 11, 23, 23, 59)
+        )
+        try record(
+            store,
+            original: "Przed miesiacem",
+            suggestion: "Przed miesiącem.",
+            category: .spelling,
+            at: makeDate(2026, 11, 24, 0, 0)
+        )
+        let last30 = try store.stats(range: .last30Days, now: now, calendar: fixedCalendar())
+        #expect(last30.buckets.count == 30)
+        #expect(last30.buckets.first?.start == makeDate(2026, 11, 24, 0, 0))
+        #expect(last30.buckets.last?.start == makeDate(2026, 12, 23, 0, 0))
+        #expect(last30.totalAccepted == 4)
+        #expect(last30.buckets.first?.count == 1)
+        #expect(
+            try store.fetchCorrections(range: .last30Days, now: now, calendar: fixedCalendar()).count == 4
+        )
+    }
+
     @Test("Reports persist with ids and trigger ordering")
     func reportsPersistence() throws {
         let store = try makeStore()
@@ -266,6 +374,8 @@ struct HistoryStoreTests {
             category: .spelling,
             at: makeDate(2026, 12, 20, 10)
         )
+        try store.recordActivity(.sentencesChecked, count: 1, at: makeDate(2026, 12, 20, 10))
+        try store.recordActivity(.wordsChecked, count: 2, at: makeDate(2026, 12, 20, 10))
 
         let directoryPermissions = try FileManager.default.attributesOfItem(atPath: directory.path)[.posixPermissions]
         #expect((directoryPermissions as? NSNumber)?.intValue == 0o700)
@@ -303,10 +413,19 @@ struct HistoryStoreTests {
                 calendar: fixedCalendar()
             )
             _ = try store.saveReport(report)
+            try store.recordActivity(.sentencesChecked, count: 4, at: makeDate(2026, 12, 20, 10))
+            try store.recordActivity(.wordsChecked, count: 20, at: makeDate(2026, 12, 20, 10))
+            try store.recordActivity(.suggestionsDismissed, count: 1, at: makeDate(2026, 12, 20, 10))
 
             try store.deleteAllHistory()
             #expect(try store.fetchCorrections().isEmpty)
             #expect(try store.fetchReports().isEmpty)
+            #expect(try store.fetchActivityEvents().isEmpty)
+            let cleared = try store.stats(range: .allTime, now: makeDate(2026, 12, 20, 12), calendar: fixedCalendar())
+            #expect(cleared.totalAccepted == 0)
+            #expect(cleared.sentencesChecked == 0)
+            #expect(cleared.wordsChecked == 0)
+            #expect(cleared.suggestionsDismissed == 0)
 
             let files = [url.path, url.path + "-wal", url.path + "-shm"]
             for path in files where FileManager.default.fileExists(atPath: path) {

@@ -108,6 +108,12 @@ struct SuggestionCoordinatorTests {
         #expect(coordinator.previewText == "Lubię kawę")
         #expect(coordinator.canApply)
 
+        let checkedStats = try history.stats(range: .allTime)
+        #expect(checkedStats.sentencesChecked == 1)
+        #expect(checkedStats.wordsChecked == 2)
+        #expect(checkedStats.suggestionsDismissed == 0)
+        #expect(checkedStats.totalAccepted == 0)
+
         coordinator.toggleEdit(id: 1)
         #expect(coordinator.enabledEditIDs == [0])
         #expect(coordinator.previewText == "Lubię kawe")
@@ -134,6 +140,11 @@ struct SuggestionCoordinatorTests {
         #expect(records[0].edits.map(\.id) == [0])
         #expect(records[0].appBundleID == "com.example.Writer")
         #expect(records[0].timestamp == makeDate(2026, 12, 23, 12))
+        let appliedStats = try history.stats(range: .allTime)
+        #expect(appliedStats.totalAccepted == 1)
+        #expect(appliedStats.sentencesChecked == 1)
+        #expect(appliedStats.wordsChecked == 2)
+        #expect(appliedStats.suggestionsDismissed == 0)
 
         #expect(phases.contains(.debouncing))
         #expect(phases.contains(.checking))
@@ -175,6 +186,9 @@ struct SuggestionCoordinatorTests {
         #expect(await waitUntil { client.requests.count == 2 })
         #expect(coordinator.phase == .checking)
         #expect(coordinator.currentSuggestion == nil)
+        let staleStats = try history.stats(range: .allTime)
+        #expect(staleStats.sentencesChecked == 0)
+        #expect(staleStats.wordsChecked == 0)
 
         client.completeNext(
             with: .success(
@@ -185,6 +199,9 @@ struct SuggestionCoordinatorTests {
         #expect(coordinator.currentSuggestion?.original == secondText)
         #expect(coordinator.currentSuggestion?.suggested == "Lubię kawę i herbatę")
         #expect(try history.fetchCorrections().isEmpty)
+        let freshStats = try history.stats(range: .allTime)
+        #expect(freshStats.sentencesChecked == 1)
+        #expect(freshStats.wordsChecked == 4)
     }
 
     @Test("Selection change while checking rejects the reply and never applies")
@@ -295,10 +312,16 @@ struct SuggestionCoordinatorTests {
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
         #expect(await waitUntil { coordinator.phase.error == .http(status: 401, message: "Invalid key") })
+        let failedStats = try history.stats(range: .allTime)
+        #expect(failedStats.sentencesChecked == 0)
+        #expect(failedStats.wordsChecked == 0)
 
         coordinator.retryLastCheck()
         #expect(await waitUntil { coordinator.phase.suggestion != nil })
         #expect(coordinator.currentSuggestion?.suggested == "Lubię kawę")
+        let retriedStats = try history.stats(range: .allTime)
+        #expect(retriedStats.sentencesChecked == 1)
+        #expect(retriedStats.wordsChecked == 2)
     }
 
     @Test("Apply failure surfaces error and stores no history")
@@ -349,6 +372,11 @@ struct SuggestionCoordinatorTests {
         #expect(coordinator.phase == .idle)
         #expect(surface.replaced.isEmpty)
         #expect(try history.fetchCorrections().isEmpty)
+        let stats = try history.stats(range: .allTime)
+        #expect(stats.sentencesChecked == 1)
+        #expect(stats.wordsChecked == 2)
+        #expect(stats.suggestionsDismissed == 1)
+        #expect(stats.totalAccepted == 0)
     }
 }
 

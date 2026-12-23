@@ -169,8 +169,8 @@ public enum CoachingReportGenerator {
     ) -> WeeklyCoachingReport {
         let periodEnd = generatedAt
         let periodStart =
-            calendar.date(byAdding: .day, value: -7, to: generatedAt)
-            ?? generatedAt.addingTimeInterval(-7 * 86_400)
+            InsightRange.last7Days.windowStart(now: generatedAt, calendar: calendar)
+            ?? generatedAt.addingTimeInterval(-6 * 86_400)
         let recent = corrections.filter { $0.timestamp >= periodStart && $0.timestamp <= periodEnd }
 
         var counts: [MistakeCategory: Int] = [:]

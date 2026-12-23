@@ -17,6 +17,7 @@ public struct InsightsView: View {
                     errorBanner(error)
                 }
                 timeRangePanel
+                proofreadingMetricsPanel
                 activityPanel
                 recurringPanel
                 historyPanel
@@ -124,6 +125,48 @@ public struct InsightsView: View {
         }
     }
 
+    private var proofreadingMetricsPanel: some View {
+        ReedPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Proofreading activity")
+                        .font(ReedTheme.Fonts.display(21))
+                        .foregroundStyle(ReedTheme.ink)
+                    Spacer(minLength: 8)
+                    Text(model.insightRange.title)
+                        .font(ReedTheme.Fonts.body(11.5))
+                        .foregroundStyle(ReedTheme.tertiaryInk)
+                }
+                VStack(spacing: 0) {
+                    InsightMetricRow(
+                        icon: "text.alignleft",
+                        title: "Sentences checked",
+                        value: model.stats.sentencesChecked,
+                        tint: ReedTheme.chartLine,
+                        wash: ReedTheme.removedWash.opacity(0.75)
+                    )
+                    Divider().overlay(ReedTheme.border.opacity(0.7))
+                    InsightMetricRow(
+                        icon: "text.word.spacing",
+                        title: "Words checked",
+                        value: model.stats.wordsChecked,
+                        tint: ReedTheme.chartBar,
+                        wash: ReedTheme.accentWash
+                    )
+                    Divider().overlay(ReedTheme.border.opacity(0.7))
+                    InsightMetricRow(
+                        icon: "xmark.circle",
+                        title: "Suggestions dismissed",
+                        value: model.stats.suggestionsDismissed,
+                        tint: ReedTheme.butter,
+                        wash: ReedTheme.butterWash
+                    )
+                }
+            }
+            .padding(17)
+        }
+    }
+
     private var recurringSummary: String {
         let count = model.stats.recurringEdits.count
         if count == 0 { return "No recurring edits in this range" }
@@ -138,27 +181,24 @@ public struct InsightsView: View {
                         .font(ReedTheme.Fonts.display(21))
                         .foregroundStyle(ReedTheme.ink)
                     Spacer()
-                    HStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(ReedTheme.chartBar)
-                            .frame(width: 8, height: 8)
-                        Text("Accepted corrections")
-                            .font(ReedTheme.Fonts.body(11.5))
-                            .foregroundStyle(ReedTheme.secondaryInk)
+                    HStack(spacing: 10) {
+                        chartLegendItem(color: ReedTheme.chartLine, title: "Sentences checked")
+                        chartLegendItem(color: ReedTheme.chartBar, title: "Corrections applied")
                     }
                 }
                 ZStack {
                     ActivityChart(
                         buckets: model.stats.buckets,
+                        checkedBuckets: model.stats.checkedBuckets,
                         range: model.insightRange,
                         calendar: model.calendarForDisplay
                     )
-                    if model.stats.totalAccepted == 0 {
+                    if model.stats.totalAccepted == 0 && model.stats.sentencesChecked == 0 {
                         VStack(spacing: 3) {
-                            Text("No accepted corrections yet")
+                            Text("No activity in this range")
                                 .font(ReedTheme.Fonts.body(12.5, weight: .medium))
                                 .foregroundStyle(ReedTheme.secondaryInk)
-                            Text("Write in Polish in any app; accepted fixes land here.")
+                            Text("Write in Polish in any app; checks and accepted fixes land here.")
                                 .font(ReedTheme.Fonts.body(11.5))
                                 .foregroundStyle(ReedTheme.tertiaryInk)
                         }
@@ -183,6 +223,17 @@ public struct InsightsView: View {
                 }
             }
             .padding(17)
+        }
+    }
+
+    private func chartLegendItem(color: Color, title: String) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(title)
+                .font(ReedTheme.Fonts.body(11.5))
+                .foregroundStyle(ReedTheme.secondaryInk)
         }
     }
 
@@ -296,6 +347,38 @@ public struct InsightsView: View {
     }
 }
 
+struct InsightMetricRow: View {
+    let icon: String
+    let title: String
+    let value: Int
+    let tint: Color
+    let wash: Color
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(wash)
+                    .frame(width: 28, height: 28)
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(tint)
+            }
+            Text(title)
+                .font(ReedTheme.Fonts.body(13))
+                .foregroundStyle(ReedTheme.ink)
+            Spacer(minLength: 8)
+            Text("\(value)")
+                .font(ReedTheme.Fonts.mono(14.5, weight: .semibold))
+                .foregroundStyle(value > 0 ? ReedTheme.ink : ReedTheme.tertiaryInk)
+                .monospacedDigit()
+        }
+        .padding(.vertical, 7)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value)")
+    }
+}
+
 struct CategoryStatRow: View {
     let category: MistakeCategory
     let count: Int
@@ -400,6 +483,7 @@ struct HistoryRow: View {
 
 struct ActivityChart: View {
     let buckets: [InsightBucket]
+    let checkedBuckets: [InsightBucket]
     let range: InsightRange
     let calendar: Calendar
 
@@ -414,9 +498,14 @@ struct ActivityChart: View {
             let height = max(1, proxy.size.height)
             let plotWidth = max(1, width - plotLeft - plotRight)
             let plotHeight = max(1, height - plotTop - plotBottom)
-            let maxCount = max(1, buckets.map(\.count).max() ?? 0)
+            let maxCount = max(
+                1,
+                max(buckets.map(\.count).max() ?? 0, checkedBuckets.map(\.count).max() ?? 0)
+            )
             let slot = plotWidth / CGFloat(max(1, buckets.count))
-            let barWidth = min(26, max(4, slot * 0.56))
+            let barWidth = min(13, max(2.5, slot * 0.28))
+            let barGap: CGFloat = buckets.count > 16 ? 0.5 : 2
+            let pairWidth = barWidth * 2 + barGap
             let ticks = tickValues(maxCount: maxCount)
 
             ZStack(alignment: .topLeading) {
@@ -436,14 +525,25 @@ struct ActivityChart: View {
                 }
 
                 ForEach(Array(buckets.enumerated()), id: \.offset) { index, bucket in
-                    let fraction = CGFloat(bucket.count) / CGFloat(maxCount)
-                    let barHeight = bucket.count > 0 ? max(4, plotHeight * fraction) : 0
-                    if barHeight > 0 {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    let centerX = plotLeft + slot * CGFloat(index) + slot / 2
+                    let checkedCount = index < checkedBuckets.count ? checkedBuckets[index].count : 0
+                    if checkedCount > 0 {
+                        let barHeight = max(3, plotHeight * CGFloat(checkedCount) / CGFloat(maxCount))
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(ReedTheme.chartLine)
+                            .frame(width: barWidth, height: barHeight)
+                            .offset(
+                                x: centerX - pairWidth / 2,
+                                y: plotTop + plotHeight - barHeight
+                            )
+                    }
+                    if bucket.count > 0 {
+                        let barHeight = max(3, plotHeight * CGFloat(bucket.count) / CGFloat(maxCount))
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(ReedTheme.chartBar)
                             .frame(width: barWidth, height: barHeight)
                             .offset(
-                                x: plotLeft + slot * CGFloat(index) + (slot - barWidth) / 2,
+                                x: centerX - pairWidth / 2 + barWidth + barGap,
                                 y: plotTop + plotHeight - barHeight
                             )
                     }
@@ -493,7 +593,9 @@ struct ActivityChart: View {
     }
 
     private var chartAccessibilityLabel: String {
-        let total = buckets.map(\.count).reduce(0, +)
-        return "Accepted corrections chart for \(range.title): \(total) total"
+        let applied = buckets.map(\.count).reduce(0, +)
+        let checked = checkedBuckets.map(\.count).reduce(0, +)
+        return
+            "Proofreading chart for \(range.title): \(checked) sentences checked, \(applied) corrections applied"
     }
 }

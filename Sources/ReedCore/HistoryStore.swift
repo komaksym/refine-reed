@@ -218,7 +218,14 @@ public final class HistoryStore: @unchecked Sendable {
                     content_json TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_reports_generated_at ON coaching_reports(generated_at);
-                PRAGMA user_version = 1;
+                CREATE TABLE IF NOT EXISTS activity_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at REAL NOT NULL,
+                    metric TEXT NOT NULL,
+                    count INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_activity_events_created_at ON activity_events(created_at);
+                PRAGMA user_version = 2;
                 """
             try execLocked(sql)
         }
@@ -319,9 +326,7 @@ public final class HistoryStore: @unchecked Sendable {
             var textArgs: [String] = []
             var realArgs: [Double] = []
 
-            if let days = range.days,
-                let start = calendar.date(byAdding: .day, value: -days, to: now)
-            {
+            if let start = range.windowStart(now: now, calendar: calendar) {
                 sql += " AND created_at >= ?"
                 realArgs.append(start.timeIntervalSince1970)
             }
@@ -399,7 +404,76 @@ public final class HistoryStore: @unchecked Sendable {
         calendar: Calendar = .current
     ) throws -> InsightStats {
         let corrections = try fetchCorrections(range: range, now: now, calendar: calendar)
-        return InsightsCalculator.stats(corrections: corrections, range: range, now: now, calendar: calendar)
+        let activity = try fetchActivityEvents(range: range, now: now, calendar: calendar)
+        return InsightsCalculator.stats(
+            corrections: corrections,
+            activity: activity,
+            range: range,
+            now: now,
+            calendar: calendar
+        )
+    }
+
+    /// Records only aggregate activity counts and timestamps, never user prose.
+    public func recordActivity(
+        _ metric: ActivityMetric,
+        count: Int = 1,
+        at timestamp: Date = Date()
+    ) throws {
+        guard count > 0 else { return }
+        try withLock {
+            let statement = try prepareLocked(
+                """
+                INSERT INTO activity_events (created_at, metric, count)
+                VALUES (?, ?, ?);
+                """
+            )
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_double(statement, 1, timestamp.timeIntervalSince1970)
+            bind(metric.rawValue, to: statement, index: 2)
+            sqlite3_bind_int64(statement, 3, Int64(count))
+            try checkDone(sqlite3_step(statement), database: database)
+            try enforceFilePermissions()
+        }
+    }
+
+    public func fetchActivityEvents(
+        range: InsightRange = .allTime,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) throws -> [ActivityEvent] {
+        try withLock {
+            var sql = "SELECT created_at, metric, count FROM activity_events WHERE 1 = 1"
+            var start: Double?
+            if let windowStart = range.windowStart(now: now, calendar: calendar) {
+                sql += " AND created_at >= ?"
+                start = windowStart.timeIntervalSince1970
+            }
+            sql += " ORDER BY created_at ASC, id ASC;"
+            let statement = try prepareLocked(sql)
+            defer { sqlite3_finalize(statement) }
+            if let start {
+                sqlite3_bind_double(statement, 1, start)
+            }
+            var events: [ActivityEvent] = []
+            while true {
+                let code = sqlite3_step(statement)
+                if code == SQLITE_ROW {
+                    let timestamp = Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
+                    let metricRaw = columnString(statement, 1)
+                    guard let metric = ActivityMetric(rawValue: metricRaw) else {
+                        throw HistoryStoreError.corruptData
+                    }
+                    let count = Int(sqlite3_column_int64(statement, 2))
+                    events.append(ActivityEvent(timestamp: timestamp, metric: metric, count: max(0, count)))
+                } else if code == SQLITE_DONE {
+                    break
+                } else {
+                    throw HistoryStoreError.sqlite(String(cString: sqlite3_errmsg(database)))
+                }
+            }
+            return events
+        }
     }
 
     @discardableResult
@@ -477,7 +551,7 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func deleteAllHistory() throws {
         try withLock {
-            try execLocked("DELETE FROM corrections; DELETE FROM coaching_reports;")
+            try execLocked("DELETE FROM corrections; DELETE FROM coaching_reports; DELETE FROM activity_events;")
             try execLocked("PRAGMA wal_checkpoint(TRUNCATE);")
             try execLocked("VACUUM;")
             try execLocked("PRAGMA wal_checkpoint(TRUNCATE);")

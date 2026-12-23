@@ -205,6 +205,28 @@ enum ReedSnapshotRenderer {
                 appBundleID: "com.apple.TextEdit",
                 at: timestamp
             )
+            try store.recordActivity(.sentencesChecked, count: 1, at: timestamp)
+            let words = WordCounter.count(in: original)
+            if words > 0 {
+                try store.recordActivity(.wordsChecked, count: words, at: timestamp)
+            }
+        }
+
+        let extraChecks: [(Date, sentences: Int, words: Int, dismissed: Int)] = [
+            (date(2026, 12, 17, 10, 0), 3, 19, 0),
+            (date(2026, 12, 18, 12, 0), 2, 15, 1),
+            (date(2026, 12, 19, 14, 0), 2, 13, 0),
+            (date(2026, 12, 20, 15, 0), 3, 22, 1),
+            (date(2026, 12, 21, 11, 0), 4, 27, 0),
+            (date(2026, 12, 22, 13, 0), 3, 18, 1),
+            (date(2026, 12, 23, 10, 0), 2, 12, 0),
+        ]
+        for item in extraChecks {
+            try store.recordActivity(.sentencesChecked, count: item.sentences, at: item.0)
+            try store.recordActivity(.wordsChecked, count: item.words, at: item.0)
+            if item.dismissed > 0 {
+                try store.recordActivity(.suggestionsDismissed, count: item.dismissed, at: item.0)
+            }
         }
 
         let scheduledDate = date(2026, 12, 20, 19, 5)
@@ -253,11 +275,12 @@ enum ReedSnapshotRenderer {
         model.refreshAll()
 
         let windowSize = CGSize(width: 800, height: 735)
+        let insightsWindowSize = CGSize(width: 800, height: 992)
 
         model.openSection(.insights)
         try render(
             AppShellView(model: model),
-            size: windowSize,
+            size: insightsWindowSize,
             scheme: .dark,
             opaque: true,
             to: directory.appendingPathComponent("insights.png")
@@ -284,7 +307,7 @@ enum ReedSnapshotRenderer {
         model.openSection(.insights)
         try render(
             AppShellView(model: model),
-            size: windowSize,
+            size: insightsWindowSize,
             scheme: .light,
             opaque: true,
             to: directory.appendingPathComponent("insights-light.png")
@@ -405,7 +428,7 @@ enum ReedSnapshotRenderer {
 
         let summary = """
             Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png
-            Window: 800x735pt · Sidebar: 220pt · Model: \(config.modelID)
+            Window: 800x735pt (insights 800x992pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
             to: directory.appendingPathComponent("snapshots.txt"),
