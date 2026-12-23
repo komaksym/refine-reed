@@ -564,10 +564,17 @@ private func makeHarness(
 ) throws -> ExternalEditorHarness {
     let history = try HistoryStore(path: ":memory:")
     let gate = PolicyGate()
-    let watcher = AccessibilityWatcher(policyProvider: {
-        if gate.allowSyntheticEditor { return ExclusionPolicy() }
-        return ExclusionPolicy(excludedBundleIDs: ["*"])
-    })
+    let workspace = FakeWorkspace()
+    workspace.trusted = AXIsProcessTrusted()
+    let watcher = AccessibilityWatcher(
+        policyProvider: {
+            if gate.allowSyntheticEditor { return ExclusionPolicy() }
+            return ExclusionPolicy(excludedBundleIDs: ["*"])
+        },
+        workspace: workspace,
+        ax: SystemAXBridge(),
+        observation: SystemAXObservation()
+    )
     let surface = AXTextSurface(watcher: watcher)
     let config = AppConfig(modelID: "google/gemma-4-26b-a4b-it")
     let client = OpenRouterClient(
@@ -606,16 +613,14 @@ private func makeHarness(
     }
 
     gate.allowSyntheticEditor = true
-    guard let editorApp = NSRunningApplication(processIdentifier: editor.pid) else {
+    guard NSRunningApplication(processIdentifier: editor.pid) != nil else {
         watcher.stop()
         throw AXHarnessFailure.protocolViolation("Could not resolve synthetic editor NSRunningApplication")
     }
-    // Feed the production adapter the same NSWorkspace notification shape it
-    // handles in the app without activating the helper on the user's desktop.
-    NSWorkspace.shared.notificationCenter.post(
-        name: NSWorkspace.didActivateApplicationNotification,
-        object: nil,
-        userInfo: [NSWorkspace.applicationUserInfoKey: editorApp]
+    // Model the activation notification without bringing the synthetic editor
+    // to the foreground; all AX reads, observers and writes stay cross-process.
+    workspace.activate(
+        AXAppIdentity(pid: editor.pid, bundleID: AXHarnessEnvironment.expectedBundleID)
     )
     return ExternalEditorHarness(
         watcher: watcher,

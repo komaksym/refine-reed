@@ -272,6 +272,9 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func buildEditor() throws {
+        if NSApp.isActive {
+            NSApp.deactivate()
+        }
         let panel = SyntheticPanel(
             contentRect: NSRect(x: -20_000, y: -20_000, width: 560, height: 220),
             styleMask: [.titled, .nonactivatingPanel],
@@ -302,10 +305,16 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
         textViews = ["a": fieldA, "b": fieldB]
         focusedField = arguments.focus == "b" ? "b" : "a"
 
-        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        if !panel.isKeyWindow {
+            panel.makeKey()
+        }
         let target = textViews[focusedField] ?? fieldA
         _ = panel.makeFirstResponder(target)
         panel.displayIfNeeded()
+        if NSApp.isActive {
+            NSApp.deactivate()
+        }
     }
 
     private func makeTextView(frame: NSRect) -> NSTextView {
