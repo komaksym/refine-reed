@@ -1,11 +1,60 @@
 import Foundation
 
+/// Strict pre-write contract for replacing a field while preserving surrounding text.
+public struct TextReplacement: Equatable, Sendable {
+    public let fieldID: String
+    public let appBundleID: String
+    public let expectedText: String
+    public let expectedSelection: NSRange
+    public let expectedSentence: String?
+    public let sentenceRange: NSRange?
+    public let newText: String
+    public let selection: NSRange
+
+    public init(
+        fieldID: String,
+        appBundleID: String,
+        expectedText: String,
+        expectedSelection: NSRange,
+        expectedSentence: String? = nil,
+        sentenceRange: NSRange? = nil,
+        newText: String,
+        selection: NSRange
+    ) {
+        self.fieldID = fieldID
+        self.appBundleID = appBundleID
+        self.expectedText = expectedText
+        self.expectedSelection = expectedSelection
+        self.expectedSentence = expectedSentence
+        self.sentenceRange = sentenceRange
+        self.newText = newText
+        self.selection = selection
+    }
+}
+
 /// Boundary between the coordinator and a real editable field (AX) or an NSTextView fixture.
 @MainActor
 public protocol TextEditingSurface: AnyObject {
     func currentSnapshot() -> FieldSnapshot?
     @discardableResult
     func replaceText(with newText: String, selection: NSRange) -> Bool
+    @discardableResult
+    func replaceText(_ replacement: TextReplacement) -> Bool
+}
+
+extension TextEditingSurface {
+    @discardableResult
+    public func replaceText(_ replacement: TextReplacement) -> Bool {
+        guard let live = currentSnapshot(),
+            live.fieldID == replacement.fieldID,
+            live.appBundleID == replacement.appBundleID,
+            live.text == replacement.expectedText,
+            live.selection == replacement.expectedSelection
+        else {
+            return false
+        }
+        return replaceText(with: replacement.newText, selection: replacement.selection)
+    }
 }
 
 /// Drives the typed watcher state machine with debounce, HTTP checks, selective apply, and history.
@@ -183,22 +232,25 @@ public final class SuggestionCoordinator {
                         }
                         key = value
                     } catch let error as WatcherError {
+                        if Task.isCancelled { return }
                         self.dispatch(
                             .reply(revision: revision, selection: snapshot.selection, outcome: .failure(error))
                         )
                         return
                     } catch {
+                        if Task.isCancelled { return }
                         self.dispatch(
                             .reply(revision: revision, selection: snapshot.selection, outcome: .failure(.missingAPIKey))
                         )
                         return
                     }
+                    guard !Task.isCancelled else { return }
 
                     do {
                         let payload = try await self.client.suggest(
                             config: config,
                             apiKey: key,
-                            text: snapshot.text
+                            text: snapshot.sentenceText
                         )
                         if Task.isCancelled { return }
                         let outcome: SuggestionOutcome = payload.map { .suggestion($0) } ?? .unchanged
@@ -223,12 +275,22 @@ public final class SuggestionCoordinator {
                 }
 
             case .apply(let applied):
-                let replaced = surface.replaceText(with: applied.newText, selection: applied.selection)
+                let replacement = TextReplacement(
+                    fieldID: applied.field.fieldID,
+                    appBundleID: applied.field.appBundleID,
+                    expectedText: applied.field.text,
+                    expectedSelection: applied.field.selection,
+                    expectedSentence: applied.original,
+                    sentenceRange: applied.sentenceRange,
+                    newText: applied.newText,
+                    selection: applied.selection
+                )
+                let replaced = surface.replaceText(replacement)
                 if replaced {
                     do {
                         try history.recordAccepted(
                             original: applied.original,
-                            suggestion: applied.newText,
+                            suggestion: applied.suggestedText,
                             explanation: applied.explanation,
                             category: applied.category,
                             edits: applied.edits,
@@ -238,10 +300,10 @@ public final class SuggestionCoordinator {
                     } catch {
                         // Text replacement already succeeded; never block the writer for a history error.
                     }
-                    machine.handle(.applied(newText: applied.newText, newSelection: applied.selection))
+                    dispatch(.applied(newText: applied.newText, newSelection: applied.selection))
                     onSuggestionApplied?(applied)
                 } else {
-                    machine.handle(.applyFailed)
+                    dispatch(.applyFailed)
                 }
             }
         }

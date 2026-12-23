@@ -58,29 +58,58 @@ public struct ExclusionPolicy: Equatable, Sendable {
         return false
     }
 
+    private static let sensitivePhrases: [[String]] = [
+        "card number", "numer karty", "credit card", "karta kredytowa",
+        "seed phrase", "recovery phrase", "private key", "api key", "klucz api",
+        "one-time code", "one time code", "kod sms", "verification code",
+        "confirm password", "repeat password", "current password", "new password",
+        "potwierdzenie hasla", "potwierdzenie haslo", "potwierdz haslo", "powtorz haslo",
+        "powtorz hasla",
+    ].map(tokens(for:))
+
+    private static let sensitiveTokens: Set<String> = Set(
+        [
+            "password", "passwords", "passwd", "passcode", "passphrase",
+            "haslo", "hasla", "haslu", "haslem", "hasle", "hasel", "haslach", "haslami",
+            "pin", "pins", "cvv", "cvc", "secret", "secrets", "token", "tokens",
+            "seed", "mfa", "2fa", "otp",
+        ].map(PolishTextNormalizer.fold)
+    )
+
+    private static func tokens(for text: String) -> [String] {
+        PolishTextNormalizer.fold(text).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
     public static func isSensitive(
         role: String?,
         subrole: String?,
         placeholder: String? = nil,
         title: String? = nil,
-        help: String? = nil
+        help: String? = nil,
+        description: String? = nil
     ) -> Bool {
         if role == "AXSecureTextField" || subrole == "AXSecureTextField" { return true }
-        let metadata = [placeholder, title, help].compactMap { $0 }.joined(separator: " ")
+        let metadata = [placeholder, title, help, description].compactMap { $0 }.joined(separator: " ")
         guard !metadata.isEmpty else { return false }
-        let lowered = PolishTextNormalizer.fold(metadata)
-        let phrases = [
-            "card number", "numer karty", "credit card", "karta kredytowa",
-            "seed phrase", "recovery phrase", "private key", "api key", "klucz api",
-            "one-time code", "one time code", "kod sms", "verification code",
-        ]
-        for phrase in phrases where lowered.contains(phrase) { return true }
-        let tokens = lowered.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        let sensitiveTokens: Set<String> = [
-            "password", "passwd", "passcode", "haslo", "hasła", "pin", "pins",
-            "cvv", "cvc", "secret", "token", "seed", "mfa", "2fa", "passphrase",
-        ]
-        return tokens.contains { sensitiveTokens.contains($0) }
+        let normalizedTokens = tokens(for: metadata)
+        guard !normalizedTokens.isEmpty else { return false }
+        for phrase in sensitivePhrases where contains(phrase, in: normalizedTokens) {
+            return true
+        }
+        return normalizedTokens.contains { sensitiveTokens.contains($0) }
+    }
+
+    private static func contains(_ phrase: [String], in tokens: [String]) -> Bool {
+        guard !phrase.isEmpty, tokens.count >= phrase.count else { return false }
+        for start in 0...(tokens.count - phrase.count) {
+            var matched = true
+            for offset in 0..<phrase.count where tokens[start + offset] != phrase[offset] {
+                matched = false
+                break
+            }
+            if matched { return true }
+        }
+        return false
     }
 
     public func allowsField(
@@ -89,12 +118,20 @@ public struct ExclusionPolicy: Equatable, Sendable {
         subrole: String?,
         placeholder: String? = nil,
         title: String? = nil,
-        help: String? = nil
+        help: String? = nil,
+        description: String? = nil
     ) -> Bool {
         guard !isAppExcluded(bundleID) else { return false }
         guard let role, Self.editableRoles.contains(role) else { return false }
         if subrole == "AXSearchField" { return false }
-        if Self.isSensitive(role: role, subrole: subrole, placeholder: placeholder, title: title, help: help) {
+        if Self.isSensitive(
+            role: role,
+            subrole: subrole,
+            placeholder: placeholder,
+            title: title,
+            help: help,
+            description: description
+        ) {
             return false
         }
         return true

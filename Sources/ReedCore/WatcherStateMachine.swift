@@ -7,6 +7,8 @@ public struct FieldSnapshot: Equatable, Sendable {
     public let selection: NSRange
     public let fieldFrame: CGRect?
     public let caretRect: CGRect?
+    /// UTF-16 range of the edited sentence in `text`, when already known by the watcher.
+    public let sentenceRange: NSRange?
 
     public init(
         fieldID: String,
@@ -14,7 +16,8 @@ public struct FieldSnapshot: Equatable, Sendable {
         text: String,
         selection: NSRange,
         fieldFrame: CGRect? = nil,
-        caretRect: CGRect? = nil
+        caretRect: CGRect? = nil,
+        sentenceRange: NSRange? = nil
     ) {
         self.fieldID = fieldID
         self.appBundleID = appBundleID
@@ -22,17 +25,45 @@ public struct FieldSnapshot: Equatable, Sendable {
         self.selection = selection
         self.fieldFrame = fieldFrame
         self.caretRect = caretRect
+        self.sentenceRange = sentenceRange
     }
 
     public func with(text: String? = nil, selection: NSRange? = nil) -> FieldSnapshot {
+        let newText = text ?? self.text
+        let newSelection = selection ?? self.selection
+        let preserveSentence = newText == self.text && newSelection == self.selection
+        return FieldSnapshot(
+            fieldID: fieldID,
+            appBundleID: appBundleID,
+            text: newText,
+            selection: newSelection,
+            fieldFrame: fieldFrame,
+            caretRect: caretRect,
+            sentenceRange: preserveSentence ? sentenceRange : nil
+        )
+    }
+
+    public func withSentenceRange(_ range: NSRange?) -> FieldSnapshot {
         FieldSnapshot(
             fieldID: fieldID,
             appBundleID: appBundleID,
-            text: text ?? self.text,
-            selection: selection ?? self.selection,
+            text: text,
+            selection: selection,
             fieldFrame: fieldFrame,
-            caretRect: caretRect
+            caretRect: caretRect,
+            sentenceRange: range
         )
+    }
+
+    /// Sentence text selected by `sentenceRange`, or the whole field when no range is set.
+    public var sentenceText: String {
+        let ns = text as NSString
+        guard let range = sentenceRange, range.location != NSNotFound, range.location >= 0, range.length >= 0,
+            range.location <= ns.length, range.length <= ns.length - range.location
+        else {
+            return text
+        }
+        return ns.substring(with: range)
     }
 
     public static func == (lhs: FieldSnapshot, rhs: FieldSnapshot) -> Bool {
@@ -41,6 +72,9 @@ public struct FieldSnapshot: Equatable, Sendable {
             lhs.text == rhs.text,
             lhs.selection == rhs.selection
         else { return false }
+        if let left = lhs.sentenceRange, let right = rhs.sentenceRange, left != right {
+            return false
+        }
         return rectsEqual(lhs.fieldFrame, rhs.fieldFrame) && rectsEqual(lhs.caretRect, rhs.caretRect)
     }
 
@@ -137,6 +171,12 @@ public struct Suggestion: Equatable, Sendable {
     public let edits: [SelectiveEdit]
     public let selection: NSRange
     public let revision: Int
+    /// UTF-16 range of `original` inside the full field text.
+    public let sentenceRange: NSRange
+    /// Full field text at reply time, used to verify context before applying.
+    public let fieldText: String?
+
+    public var sentenceOffset: Int { sentenceRange.location }
 
     public init(
         original: String,
@@ -145,7 +185,9 @@ public struct Suggestion: Equatable, Sendable {
         category: MistakeCategory,
         edits: [SelectiveEdit],
         selection: NSRange,
-        revision: Int
+        revision: Int,
+        sentenceRange: NSRange? = nil,
+        fieldText: String? = nil
     ) {
         self.original = original
         self.suggested = suggested
@@ -154,18 +196,24 @@ public struct Suggestion: Equatable, Sendable {
         self.edits = edits
         self.selection = selection
         self.revision = revision
+        self.sentenceRange = sentenceRange ?? NSRange(location: 0, length: original.utf16.count)
+        self.fieldText = fieldText
     }
 }
 
 public struct AppliedSuggestion: Equatable, Sendable {
     public let original: String
+    /// Full replacement field text, preserving text outside the edited sentence.
     public let newText: String
+    /// Replacement sentence text for history and local records.
+    public let suggestedText: String
     public let selection: NSRange
     public let edits: [SelectiveEdit]
     public let category: MistakeCategory
     public let explanation: String
     public let fullSuggested: String
     public let field: FieldSnapshot
+    public let sentenceRange: NSRange
 
     public init(
         original: String,
@@ -175,16 +223,20 @@ public struct AppliedSuggestion: Equatable, Sendable {
         category: MistakeCategory,
         explanation: String,
         fullSuggested: String,
-        field: FieldSnapshot
+        field: FieldSnapshot,
+        suggestedText: String? = nil,
+        sentenceRange: NSRange? = nil
     ) {
         self.original = original
         self.newText = newText
+        self.suggestedText = suggestedText ?? newText
         self.selection = selection
         self.edits = edits
         self.category = category
         self.explanation = explanation
         self.fullSuggested = fullSuggested
         self.field = field
+        self.sentenceRange = sentenceRange ?? NSRange(location: 0, length: original.utf16.count)
     }
 }
 
@@ -291,24 +343,53 @@ public struct WatcherStateMachine: Sendable {
             suppressedText = nil
             suppressedFieldID = nil
             self.active = snapshot
-            if snapshot == current {
+            if snapshot.text == current.text && snapshot.selection == current.selection {
                 return []
             }
             phase = .idle
             revision += 1
-            return []
+            return [.cancelPending]
         }
 
         if let current = active, snapshot == current {
             return []
         }
 
+        if let current = active,
+            current.fieldID == snapshot.fieldID,
+            current.text == snapshot.text
+        {
+            // Caret or frame motion without a changed editable value never uploads and invalidates work.
+            self.active = current.with(selection: snapshot.selection)
+            if snapshot.selection == current.selection {
+                return []
+            }
+            revision += 1
+            phase = .idle
+            return [.cancelPending]
+        }
+
+        let previous = active
         suppressedText = nil
         suppressedFieldID = nil
         revision += 1
-        active = snapshot
 
-        switch LanguageGate.evaluate(snapshot.text) {
+        let changedRange: NSRange?
+        if let previous, previous.fieldID == snapshot.fieldID, previous.text != snapshot.text {
+            changedRange = SentenceSegmenter.changedRange(from: previous.text, to: snapshot.text)
+        } else {
+            changedRange = nil
+        }
+        let excerpt = SentenceSegmenter.excerpt(
+            in: snapshot.text,
+            around: snapshot.selection,
+            changedRange: changedRange,
+            explicitRange: snapshot.sentenceRange,
+            previousText: previous?.fieldID == snapshot.fieldID ? previous?.text : nil
+        )
+        active = snapshot.withSentenceRange(excerpt.range)
+
+        switch LanguageGate.evaluate(excerpt.text) {
         case .suppress:
             phase = .idle
             return [.cancelPending]
@@ -316,7 +397,7 @@ public struct WatcherStateMachine: Sendable {
             phase = .debouncing
             return [
                 .cancelPending,
-                .scheduleDebounce(revision: revision, snapshot: snapshot),
+                .scheduleDebounce(revision: revision, snapshot: active ?? snapshot.withSentenceRange(excerpt.range)),
             ]
         }
     }
@@ -358,7 +439,12 @@ public struct WatcherStateMachine: Sendable {
             phase = .error(error)
             return []
         case .suggestion(let payload):
-            let original = active.text
+            let excerpt = SentenceSegmenter.excerpt(
+                in: active.text,
+                around: active.selection,
+                explicitRange: active.sentenceRange
+            )
+            let original = excerpt.text
             let suggested = payload.suggestion
             let trimmedSuggestion = suggested.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedSuggestion.isEmpty
@@ -386,7 +472,9 @@ public struct WatcherStateMachine: Sendable {
                 category: category,
                 edits: edits,
                 selection: active.selection,
-                revision: revision
+                revision: revision,
+                sentenceRange: excerpt.range,
+                fieldText: active.text
             )
             phase = .suggesting(suggestion)
             return []
@@ -420,11 +508,34 @@ public struct WatcherStateMachine: Sendable {
             selectedEdits = suggestion.edits
         }
 
+        let fieldNS = current.text as NSString
+        let sentenceRange = suggestion.sentenceRange
+        guard sentenceRange.location != NSNotFound,
+            sentenceRange.location >= 0,
+            sentenceRange.length >= 0,
+            sentenceRange.location <= fieldNS.length,
+            sentenceRange.length <= fieldNS.length - sentenceRange.location
+        else {
+            active = nil
+            phase = .idle
+            revision += 1
+            return [.cancelPending]
+        }
+        guard fieldNS.substring(with: sentenceRange) == suggestion.original else {
+            active = nil
+            phase = .idle
+            revision += 1
+            return [.cancelPending]
+        }
+        let localCaret = max(
+            0,
+            min(current.selection.location - sentenceRange.location, suggestion.original.utf16.count)
+        )
         guard
             let change = TextDiff.applyChange(
                 edits: selectedEdits,
                 to: suggestion.original,
-                selection: suggestion.selection
+                selection: NSRange(location: localCaret, length: 0)
             )
         else {
             active = nil
@@ -433,16 +544,25 @@ public struct WatcherStateMachine: Sendable {
             return [.cancelPending]
         }
 
+        let mutable = NSMutableString(string: current.text)
+        mutable.replaceCharacters(in: sentenceRange, with: change.text)
+        let fullNewText = mutable as String
+        let newCaret = min(
+            max(0, sentenceRange.location + change.selection.location),
+            (fullNewText as NSString).length
+        )
         phase = .idle
         let applied = AppliedSuggestion(
             original: suggestion.original,
-            newText: change.text,
-            selection: change.selection,
+            newText: fullNewText,
+            selection: NSRange(location: newCaret, length: 0),
             edits: selectedEdits,
             category: suggestion.category,
             explanation: suggestion.explanation,
             fullSuggested: suggestion.suggested,
-            field: current
+            field: current,
+            suggestedText: change.text,
+            sentenceRange: sentenceRange
         )
         return [.apply(applied)]
     }
@@ -454,6 +574,7 @@ public struct WatcherStateMachine: Sendable {
         suppressedText = newText
         suppressedFieldID = updated.fieldID
         phase = .idle
-        return []
+        revision += 1
+        return [.cancelPending]
     }
 }
