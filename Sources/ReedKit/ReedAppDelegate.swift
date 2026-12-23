@@ -2,6 +2,30 @@ import AppKit
 import Foundation
 import ReedCore
 
+public enum SuggestionUnderlineBuilder {
+    static func spans(
+        for edits: [SelectiveEdit],
+        boundsForRange: (NSRange) -> [CGRect]
+    ) -> [UnderlineSpan] {
+        var spans: [UnderlineSpan] = []
+        for edit in edits {
+            if edit.originalRange.length > 0 {
+                let rects = boundsForRange(edit.originalRange)
+                if !rects.isEmpty {
+                    spans.append(UnderlineSpan(range: edit.originalRange, kind: .removed, rects: rects))
+                }
+            } else {
+                let range = NSRange(location: edit.location, length: 0)
+                let rects = boundsForRange(range)
+                if !rects.isEmpty {
+                    spans.append(UnderlineSpan(range: range, kind: .inserted, rects: rects))
+                }
+            }
+        }
+        return spans
+    }
+}
+
 @MainActor
 public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private let probeMode: Bool
@@ -266,8 +290,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         let snapshot = coordinator.activeSnapshot
         let fallbackAnchor = snapshot?.caretRect ?? snapshot?.fieldFrame
         switch phase {
-        case .suggesting(let suggestion):
-            let spans = affectedSpans(for: suggestion)
+        case .suggesting:
+            let spans = affectedSpans(for: coordinator.previewEdits)
             let affectedAnchor = UnderlineOverlayGeometry.affectedBounds(of: spans)
             cardController?.update(
                 phase: phase,
@@ -292,23 +316,11 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         syncKeyMonitor()
     }
 
-    private func affectedSpans(for suggestion: Suggestion) -> [UnderlineSpan] {
-        var spans: [UnderlineSpan] = []
-        for edit in suggestion.edits {
-            if edit.originalRange.length > 0 {
-                let rects = surface.boundsForChange(edit.originalRange)
-                if !rects.isEmpty {
-                    spans.append(UnderlineSpan(range: edit.originalRange, kind: .removed, rects: rects))
-                }
-            } else {
-                let range = NSRange(location: edit.location, length: 0)
-                let rects = surface.boundsForChange(range)
-                if !rects.isEmpty {
-                    spans.append(UnderlineSpan(range: range, kind: .inserted, rects: rects))
-                }
-            }
+    private func affectedSpans(for edits: [SelectiveEdit]) -> [UnderlineSpan] {
+        guard let surface = self.surface else { return [] }
+        return SuggestionUnderlineBuilder.spans(for: edits) { range in
+            surface.boundsForChange(range)
         }
-        return spans
     }
 
     private func syncKeyMonitor() {

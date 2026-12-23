@@ -88,7 +88,7 @@ struct NativeOverlayKeyboardTests {
         )
     }
 
-    @Test("Plain Tab and Esc route only for an actionable suggestion, or Esc for an error")
+    @Test("Plain Tab applies only when enabled; Esc always dismisses suggestions and errors")
     func keyRoutingRequiresActionableSuggestion() {
         let suggestion = makeSuggestion()
         let suggesting = WatcherPhase.suggesting(suggestion)
@@ -96,7 +96,7 @@ struct NativeOverlayKeyboardTests {
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: suggesting, canApply: true) == .apply)
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: suggesting, canApply: true) == .dismiss)
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: suggesting, canApply: false) == .ignore)
-        #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: suggesting, canApply: false) == .ignore)
+        #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: suggesting, canApply: false) == .dismiss)
 
         #expect(
             SuggestionKeyRouter.action(keyCode: 48, modifiers: [.shift], phase: suggesting, canApply: true) == .ignore)
@@ -135,7 +135,7 @@ struct NativeOverlayKeyboardTests {
         let suggestion = makeSuggestion()
         #expect(!SuggestionKeyScope.isActive(cardVisible: false, phase: .suggesting(suggestion), canApply: true))
         #expect(SuggestionKeyScope.isActive(cardVisible: true, phase: .suggesting(suggestion), canApply: true))
-        #expect(!SuggestionKeyScope.isActive(cardVisible: true, phase: .suggesting(suggestion), canApply: false))
+        #expect(SuggestionKeyScope.isActive(cardVisible: true, phase: .suggesting(suggestion), canApply: false))
         #expect(!SuggestionKeyScope.isActive(cardVisible: false, phase: .idle, canApply: false))
         #expect(!SuggestionKeyScope.isActive(cardVisible: true, phase: .checking, canApply: true))
         #expect(SuggestionKeyScope.isActive(cardVisible: true, phase: .error(.missingAPIKey), canApply: false))
@@ -180,15 +180,17 @@ struct NativeOverlayKeyboardTests {
         #expect(actions == [.apply, .dismiss])
 
         canApply = false
-        #expect(handler(try keyEvent(48)) != nil)
-        #expect(handler(try keyEvent(53)) != nil)
-        #expect(actions == [.apply, .dismiss])
+        let disabledTab = try keyEvent(48)
+        let disabledEscape = try keyEvent(53)
+        #expect(handler(disabledTab) === disabledTab)
+        #expect(handler(disabledEscape) == nil)
+        #expect(actions == [.apply, .dismiss, .dismiss])
 
         canApply = true
         phase = .idle
         #expect(handler(try keyEvent(48)) != nil)
         #expect(handler(try keyEvent(53)) != nil)
-        #expect(actions == [.apply, .dismiss])
+        #expect(actions == [.apply, .dismiss, .dismiss])
 
         monitor.stop()
         monitor.stop()
@@ -380,5 +382,70 @@ struct NativeOverlayKeyboardTests {
         controller.update(phase: .error(.missingAPIKey), coordinator: coordinator, anchor: anchor)
         #expect(controller.isVisible)
         #expect(controller.lastPresentation == nil)
+    }
+
+    @Test("Selective underline spans follow enabled preview edits")
+    @MainActor
+    func underlineSpansFollowEnabledPreviewEdits() async throws {
+        let snapshot = FieldSnapshot(
+            fieldID: "field-1",
+            appBundleID: "com.example.Writer",
+            text: "Lubie kawe",
+            selection: NSRange(location: 10, length: 0)
+        )
+        let surface = FakeTextSurface(snapshot: snapshot)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = SuggestionCoordinator(
+            client: StubSuggestionClient { _, _, _ in
+                SuggestionPayload(suggestion: "Lubię kawę", explanation: "Diakrytyki.", category: .spelling)
+            },
+            configProvider: { AppConfig(modelID: "google/gemma-4-26b-a4b-it") },
+            apiKeyProvider: { "fixture-key-not-real" },
+            surface: surface,
+            history: history,
+            now: { makeDate(2026, 12, 23, 12) },
+            debounceNanoseconds: 1_000_000
+        )
+        coordinator.fieldChanged(snapshot)
+        #expect(await waitUntil { coordinator.phase.suggestion != nil })
+
+        let bounds: (NSRange) -> [CGRect] = { range in
+            [
+                CGRect(
+                    x: CGFloat(range.location) * 7,
+                    y: 0,
+                    width: max(8, CGFloat(max(range.length, 1)) * 7),
+                    height: 18
+                )
+            ]
+        }
+        let allSpans = SuggestionUnderlineBuilder.spans(for: coordinator.previewEdits, boundsForRange: bounds)
+        #expect(allSpans.count == 2)
+        #expect(allSpans.allSatisfy { $0.kind == .removed })
+
+        coordinator.toggleEdit(id: 1)
+        let remainingSpans = SuggestionUnderlineBuilder.spans(for: coordinator.previewEdits, boundsForRange: bounds)
+        #expect(remainingSpans.count == 1)
+        #expect(remainingSpans.first?.range == coordinator.previewEdits.first?.originalRange)
+
+        coordinator.toggleEdit(id: 0)
+        #expect(coordinator.previewEdits.isEmpty)
+        #expect(SuggestionUnderlineBuilder.spans(for: coordinator.previewEdits, boundsForRange: bounds).isEmpty)
+
+        let insertion = SelectiveEdit(
+            id: 0,
+            originalRange: NSRange(location: 5, length: 0),
+            originalText: "",
+            replacement: "!"
+        )
+        let insertionSpans = SuggestionUnderlineBuilder.spans(for: [insertion]) { _ in
+            [CGRect(x: 40, y: 0, width: 0, height: 18)]
+        }
+        #expect(insertionSpans.count == 1)
+        #expect(insertionSpans.first?.kind == .inserted)
+        #expect(insertionSpans.first?.range == NSRange(location: 5, length: 0))
+
+        let noBounds = SuggestionUnderlineBuilder.spans(for: [insertion]) { _ in [] }
+        #expect(noBounds.isEmpty)
     }
 }

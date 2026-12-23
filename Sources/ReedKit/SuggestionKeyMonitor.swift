@@ -22,9 +22,8 @@ public enum SuggestionKeyRouter {
         guard relevant.isEmpty else { return .ignore }
         switch phase {
         case .suggesting:
-            guard canApply else { return .ignore }
-            if keyCode == tabKeyCode { return .apply }
             if keyCode == escapeKeyCode { return .dismiss }
+            if keyCode == tabKeyCode { return canApply ? .apply : .ignore }
             return .ignore
         case .error:
             if keyCode == escapeKeyCode { return .dismiss }
@@ -41,7 +40,7 @@ public enum SuggestionKeyScope {
         guard cardVisible else { return false }
         switch phase {
         case .suggesting:
-            return canApply
+            return true
         case .error:
             return true
         case .idle, .debouncing, .checking:
@@ -111,7 +110,7 @@ public final class SuggestionKeyMonitor {
     private func hasActionableScope() -> Bool {
         switch phaseProvider() {
         case .suggesting:
-            return canApplyProvider()
+            return true
         case .error:
             return true
         case .idle, .debouncing, .checking:
