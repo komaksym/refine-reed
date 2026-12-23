@@ -1,0 +1,290 @@
+import Foundation
+import ReedCore
+import Testing
+
+@testable import ReedKit
+
+private final class FakeLaunchAtLogin: LaunchAtLoginControlling {
+    var isEnabled: Bool = false
+    var statusDescription: String = "Off"
+    var errorToThrow: Error?
+    private(set) var setCalls: [Bool] = []
+
+    func setEnabled(_ enabled: Bool) throws {
+        setCalls.append(enabled)
+        if let errorToThrow { throw errorToThrow }
+        isEnabled = enabled
+        statusDescription = enabled ? "On" : "Off"
+    }
+}
+
+private enum FakeLoginError: Error, LocalizedError {
+    case denied
+
+    var errorDescription: String? { "Login item denied in test." }
+}
+
+@Suite("App model settings, privacy and coaching state")
+@MainActor
+struct AppModelTests {
+    private struct Fixture {
+        let model: AppModel
+        let history: HistoryStore
+        let configStore: InMemoryConfigStore
+        let secretStore: InMemorySecretStore
+        let launchAtLogin: FakeLaunchAtLogin
+        let coordinator: SuggestionCoordinator
+        let surface: FakeTextSurface
+    }
+
+    private func makeFixture(
+        now: Date = makeDate(2026, 12, 23, 12),
+        accessibility: Bool = true,
+        keyPresent: Bool = false
+    ) throws -> Fixture {
+        let history = try HistoryStore(path: ":memory:")
+        let configStore = InMemoryConfigStore()
+        let secretStore = InMemorySecretStore(key: keyPresent ? "fixture-key-not-real" : nil)
+        let surface = FakeTextSurface(snapshot: nil)
+        let coordinator = SuggestionCoordinator(
+            client: StubSuggestionClient { _, _, _ in nil },
+            configProvider: { configStore.load() },
+            apiKeyProvider: { try secretStore.readAPIKey() },
+            surface: surface,
+            history: history,
+            now: { now },
+            debounceNanoseconds: 1_000_000
+        )
+        let launch = FakeLaunchAtLogin()
+        let model = AppModel(
+            historyStore: history,
+            configStore: configStore,
+            secretStore: secretStore,
+            coordinator: coordinator,
+            launchAtLoginController: launch,
+            calendar: fixedCalendar(),
+            now: { now },
+            accessibilityProvider: { accessibility }
+        )
+        return Fixture(
+            model: model,
+            history: history,
+            configStore: configStore,
+            secretStore: secretStore,
+            launchAtLogin: launch,
+            coordinator: coordinator,
+            surface: surface
+        )
+    }
+
+    @Test("Model ID, prompt override and exclusion list persist through the config store")
+    func configPersistence() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        #expect(model.config.modelID == "google/gemma-4-26b-a4b-it")
+
+        model.updateModelID("  vendor/model-v2 ")
+        #expect(fixture.configStore.config.modelID == "  vendor/model-v2 ")
+        #expect(model.config.normalizedModelID == "vendor/model-v2")
+
+        model.updatePromptOverride("Use concise Polish.")
+        #expect(fixture.configStore.load().promptOverride == "Use concise Polish.")
+        model.resetPromptOverride()
+        #expect(fixture.configStore.load().promptOverride.isEmpty)
+
+        model.updateExcludedBundleIDs(text: "com.example.Editor\n\n com.other.App \ncom.example.Editor")
+        #expect(fixture.configStore.load().excludedBundleIDs == ["com.example.Editor", "com.other.App"])
+        model.resetExcludedBundleIDs()
+        #expect(fixture.configStore.load().excludedBundleIDs == ExclusionPolicy.defaultExcludedBundleIDs)
+    }
+
+    @Test("API key is saved in the secret store boundary and never left in the draft")
+    func apiKeyLifecycle() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        #expect(!model.hasAPIKey)
+
+        model.apiKeyDraft = "   "
+        model.saveAPIKey()
+        #expect(model.keyMessageIsError)
+        #expect(!model.hasAPIKey)
+
+        model.apiKeyDraft = "fixture-key-not-real"
+        model.saveAPIKey()
+        #expect(model.hasAPIKey)
+        #expect(model.apiKeyDraft.isEmpty)
+        #expect(model.keyMessage == "Saved in macOS Keychain.")
+        #expect(!model.keyMessageIsError)
+        #expect(try fixture.secretStore.readAPIKey() == "fixture-key-not-real")
+
+        model.removeAPIKey()
+        #expect(!model.hasAPIKey)
+        #expect(try fixture.secretStore.readAPIKey() == nil)
+        #expect(model.keyMessage == "Key removed from Keychain.")
+    }
+
+    @Test("Launch at login toggle uses the controller and reports failures")
+    func launchAtLogin() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        model.setLaunchAtLogin(true)
+        #expect(fixture.launchAtLogin.isEnabled)
+        #expect(model.launchAtLoginEnabled)
+        #expect(fixture.configStore.load().launchAtLogin)
+        #expect(model.launchAtLoginMessage == "On · On")
+        #expect(!model.launchAtLoginMessageIsError)
+
+        fixture.launchAtLogin.errorToThrow = FakeLoginError.denied
+        model.setLaunchAtLogin(false)
+        #expect(model.launchAtLoginEnabled)
+        #expect(model.launchAtLoginMessageIsError)
+        #expect(model.launchAtLoginMessage?.contains("Login item denied in test.") == true)
+    }
+
+    @Test("Insights expose search, ranges, stats and clearing local history")
+    func insightsAndHistory() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        let now = makeDate(2026, 12, 23, 12)
+        try fixture.history.recordAccepted(
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            explanation: "Przeszłość.",
+            category: .inflection,
+            edits: TextDiff.edits(original: "Wczoraj poszłem do sklepu.", suggestion: "Wczoraj poszedłem do sklepu."),
+            appBundleID: "com.example.Writer",
+            at: now.addingTimeInterval(-3600)
+        )
+        try fixture.history.recordAccepted(
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            explanation: "Przeszłość.",
+            category: .inflection,
+            edits: TextDiff.edits(original: "Wczoraj poszłem do sklepu.", suggestion: "Wczoraj poszedłem do sklepu."),
+            appBundleID: "com.example.Writer",
+            at: now.addingTimeInterval(-7200)
+        )
+        try fixture.history.recordAccepted(
+            original: "Lubie kawe",
+            suggestion: "Lubię kawę",
+            explanation: "Diakrytyki.",
+            category: .spelling,
+            edits: TextDiff.edits(original: "Lubie kawe", suggestion: "Lubię kawę"),
+            appBundleID: "com.example.Writer",
+            at: now.addingTimeInterval(-10800)
+        )
+        model.refreshInsights()
+        #expect(model.stats.totalAccepted == 3)
+        #expect(model.stats.recurringEdits.count == 1)
+        #expect(model.corrections.count == 3)
+        #expect(model.stats.buckets.count == 7)
+
+        model.setSearchText("lubie")
+        #expect(model.corrections.count == 1)
+        #expect(model.corrections.first?.original == "Lubie kawe")
+        #expect(model.stats.totalAccepted == 3)
+
+        model.setSearchText("POSZLEM")
+        #expect(model.corrections.count == 2)
+        model.setSearchText("nie ma")
+        #expect(model.corrections.isEmpty)
+
+        model.setSearchText("")
+        model.setInsightRange(.allTime)
+        #expect(model.insightRange == .allTime)
+        #expect(model.corrections.count == 3)
+        #expect(model.periodLabel != "All recorded history")
+
+        model.clearHistory()
+        #expect(model.corrections.isEmpty)
+        #expect(model.stats.totalAccepted == 0)
+        #expect(model.historyMessage == "Local history and reports cleared.")
+    }
+
+    @Test("On-demand and scheduled coaching reports update selection and archive")
+    func coachingState() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        #expect(model.reports.isEmpty)
+        #expect(model.selectedReport == nil)
+        #expect(model.nextReportLabel.contains("Sunday"))
+        #expect(model.nextReportLabel.contains("19:00"))
+
+        model.generateCoachingNow()
+        #expect(model.reports.count == 1)
+        #expect(model.selectedReport?.trigger == .onDemand)
+        #expect(model.section == .coaching)
+        #expect(model.coachingMessage == "Report generated from your last 7 days.")
+        #expect(!model.coachingMessageIsError)
+
+        #expect(model.scheduledCoachingTick())
+        #expect(model.reports.count == 2)
+        #expect(model.selectedReport?.trigger == .scheduled)
+        #expect(model.coachingMessage == "Your Sunday coaching report is ready.")
+        #expect(!model.scheduledCoachingTick())
+
+        let olderID = model.reports.last?.id
+        model.selectReport(id: olderID)
+        #expect(model.selectedReport?.id == olderID)
+    }
+
+    @Test("Status text reflects accessibility, key and watcher phases")
+    func statusText() throws {
+        let fixture = try makeFixture(accessibility: false, keyPresent: false)
+        let model = fixture.model
+        #expect(!model.accessibilityTrusted)
+        #expect(model.statusText == "Accessibility needed")
+        #expect(model.needsAttention)
+
+        model.refreshAccessibilityStatus()
+        #expect(!model.accessibilityTrusted)
+        // The provider stays false in this fixture; simulate a grant via a new fixture below.
+
+        let granted = try makeFixture(accessibility: true, keyPresent: true)
+        granted.model.setWatcherPhase(.idle)
+        #expect(granted.model.statusText == "Watching · Idle")
+        #expect(!granted.model.needsAttention)
+        granted.model.setWatcherPhase(.debouncing)
+        #expect(granted.model.statusText == "Watching · Typing")
+        granted.model.setWatcherPhase(.checking)
+        #expect(granted.model.statusText == "Watching · Checking")
+        granted.model.setWatcherPhase(.error(.rateLimited(retryAfter: 3)))
+        #expect(granted.model.statusText == "Check failed")
+        #expect(granted.model.needsAttention)
+        granted.model.setWatcherPhase(.error(.missingAPIKey))
+        #expect(granted.model.statusText == "Watching · Key needed")
+    }
+
+    @Test("A granted accessibility provider updates the model")
+    func accessibilityGrant() throws {
+        let history = try HistoryStore(path: ":memory:")
+        let configStore = InMemoryConfigStore()
+        let secretStore = InMemorySecretStore(key: "fixture-key-not-real")
+        let surface = FakeTextSurface(snapshot: nil)
+        let coordinator = SuggestionCoordinator(
+            client: StubSuggestionClient { _, _, _ in nil },
+            configProvider: { configStore.load() },
+            apiKeyProvider: { try secretStore.readAPIKey() },
+            surface: surface,
+            history: history,
+            now: { makeDate(2026, 12, 23, 12) },
+            debounceNanoseconds: 1_000_000
+        )
+        var trusted = false
+        let model = AppModel(
+            historyStore: history,
+            configStore: configStore,
+            secretStore: secretStore,
+            coordinator: coordinator,
+            launchAtLoginController: FakeLaunchAtLogin(),
+            calendar: fixedCalendar(),
+            now: { makeDate(2026, 12, 23, 12) },
+            accessibilityProvider: { trusted }
+        )
+        #expect(!model.accessibilityTrusted)
+        trusted = true
+        model.refreshAccessibilityStatus()
+        #expect(model.accessibilityTrusted)
+        #expect(model.statusText == "Watching · Idle")
+    }
+}
