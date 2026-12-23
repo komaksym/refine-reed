@@ -7,7 +7,6 @@ struct BenchmarkOptions: Equatable {
     let root: URL?
     let endpoint: URL
     let outputsPath: URL?
-
     let showHelp: Bool
 }
 

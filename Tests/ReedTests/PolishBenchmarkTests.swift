@@ -34,6 +34,10 @@ struct PolishBenchmarkTests {
         _ arguments: [String],
         environment: [String: String] = [:]
     ) async -> (code: Int, output: String, error: String) {
+        var arguments = arguments
+        if !arguments.contains("--root") {
+            arguments.append(contentsOf: ["--root", Self.repoRoot.path])
+        }
         var output: [String] = []
         var error: [String] = []
         let code = await BenchmarkCLI.run(
@@ -47,6 +51,25 @@ struct PolishBenchmarkTests {
 
     private func endpoint(for server: MockOpenRouterServer) -> String {
         server.baseURL.appendingPathComponent("api/v1/chat/completions").absoluteString
+    }
+
+    @Test("Path discovery uses only the explicit root and never climbs ancestors")
+    func pathDiscoveryNeverClimbsAncestors() throws {
+        let fileManager = FileManager.default
+        let nestedRoot = Self.repoRoot
+            .appendingPathComponent(".build", isDirectory: true)
+            .appendingPathComponent("benchmark-root-regression-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: nestedRoot, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: nestedRoot) }
+
+        #expect(throws: (any Error).self) {
+            _ = try BenchmarkPaths.discover(root: nestedRoot)
+        }
+
+        let discovered = try BenchmarkPaths.discover(root: Self.repoRoot)
+        #expect(discovered.root.standardizedFileURL == Self.repoRoot.standardizedFileURL)
+        #expect(fileManager.fileExists(atPath: discovered.scorer.path))
+        #expect(fileManager.fileExists(atPath: discovered.fixtures.path))
     }
 
     @Test("Bundled suite routes 19 cases and skips 6 exclusions without wrong rejections")

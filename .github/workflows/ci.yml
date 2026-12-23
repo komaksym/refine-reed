@@ -100,11 +100,11 @@ jobs:
       - name: Run evaluation tests
         run: python3 -m unittest discover -s Evaluation/tests
 
-      - name: Measure offline benchmark
+      - name: Run guarded offline benchmark
         timeout-minutes: 2
         run: |
           swift build -j 2 --product PolishBenchmark
-          /usr/bin/time -l .build/debug/PolishBenchmark --dry-run
+          python3 scripts/run-polish-benchmark.py --dry-run
 
       - name: Run verification script
         run: |
