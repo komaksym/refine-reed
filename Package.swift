@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "ReedKit", targets: ["ReedKit"]),
         .executable(name: "RefineReed", targets: ["ReedReed"]),
         .executable(name: "ReedSnapshots", targets: ["ReedSnapshots"]),
+        .executable(name: "PolishBenchmark", targets: ["PolishBenchmark"]),
     ],
     targets: [
         .target(
@@ -35,9 +36,14 @@ let package = Package(
             name: "ReedSnapshots",
             dependencies: ["ReedCore", "ReedKit"]
         ),
+        .executableTarget(
+            name: "PolishBenchmark",
+            dependencies: ["ReedCore"],
+            path: "Evaluation/PolishBenchmark"
+        ),
         .testTarget(
             name: "ReedTests",
-            dependencies: ["ReedCore", "ReedKit"],
+            dependencies: ["ReedCore", "ReedKit", "PolishBenchmark"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("Network"),
