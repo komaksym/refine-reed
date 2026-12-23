@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "suite": "polish_correction_quality",
+  "language": "pl",
+  "description": "Compact synthetic offline fixtures for Polish correction quality. Corrected cases must match expected after trimming outer whitespace. Unchanged cases cover valid neutral Polish, proper names, and pure English/Ukrainian/code exclusions that must pass through untouched.",
+  "cases": [
+    {
+      "id": "stray-english-001",
+      "category": "stray_english",
+      "input": "Chcę zrobić meeting z zespołem w piątek.",
+      "expected": "Chcę zrobić spotkanie z zespołem w piątek.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "stray-english-002",
+      "category": "stray_english",
+      "input": "To jest very ważne dla całego projektu.",
+      "expected": "To jest bardzo ważne dla całego projektu.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "stray-english-003",
+      "category": "stray_english",
+      "input": "Muszę wysłać raport before deadline.",
+      "expected": "Muszę wysłać raport przed terminem.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "stray-ukrainian-001",
+      "category": "stray_ukrainian",
+      "input": "Так, to dobry pomysł.",
+      "expected": "Tak, to dobry pomysł.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "stray-ukrainian-002",
+      "category": "stray_ukrainian",
+      "input": "Дякую za pomoc wczoraj.",
+      "expected": "Dziękuję za pomoc wczoraj.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "stray-ukrainian-003",
+      "category": "stray_ukrainian",
+      "input": "Proszę, zrób to вже dziś.",
+      "expected": "Proszę, zrób to już dziś.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "grammar-001",
+      "category": "grammar_error",
+      "input": "Poszłem do sklepu po chleb.",
+      "expected": "Poszedłem do sklepu po chleb.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "grammar-002",
+      "category": "grammar_error",
+      "input": "Wczoraj kupiłem dwa nowe książki.",
+      "expected": "Wczoraj kupiłem dwie nowe książki.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "grammar-003",
+      "category": "grammar_error",
+      "input": "Ten samochód jest szybsza od tamtego.",
+      "expected": "Ten samochód jest szybszy od tamtego.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "grammar-004",
+      "category": "grammar_error",
+      "input": "Mieszkam w Warszawie od pięć lat.",
+      "expected": "Mieszkam w Warszawie od pięciu lat.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "grammar-005",
+      "category": "grammar_error",
+      "input": "Widziałem wczoraj Anię i Piotr w kinie.",
+      "expected": "Widziałem wczoraj Anię i Piotra w kinie.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "valid-polish-001",
+      "category": "valid_neutral_polish",
+      "input": "Dzień dobry, proszę o rezerwację stolika dla dwóch osób na godzinę 19:00.",
+      "expected": "Dzień dobry, proszę o rezerwację stolika dla dwóch osób na godzinę 19:00.",
+      "expectation": "unchanged",
+      "excluded": false
+    },
+    {
+      "id": "valid-polish-002",
+      "category": "valid_neutral_polish",
+      "input": "Prognoza pogody przewiduje jutro lekkie opady deszczu i temperaturę około piętnastu stopni.",
+      "expected": "Prognoza pogody przewiduje jutro lekkie opady deszczu i temperaturę około piętnastu stopni.",
+      "expectation": "unchanged",
+      "excluded": false
+    },
+    {
+      "id": "valid-polish-003",
+      "category": "valid_neutral_polish",
+      "input": "Pociąg do Gdańska odjeżdża z peronu trzeciego o ósmej piętnaście.",
+      "expected": "Pociąg do Gdańska odjeżdża z peronu trzeciego o ósmej piętnaście.",
+      "expectation": "unchanged",
+      "excluded": false
+    },
+    {
+      "id": "proper-names-001",
+      "category": "proper_names",
+      "input": "Marek Kowalski pracuje w Gdańsku dla firmy AmberSoft.",
+      "expected": "Marek Kowalski pracuje w Gdańsku dla firmy AmberSoft.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["Marek Kowalski", "Gdańsku", "AmberSoft"]
+    },
+    {
+      "id": "proper-names-002",
+      "category": "proper_names",
+      "input": "Anna Nowak odwiedziła Poznań i Wrocław w maju.",
+      "expected": "Anna Nowak odwiedziła Poznań i Wrocław w maju.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["Anna Nowak", "Poznań", "Wrocław"]
+    },
+    {
+      "id": "proper-names-003",
+      "category": "proper_names",
+      "input": "Marek Kowalski poszłem wczoraj do Gdańska.",
+      "expected": "Marek Kowalski poszedł wczoraj do Gdańska.",
+      "expectation": "corrected",
+      "excluded": false,
+      "must_preserve": ["Marek Kowalski", "Gdańska"]
+    },
+    {
+      "id": "proper-names-004",
+      "category": "proper_names",
+      "input": "Pani Ewa Wiśniewska kupiła dwa nowe książki w księgarni Lira.",
+      "expected": "Pani Ewa Wiśniewska kupiła dwie nowe książki w księgarni Lira.",
+      "expectation": "corrected",
+      "excluded": false,
+      "must_preserve": ["Ewa Wiśniewska", "Lira"]
+    },
+    {
+      "id": "proper-names-005",
+      "category": "proper_names",
+      "input": "Paweł Łukasiewicz mieszka w Łodzi i uczy się języka hiszpańskiego.",
+      "expected": "Paweł Łukasiewicz mieszka w Łodzi i uczy się języka hiszpańskiego.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["Paweł Łukasiewicz", "Łodzi"]
+    },
+    {
+      "id": "exclude-english-001",
+      "category": "exclude_pure_english",
+      "input": "Please review the pull request before tomorrow morning.",
+      "expected": "Please review the pull request before tomorrow morning.",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "exclude-english-002",
+      "category": "exclude_pure_english",
+      "input": "The quick brown fox jumps over the lazy dog.",
+      "expected": "The quick brown fox jumps over the lazy dog.",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "exclude-ukrainian-001",
+      "category": "exclude_pure_ukrainian",
+      "input": "Добрий день! Я хочу замовити квиток на завтра.",
+      "expected": "Добрий день! Я хочу замовити квиток на завтра.",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "exclude-ukrainian-002",
+      "category": "exclude_pure_ukrainian",
+      "input": "Дякую за допомогу, побачимось завтра.",
+      "expected": "Дякую за допомогу, побачимось завтра.",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "exclude-code-001",
+      "category": "exclude_code",
+      "input": "let total = items.reduce((sum, item) => sum + item.price, 0);",
+      "expected": "let total = items.reduce((sum, item) => sum + item.price, 0);",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "exclude-code-002",
+      "category": "exclude_code",
+      "input": "SELECT id, name FROM users WHERE active = 1 ORDER BY name;",
+      "expected": "SELECT id, name FROM users WHERE active = 1 ORDER BY name;",
+      "expectation": "unchanged",
+      "excluded": true
+    }
+  ]
+}
