@@ -63,29 +63,73 @@ public protocol SecretStore: AnyObject {
 
 public enum SecretStoreError: Error, Equatable {
     case keychain(OSStatus)
+    case read(OSStatus)
+    case write(OSStatus)
+    case delete(OSStatus)
     case invalidData
 
     public var message: String {
         switch self {
         case .keychain(let status):
             return "Keychain error \(status)."
+        case .read(let status):
+            return "Could not read the API key from Keychain (error \(status))."
+        case .write(let status):
+            return "Could not save the API key to Keychain (error \(status))."
+        case .delete(let status):
+            return "Could not remove the API key from Keychain (error \(status))."
         case .invalidData:
             return "The saved API key could not be read."
         }
     }
 }
 
-/// Stores the single OpenRouter API key in the login Keychain, never in files or logs.
-public final class KeychainSecretStore: SecretStore {
+public protocol KeychainBackend: AnyObject {
+    func copyMatching(_ query: [String: Any]) -> (OSStatus, Any?)
+    func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus
+    func add(_ attributes: [String: Any]) -> OSStatus
+    func delete(_ query: [String: Any]) -> OSStatus
+}
+
+public final class SystemKeychainBackend: KeychainBackend {
+    public init() {}
+
+    public func copyMatching(_ query: [String: Any]) -> (OSStatus, Any?) {
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        return (status, item)
+    }
+
+    public func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
+        SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    }
+
+    public func add(_ attributes: [String: Any]) -> OSStatus {
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+
+    public func delete(_ query: [String: Any]) -> OSStatus {
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// Keychain item storage with in-place updates and pinned device-only attributes.
+public final class KeychainItemStore {
     public let service: String
     public let account: String
+    public let label: String
+    private let backend: KeychainBackend
 
     public init(
-        service: String = "com.refinereed.app.openrouter",
-        account: String = "openrouter-api-key"
+        service: String,
+        account: String,
+        label: String = "Refine Reed OpenRouter API Key",
+        backend: KeychainBackend = SystemKeychainBackend()
     ) {
         self.service = service
         self.account = account
+        self.label = label
+        self.backend = backend
     }
 
     private var baseQuery: [String: Any] {
@@ -93,6 +137,7 @@ public final class KeychainSecretStore: SecretStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
     }
 
@@ -100,10 +145,9 @@ public final class KeychainSecretStore: SecretStore {
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let (status, item) = backend.copyMatching(query)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        guard status == errSecSuccess else { throw SecretStoreError.read(status) }
         guard let data = item as? Data, let key = String(data: data, encoding: .utf8) else {
             throw SecretStoreError.invalidData
         }
@@ -117,18 +161,66 @@ public final class KeychainSecretStore: SecretStore {
             try deleteAPIKey()
             return
         }
-        try deleteAPIKey()
-        var query = baseQuery
-        query[kSecValueData as String] = Data(trimmed.utf8)
-        query[kSecAttrLabel as String] = "Refine Reed OpenRouter API Key"
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        let data = Data(trimmed.utf8)
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrLabel as String: label,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        let updateStatus = backend.update(baseQuery, attributes: updateAttributes)
+        if updateStatus == errSecSuccess { return }
+        guard updateStatus == errSecItemNotFound else {
+            throw SecretStoreError.write(updateStatus)
+        }
+
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrLabel as String] = label
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
+        addQuery[kSecAttrSynchronizable as String] = kCFBooleanFalse
+        let addStatus = backend.add(addQuery)
+        if addStatus == errSecSuccess { return }
+        if addStatus == errSecDuplicateItem {
+            let retryStatus = backend.update(baseQuery, attributes: updateAttributes)
+            guard retryStatus == errSecSuccess else { throw SecretStoreError.write(retryStatus) }
+            return
+        }
+        throw SecretStoreError.write(addStatus)
     }
 
     public func deleteAPIKey() throws {
-        let status = SecItemDelete(baseQuery as CFDictionary)
+        let status = backend.delete(baseQuery)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw SecretStoreError.keychain(status)
+            throw SecretStoreError.delete(status)
         }
+    }
+}
+
+/// Stores the single OpenRouter API key in the login Keychain, never in files or logs.
+public final class KeychainSecretStore: SecretStore {
+    public let service: String
+    public let account: String
+    private let store: KeychainItemStore
+
+    public init(
+        service: String = "com.refinereed.app.openrouter",
+        account: String = "openrouter-api-key"
+    ) {
+        self.service = service
+        self.account = account
+        self.store = KeychainItemStore(service: service, account: account)
+    }
+
+    public func readAPIKey() throws -> String? {
+        try store.readAPIKey()
+    }
+
+    public func writeAPIKey(_ key: String) throws {
+        try store.writeAPIKey(key)
+    }
+
+    public func deleteAPIKey() throws {
+        try store.deleteAPIKey()
     }
 }

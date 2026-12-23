@@ -4,22 +4,55 @@ public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
+final class RedirectPolicyDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let originalURL = task.originalRequest?.url ?? response.url
+        guard let originalURL,
+            let targetURL = request.url,
+            URLSessionTransport.allowsRedirect(from: originalURL, to: targetURL)
+        else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+}
+
 public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     private let timeout: TimeInterval
+    private let configuration: URLSessionConfiguration?
+    private let redirectDelegate = RedirectPolicyDelegate()
     private let lock = NSLock()
     private var session: URLSession?
 
     public init(session: URLSession) {
-        self.timeout = 20
-        self.session = session
+        self.timeout = session.configuration.timeoutIntervalForRequest
+        self.configuration = session.configuration.copy() as? URLSessionConfiguration
+        self.session = nil
     }
 
-    public init(timeout: TimeInterval = 20) {
+    public init(timeout: TimeInterval = 20, configuration: URLSessionConfiguration? = nil) {
         self.timeout = timeout
+        self.configuration = configuration
         self.session = nil
     }
 
     public static func makeSession(timeout: TimeInterval = 20) -> URLSession {
+        let configuration = makeConfiguration(timeout: timeout)
+        return URLSession(
+            configuration: configuration,
+            delegate: RedirectPolicyDelegate(),
+            delegateQueue: nil
+        )
+    }
+
+    private static func makeConfiguration(timeout: TimeInterval) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout + 5
@@ -28,7 +61,7 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration)
+        return configuration
     }
 
     private func currentSession() -> URLSession {
@@ -37,7 +70,13 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         if let session {
             return session
         }
-        let created = Self.makeSession(timeout: timeout)
+        let resolvedConfiguration =
+            configuration?.copy() as? URLSessionConfiguration ?? Self.makeConfiguration(timeout: timeout)
+        let created = URLSession(
+            configuration: resolvedConfiguration,
+            delegate: redirectDelegate,
+            delegateQueue: nil
+        )
         session = created
         return created
     }
@@ -48,6 +87,18 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
             throw WatcherError.invalidResponse("OpenRouter returned a non-HTTP response.")
         }
         return (data, http)
+    }
+
+    static func allowsRedirect(from original: URL, to target: URL) -> Bool {
+        guard let originalHost = original.host?.lowercased(),
+            let targetHost = target.host?.lowercased(),
+            !originalHost.isEmpty,
+            targetHost == originalHost,
+            target.scheme?.lowercased() == "https"
+        else {
+            return false
+        }
+        return true
     }
 }
 
@@ -95,6 +146,9 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
         apiKey: String,
         text: String
     ) async throws -> SuggestionPayload? {
+        guard Self.isAllowedEndpoint(endpoint) else {
+            throw WatcherError.invalidConfiguration("OpenRouter endpoint must use HTTPS.")
+        }
         let model = config.normalizedModelID
         guard !model.isEmpty else {
             throw WatcherError.invalidConfiguration("Model ID is empty. Add an OpenRouter model ID in Settings.")
@@ -128,7 +182,7 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
         } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
             if error.code == .timedOut { throw WatcherError.timeout }
-            throw WatcherError.network(error.localizedDescription)
+            throw WatcherError.network(Self.networkMessage(for: error.code))
         } catch let error as WatcherError {
             throw error
         } catch {
@@ -154,6 +208,53 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
             throw WatcherError.invalidResponse("OpenRouter returned no choices.")
         }
         return try SuggestionPayloadParser.parse(content, original: text)
+    }
+
+    public static let loopbackHosts: Set<String> = [
+        "127.0.0.1",
+        "::1",
+        "[::1]",
+        "localhost",
+    ]
+
+    public static func isAllowedEndpoint(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        if scheme == "https" { return true }
+        return scheme == "http" && loopbackHosts.contains(host)
+    }
+
+    static func networkMessage(for code: URLError.Code) -> String {
+        switch code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive:
+            return "No internet connection is available."
+        case .cannotFindHost, .dnsLookupFailed:
+            return "The server could not be found."
+        case .cannotConnectToHost:
+            return "Could not connect to the server."
+        case .networkConnectionLost:
+            return "The network connection was lost."
+        case .secureConnectionFailed,
+            .serverCertificateHasBadDate,
+            .serverCertificateUntrusted,
+            .serverCertificateHasUnknownRoot,
+            .serverCertificateNotYetValid,
+            .clientCertificateRejected,
+            .clientCertificateRequired,
+            .appTransportSecurityRequiresSecureConnection:
+            return "A secure connection could not be established."
+        case .badURL, .unsupportedURL:
+            return "The endpoint URL is not valid."
+        case .badServerResponse, .cannotParseResponse:
+            return "The server returned an invalid response."
+        case .userAuthenticationRequired, .userCancelledAuthentication:
+            return "The server rejected the request."
+        case .resourceUnavailable:
+            return "The network resource is unavailable."
+        default:
+            return "The network request failed."
+        }
     }
 
     private static func sanitizedErrorMessage(from data: Data, apiKey: String) -> String {

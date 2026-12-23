@@ -237,10 +237,26 @@ public final class SuggestionCoordinator {
                             .reply(revision: revision, selection: snapshot.selection, outcome: .failure(error))
                         )
                         return
+                    } catch let error as SecretStoreError {
+                        if Task.isCancelled { return }
+                        self.dispatch(
+                            .reply(
+                                revision: revision,
+                                selection: snapshot.selection,
+                                outcome: .failure(.keychain(error.message))
+                            )
+                        )
+                        return
                     } catch {
                         if Task.isCancelled { return }
                         self.dispatch(
-                            .reply(revision: revision, selection: snapshot.selection, outcome: .failure(.missingAPIKey))
+                            .reply(
+                                revision: revision,
+                                selection: snapshot.selection,
+                                outcome: .failure(
+                                    .keychain("Could not read the API key from Keychain.")
+                                )
+                            )
                         )
                         return
                     }

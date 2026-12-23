@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-public final class ReedWindowController: NSWindowController {
+public final class ReedWindowController: NSWindowController, NSWindowDelegate {
     private let model: AppModel
 
     public init(model: AppModel) {
@@ -30,6 +30,7 @@ public final class ReedWindowController: NSWindowController {
             window.center()
         }
         super.init(window: window)
+        window.delegate = self
     }
 
     @available(*, unavailable)
@@ -42,5 +43,9 @@ public final class ReedWindowController: NSWindowController {
         guard let window else { return }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        model.clearAPIKeyDraft()
     }
 }

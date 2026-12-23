@@ -38,6 +38,9 @@ final class InMemoryConfigStore: ConfigStore {
 final class InMemorySecretStore: SecretStore {
     private let lock = NSLock()
     private var key: String?
+    var readError: Error?
+    var writeError: Error?
+    var deleteError: Error?
 
     init(key: String? = nil) {
         self.key = key
@@ -46,18 +49,21 @@ final class InMemorySecretStore: SecretStore {
     func readAPIKey() throws -> String? {
         lock.lock()
         defer { lock.unlock() }
+        if let readError { throw readError }
         return key
     }
 
     func writeAPIKey(_ key: String) throws {
         lock.lock()
         defer { lock.unlock() }
+        if let writeError { throw writeError }
         self.key = key
     }
 
     func deleteAPIKey() throws {
         lock.lock()
         defer { lock.unlock() }
+        if let deleteError { throw deleteError }
         key = nil
     }
 }

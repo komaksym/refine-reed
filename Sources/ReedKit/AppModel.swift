@@ -40,6 +40,7 @@ public final class AppModel: ObservableObject {
     private let calendar: Calendar
     private let nowProvider: () -> Date
     private let accessibilityProvider: () -> Bool
+    private var apiKeyReadFailed = false
 
     @Published public var config: AppConfig
     @Published public var section: AppSection = .insights
@@ -90,7 +91,7 @@ public final class AppModel: ObservableObject {
         self.config = configStore.load()
         self.now = now()
         self.coachingService = CoachingService(store: historyStore)
-        self.hasAPIKey = (try? secretStore.readAPIKey()) != nil
+        self.hasAPIKey = false
         self.launchAtLoginEnabled = launchAtLoginController.isEnabled
         self.accessibilityTrusted = accessibilityProvider()
         self.watcherPhase = coordinator.phase
@@ -112,6 +113,7 @@ public final class AppModel: ObservableObject {
 
     public var statusText: String {
         if !accessibilityTrusted { return "Accessibility needed" }
+        if apiKeyReadFailed { return "Watching · Keychain error" }
         switch watcherPhase {
         case .idle:
             return hasAPIKey ? "Watching · Idle" : "Watching · Key needed"
@@ -176,8 +178,15 @@ public final class AppModel: ObservableObject {
     }
 
     public func openSection(_ section: AppSection) {
+        if self.section == .settings && section != .settings {
+            apiKeyDraft = ""
+        }
         self.section = section
         refreshCurrentSection()
+    }
+
+    public func clearAPIKeyDraft() {
+        apiKeyDraft = ""
     }
 
     public func refreshCurrentSection() {
@@ -321,8 +330,27 @@ public final class AppModel: ObservableObject {
     }
 
     public func refreshAPIKeyStatus() {
-        let newValue = (try? secretStore.readAPIKey()) != nil
-        if newValue != hasAPIKey { hasAPIKey = newValue }
+        do {
+            let newValue = try secretStore.readAPIKey() != nil
+            if apiKeyReadFailed {
+                apiKeyReadFailed = false
+                keyMessage = nil
+                keyMessageIsError = false
+            }
+            if newValue != hasAPIKey { hasAPIKey = newValue }
+        } catch {
+            apiKeyReadFailed = true
+            hasAPIKey = false
+            keyMessage = secretStoreMessage(error, fallback: "Could not read the API key from Keychain.")
+            keyMessageIsError = true
+        }
+    }
+
+    private func secretStoreMessage(_ error: Error, fallback: String) -> String {
+        if let secretError = error as? SecretStoreError {
+            return secretError.message
+        }
+        return fallback
     }
 
     public func saveAPIKey() {
@@ -335,12 +363,17 @@ public final class AppModel: ObservableObject {
         }
         do {
             try secretStore.writeAPIKey(trimmed)
+            apiKeyReadFailed = false
             hasAPIKey = true
             keyMessage = "Saved in macOS Keychain."
             keyMessageIsError = false
         } catch {
-            hasAPIKey = (try? secretStore.readAPIKey()) != nil
-            keyMessage = (error as? SecretStoreError)?.message ?? "Could not save the key."
+            do {
+                hasAPIKey = try secretStore.readAPIKey() != nil
+            } catch {
+                hasAPIKey = false
+            }
+            keyMessage = secretStoreMessage(error, fallback: "Could not save the key to Keychain.")
             keyMessageIsError = true
         }
     }
@@ -348,12 +381,13 @@ public final class AppModel: ObservableObject {
     public func removeAPIKey() {
         do {
             try secretStore.deleteAPIKey()
+            apiKeyReadFailed = false
             hasAPIKey = false
             apiKeyDraft = ""
             keyMessage = "Key removed from Keychain."
             keyMessageIsError = false
         } catch {
-            keyMessage = (error as? SecretStoreError)?.message ?? "Could not remove the key."
+            keyMessage = secretStoreMessage(error, fallback: "Could not remove the key from Keychain.")
             keyMessageIsError = true
         }
     }

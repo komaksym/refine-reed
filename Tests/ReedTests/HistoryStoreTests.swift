@@ -249,4 +249,85 @@ struct HistoryStoreTests {
         #expect(fetched.count == 1)
         #expect(fetched[0].suggestion == "Lubię kawę")
     }
+
+    @Test("History creates a private directory and enforces file permissions")
+    func filePermissions() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reed-history-perms-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let directory = base.appendingPathComponent("state", isDirectory: true)
+        let url = directory.appendingPathComponent("history.sqlite")
+
+        let store = try HistoryStore(url: url)
+        try record(
+            store,
+            original: "Lubie kawe",
+            suggestion: "Lubię kawę",
+            category: .spelling,
+            at: makeDate(2026, 12, 20, 10)
+        )
+
+        let directoryPermissions = try FileManager.default.attributesOfItem(atPath: directory.path)[.posixPermissions]
+        #expect((directoryPermissions as? NSNumber)?.intValue == 0o700)
+
+        for path in [url.path, url.path + "-wal", url.path + "-shm"] {
+            #expect(FileManager.default.fileExists(atPath: path))
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        }
+    }
+
+    @Test("Delete-all removes rows and leaves no deleted text in SQLite files")
+    func deleteAllScrubsFiles() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reed-history-scrub-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite")
+        let marker = "PRIVATE-MARKER-7f9c2a"
+        let marker2 = "PRIVATE-SUGGESTION-4b8e1d"
+
+        do {
+            let store = try HistoryStore(url: url)
+            try record(
+                store,
+                original: "Tekst \(marker).",
+                suggestion: "Tekst \(marker2).",
+                category: .spelling,
+                at: makeDate(2026, 12, 20, 10)
+            )
+            let report = CoachingReportGenerator.generate(
+                corrections: [],
+                generatedAt: makeDate(2026, 12, 20, 19, 5),
+                trigger: .scheduled,
+                calendar: fixedCalendar()
+            )
+            _ = try store.saveReport(report)
+
+            try store.deleteAllHistory()
+            #expect(try store.fetchCorrections().isEmpty)
+            #expect(try store.fetchReports().isEmpty)
+
+            let files = [url.path, url.path + "-wal", url.path + "-shm"]
+            for path in files where FileManager.default.fileExists(atPath: path) {
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                let text = String(decoding: data, as: UTF8.self)
+                #expect(!text.contains(marker))
+                #expect(!text.contains(marker2))
+            }
+            let walPath = url.path + "-wal"
+            if FileManager.default.fileExists(atPath: walPath) {
+                let walSize = try FileManager.default.attributesOfItem(atPath: walPath)[.size] as? NSNumber
+                #expect(walSize?.intValue == 0)
+            }
+            for path in files where FileManager.default.fileExists(atPath: path) {
+                let attributes = try FileManager.default.attributesOfItem(atPath: path)
+                #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+            }
+        }
+
+        let reopened = try HistoryStore(url: url)
+        #expect(try reopened.fetchCorrections().isEmpty)
+        #expect(try reopened.fetchReports().isEmpty)
+    }
 }

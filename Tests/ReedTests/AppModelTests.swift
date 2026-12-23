@@ -1,5 +1,6 @@
 import Foundation
 import ReedCore
+import Security
 import Testing
 
 @testable import ReedKit
@@ -121,6 +122,62 @@ struct AppModelTests {
         #expect(!model.hasAPIKey)
         #expect(try fixture.secretStore.readAPIKey() == nil)
         #expect(model.keyMessage == "Key removed from Keychain.")
+    }
+
+    @Test("Keychain read, write and delete errors surface distinctly from a missing key")
+    func keychainErrorsSurface() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        let readError = SecretStoreError.read(errSecInteractionNotAllowed)
+        fixture.secretStore.readError = readError
+        model.refreshAPIKeyStatus()
+        #expect(!model.hasAPIKey)
+        #expect(model.statusText == "Watching · Keychain error")
+        #expect(model.keyMessageIsError)
+        #expect(model.keyMessage == readError.message)
+        #expect(readError.message != SecretStoreError.read(errSecAuthFailed).message)
+
+        fixture.secretStore.readError = nil
+        model.refreshAPIKeyStatus()
+        #expect(model.keyMessage == nil)
+        #expect(!model.keyMessageIsError)
+
+        let writeError = SecretStoreError.write(errSecInteractionNotAllowed)
+        fixture.secretStore.writeError = writeError
+        model.apiKeyDraft = "fixture-key-not-real"
+        model.saveAPIKey()
+        #expect(!model.hasAPIKey)
+        #expect(model.keyMessageIsError)
+        #expect(model.keyMessage == writeError.message)
+        #expect(model.apiKeyDraft.isEmpty)
+        #expect(writeError.message != readError.message)
+
+        fixture.secretStore.writeError = nil
+        model.apiKeyDraft = "fixture-key-not-real"
+        model.saveAPIKey()
+        #expect(model.hasAPIKey)
+
+        let deleteError = SecretStoreError.delete(errSecInteractionNotAllowed)
+        fixture.secretStore.deleteError = deleteError
+        model.removeAPIKey()
+        #expect(model.hasAPIKey)
+        #expect(model.keyMessageIsError)
+        #expect(model.keyMessage == deleteError.message)
+        #expect(deleteError.message != writeError.message)
+    }
+
+    @Test("Leaving Settings or clearing the draft removes any typed API key")
+    func apiKeyDraftClearedOutsideSettings() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        model.openSection(.settings)
+        model.apiKeyDraft = "draft-key-not-real"
+        model.openSection(.insights)
+        #expect(model.apiKeyDraft.isEmpty)
+
+        model.apiKeyDraft = "draft-key-not-real"
+        model.clearAPIKeyDraft()
+        #expect(model.apiKeyDraft.isEmpty)
     }
 
     @Test("Launch at login toggle uses the controller and reports failures")

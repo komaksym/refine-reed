@@ -57,9 +57,15 @@ public enum SearchNormalizer {
 /// Local SQLite store for accepted Correction History and Weekly Coaching Reports.
 public final class HistoryStore: @unchecked Sendable {
     private let lock = NSLock()
+    private let path: String
     private var database: OpaquePointer?
 
     public init(path: String) throws {
+        self.path = path
+        if !Self.isInMemory(path) {
+            try Self.preparePrivateDirectory(for: path)
+            try Self.preparePrivateDatabaseFile(at: path)
+        }
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let code = sqlite3_open_v2(path, &handle, flags, nil)
@@ -71,6 +77,7 @@ public final class HistoryStore: @unchecked Sendable {
         database = handle
         sqlite3_busy_timeout(handle, 1_000)
         try migrate()
+        try enforceFilePermissions()
     }
 
     public convenience init(url: URL) throws {
@@ -85,8 +92,91 @@ public final class HistoryStore: @unchecked Sendable {
             create: true
         )
         let directory = base.appendingPathComponent("RefineReed", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try preparePrivateDirectory(for: directory.appendingPathComponent("history.sqlite").path)
         return directory.appendingPathComponent("history.sqlite")
+    }
+
+    private static func isInMemory(_ path: String) -> Bool {
+        path == ":memory:" || path.isEmpty
+    }
+
+    private static func preparePrivateDirectory(for databasePath: String) throws {
+        let directory = URL(fileURLWithPath: databasePath).deletingLastPathComponent()
+        let directoryPath = directory.path
+        let normalized = directory.standardizedFileURL.path
+        guard !directoryPath.isEmpty, directoryPath != ".", normalized != "/" else { return }
+
+        let fileManager = FileManager.default
+        if !fileManager.fileExists(atPath: directoryPath) {
+            do {
+                try fileManager.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: NSNumber(value: 0o700)]
+                )
+            } catch {
+                throw HistoryStoreError.open("Could not create the local history folder.")
+            }
+        }
+
+        let sharedRoots: Set<String> = [
+            "/tmp",
+            "/private/tmp",
+            "/var/folders",
+            fileManager.temporaryDirectory.standardizedFileURL.path,
+            NSHomeDirectory(),
+        ]
+        guard !sharedRoots.contains(normalized) else { return }
+        do {
+            try fileManager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o700)],
+                ofItemAtPath: directoryPath
+            )
+        } catch {
+            throw HistoryStoreError.open("Could not secure the local history folder.")
+        }
+    }
+
+    private static func preparePrivateDatabaseFile(at path: String) throws {
+        let fileManager = FileManager.default
+        if !fileManager.fileExists(atPath: path) {
+            let created = fileManager.createFile(
+                atPath: path,
+                contents: nil,
+                attributes: [.posixPermissions: NSNumber(value: 0o600)]
+            )
+            guard created else {
+                throw HistoryStoreError.open("Could not create the local history file.")
+            }
+        }
+        do {
+            try fileManager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o600)],
+                ofItemAtPath: path
+            )
+        } catch {
+            throw HistoryStoreError.open("Could not secure the local history file.")
+        }
+    }
+
+    private func enforceFilePermissions() throws {
+        guard !Self.isInMemory(path) else { return }
+        let fileManager = FileManager.default
+        for suffix in ["", "-wal", "-shm"] {
+            let filePath = path + suffix
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: filePath, isDirectory: &isDirectory), !isDirectory.boolValue else {
+                continue
+            }
+            do {
+                try fileManager.setAttributes(
+                    [.posixPermissions: NSNumber(value: 0o600)],
+                    ofItemAtPath: filePath
+                )
+            } catch {
+                throw HistoryStoreError.open("Could not secure local history files.")
+            }
+        }
     }
 
     deinit {
@@ -106,6 +196,7 @@ public final class HistoryStore: @unchecked Sendable {
         try withLock {
             let sql = """
                 PRAGMA journal_mode = WAL;
+                PRAGMA secure_delete = ON;
                 CREATE TABLE IF NOT EXISTS corrections (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     created_at REAL NOT NULL,
@@ -207,7 +298,9 @@ public final class HistoryStore: @unchecked Sendable {
             }
             bind(searchText, to: statement, index: 8)
             try checkDone(sqlite3_step(statement), database: database)
-            return sqlite3_last_insert_rowid(database)
+            let rowID = sqlite3_last_insert_rowid(database)
+            try enforceFilePermissions()
+            return rowID
         }
     }
 
@@ -329,6 +422,7 @@ public final class HistoryStore: @unchecked Sendable {
             bind(json, to: statement, index: 5)
             try checkDone(sqlite3_step(statement), database: database)
             let rowID = sqlite3_last_insert_rowid(database)
+            try enforceFilePermissions()
             return report.withID(rowID)
         }
     }
@@ -384,6 +478,10 @@ public final class HistoryStore: @unchecked Sendable {
     public func deleteAllHistory() throws {
         try withLock {
             try execLocked("DELETE FROM corrections; DELETE FROM coaching_reports;")
+            try execLocked("PRAGMA wal_checkpoint(TRUNCATE);")
+            try execLocked("VACUUM;")
+            try execLocked("PRAGMA wal_checkpoint(TRUNCATE);")
+            try enforceFilePermissions()
         }
     }
 

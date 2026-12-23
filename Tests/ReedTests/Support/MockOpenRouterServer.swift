@@ -105,6 +105,7 @@ final class MockOpenRouterServer: @unchecked Sendable {
     func start() async throws {
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
+        parameters.requiredInterfaceType = .loopback
         let newListener = try NWListener(using: parameters, on: .any)
         listener = newListener
         let once = ResumeOnce()
@@ -248,5 +249,5 @@ func makeTestTransport(timeout: TimeInterval = 5) -> URLSessionTransport {
     configuration.urlCache = nil
     configuration.httpShouldSetCookies = false
     configuration.httpCookieAcceptPolicy = .never
-    return URLSessionTransport(session: URLSession(configuration: configuration))
+    return URLSessionTransport(timeout: timeout, configuration: configuration)
 }

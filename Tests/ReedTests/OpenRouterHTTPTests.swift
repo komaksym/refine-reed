@@ -211,11 +211,219 @@ struct OpenRouterHTTPTests {
             // Expected.
         }
     }
+
+    @Test("Non-HTTPS endpoints are rejected except explicit loopback test hosts")
+    func endpointPolicy() async throws {
+        #expect(OpenRouterClient.isAllowedEndpoint(URL(string: "https://api.example.com/v1/chat")!))
+        #expect(OpenRouterClient.isAllowedEndpoint(URL(string: "http://127.0.0.1:8080/v1/chat")!))
+        #expect(OpenRouterClient.isAllowedEndpoint(URL(string: "http://[::1]:8080/v1/chat")!))
+        #expect(OpenRouterClient.isAllowedEndpoint(URL(string: "http://localhost:8080/v1/chat")!))
+        #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "http://api.example.com/v1/chat")!))
+        #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "ftp://127.0.0.1/v1/chat")!))
+        #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "http://127.0.0.1.api.example.com/v1/chat")!))
+        #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "http://localhost.api.example.com/v1/chat")!))
+
+        let transport = RecordingHTTPTransport()
+        let client = OpenRouterClient(
+            transport: transport,
+            endpoint: URL(string: "http://api.example.com/v1/chat/completions")!
+        )
+        do {
+            _ = try await client.suggest(config: .defaultConfig, apiKey: "test-key-not-real", text: "Lubie kawe.")
+            Issue.record("Expected insecure endpoint rejection")
+        } catch let error as WatcherError {
+            guard case .invalidConfiguration = error else {
+                Issue.record("Expected invalidConfiguration, got \(error)")
+                return
+            }
+            #expect(!error.isRetryable)
+            #expect(!error.message.contains("api.example.com"))
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test("Redirects to non-HTTPS or cross-host targets are rejected")
+    func redirectRejection() async throws {
+        #expect(
+            URLSessionTransport.allowsRedirect(
+                from: URL(string: "https://api.example.com/a")!,
+                to: URL(string: "https://api.example.com/b")!
+            )
+        )
+        #expect(
+            !URLSessionTransport.allowsRedirect(
+                from: URL(string: "https://api.example.com/a")!,
+                to: URL(string: "https://other.example.com/b")!
+            )
+        )
+        #expect(
+            !URLSessionTransport.allowsRedirect(
+                from: URL(string: "https://api.example.com/a")!,
+                to: URL(string: "http://api.example.com/b")!
+            )
+        )
+        #expect(
+            !URLSessionTransport.allowsRedirect(
+                from: URL(string: "http://127.0.0.1:1234/a")!,
+                to: URL(string: "http://127.0.0.1:1234/b")!
+            )
+        )
+
+        let target = MockOpenRouterServer { _ in .chatCompletion(content: "{}") }
+        try await target.start()
+        defer { target.stop() }
+        let targetURL = target.baseURL.appendingPathComponent("steal").absoluteString
+        let origin = MockOpenRouterServer { _ in
+            MockHTTPResponse(status: 302, headers: ["Location": targetURL], body: Data())
+        }
+        try await origin.start()
+        defer { origin.stop() }
+        let client = OpenRouterClient(
+            transport: makeTestTransport(),
+            endpoint: origin.baseURL.appendingPathComponent("api/v1/chat/completions")
+        )
+        do {
+            _ = try await client.suggest(config: .defaultConfig, apiKey: "test-key-not-real", text: "Lubie kawe.")
+            Issue.record("Expected redirect rejection")
+        } catch let error as WatcherError {
+            guard case .http(let status, _) = error else {
+                Issue.record("Expected HTTP redirect error, got \(error)")
+                return
+            }
+            #expect(status == 302)
+        }
+        #expect(origin.requests.count == 1)
+        #expect(origin.requests.first?.header("authorization") == "Bearer test-key-not-real")
+        #expect(target.requests.isEmpty)
+
+        let crossHostOrigin = MockOpenRouterServer { _ in
+            MockHTTPResponse(
+                status: 307,
+                headers: ["Location": "https://other.example.com/steal"],
+                body: Data()
+            )
+        }
+        try await crossHostOrigin.start()
+        defer { crossHostOrigin.stop() }
+        let crossHostClient = OpenRouterClient(
+            transport: makeTestTransport(),
+            endpoint: crossHostOrigin.baseURL.appendingPathComponent("api/v1/chat/completions")
+        )
+        do {
+            _ = try await crossHostClient.suggest(
+                config: .defaultConfig,
+                apiKey: "test-key-not-real",
+                text: "Lubie kawe."
+            )
+            Issue.record("Expected cross-host redirect rejection")
+        } catch let error as WatcherError {
+            guard case .http(let status, _) = error else {
+                Issue.record("Expected HTTP redirect error, got \(error)")
+                return
+            }
+            #expect(status == 307)
+        }
+        #expect(crossHostOrigin.requests.count == 1)
+    }
+
+    @Test("URLError codes map to fixed messages without leaking raw descriptions or paths")
+    func urlErrorMapping() async throws {
+        let endpoint = URL(string: "https://api.example.com/v1/chat/completions")!
+        let cases: [(URLError.Code, String)] = [
+            (.notConnectedToInternet, "No internet connection is available."),
+            (.cannotFindHost, "The server could not be found."),
+            (.cannotConnectToHost, "Could not connect to the server."),
+            (.networkConnectionLost, "The network connection was lost."),
+            (.secureConnectionFailed, "A secure connection could not be established."),
+            (.badServerResponse, "The server returned an invalid response."),
+        ]
+        for (code, expected) in cases {
+            let error = URLError(
+                code,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "raw failure /Users/private/Library/Keychains/login.keychain-db secret-token"
+                ]
+            )
+            let client = OpenRouterClient(transport: FailingHTTPTransport(error), endpoint: endpoint)
+            do {
+                _ = try await client.suggest(config: .defaultConfig, apiKey: "test-key-not-real", text: "Lubie kawe.")
+                Issue.record("Expected network error")
+            } catch let watcherError as WatcherError {
+                #expect(watcherError == .network(expected))
+                #expect(!watcherError.message.contains("raw failure"))
+                #expect(!watcherError.message.contains("/Users/private"))
+                #expect(!watcherError.message.contains("keychain-db"))
+                #expect(!watcherError.message.contains("secret-token"))
+            }
+        }
+
+        let timeoutClient = OpenRouterClient(
+            transport: FailingHTTPTransport(URLError(.timedOut)),
+            endpoint: endpoint
+        )
+        await #expect(throws: WatcherError.timeout) {
+            _ = try await timeoutClient.suggest(
+                config: .defaultConfig,
+                apiKey: "test-key-not-real",
+                text: "Lubie kawe."
+            )
+        }
+
+        let cancelledClient = OpenRouterClient(
+            transport: FailingHTTPTransport(URLError(.cancelled)),
+            endpoint: endpoint
+        )
+        do {
+            _ = try await cancelledClient.suggest(
+                config: .defaultConfig,
+                apiKey: "test-key-not-real",
+                text: "Lubie kawe."
+            )
+            Issue.record("Expected cancellation")
+        } catch is CancellationError {
+            // Expected.
+        }
+    }
 }
 
 private struct BlockingTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await Task.sleep(nanoseconds: 2_000_000_000)
         throw WatcherError.timeout
+    }
+}
+
+private final class RecordingHTTPTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _requests: [URLRequest] = []
+
+    var requests: [URLRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _requests
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        record(request)
+        throw WatcherError.timeout
+    }
+
+    private func record(_ request: URLRequest) {
+        lock.lock()
+        defer { lock.unlock() }
+        _requests.append(request)
+    }
+}
+
+private final class FailingHTTPTransport: HTTPTransport, @unchecked Sendable {
+    private let error: Error
+
+    init(_ error: Error) {
+        self.error = error
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        throw error
     }
 }

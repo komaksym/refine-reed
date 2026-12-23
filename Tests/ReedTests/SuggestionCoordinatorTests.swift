@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 
 @testable import ReedCore
@@ -256,6 +257,27 @@ struct SuggestionCoordinatorTests {
 
         coordinator.fieldChanged(surface.currentSnapshot()!)
         #expect(await waitUntil { coordinator.phase.error == .missingAPIKey })
+        #expect(client.requests.isEmpty)
+    }
+
+    @Test("Keychain read errors surface distinctly instead of looking like a missing key")
+    func keychainReadFailureError() async throws {
+        let surface = FakeTextSurface(snapshot: makeSnapshot("Lubie kawe"))
+        let history = try HistoryStore(path: ":memory:")
+        let client = ControllableClient()
+        let secretError = SecretStoreError.read(errSecInteractionNotAllowed)
+        let coordinator = SuggestionCoordinator(
+            client: client,
+            configProvider: { .defaultConfig },
+            apiKeyProvider: { throw secretError },
+            surface: surface,
+            history: history,
+            debounceNanoseconds: 5_000_000
+        )
+
+        coordinator.fieldChanged(surface.currentSnapshot()!)
+        #expect(await waitUntil { coordinator.phase.error == .keychain(secretError.message) })
+        #expect(coordinator.phase.error != .missingAPIKey)
         #expect(client.requests.isEmpty)
     }
 

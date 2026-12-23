@@ -35,6 +35,9 @@ public struct SettingsView: View {
             model.refreshAPIKeyStatus()
             model.refreshAccessibilityStatus()
         }
+        .onDisappear {
+            model.clearAPIKeyDraft()
+        }
     }
 
     private var header: some View {
@@ -208,7 +211,7 @@ public struct SettingsView: View {
                 sectionHeading(
                     "App Exclusion List",
                     subtitle:
-                        "One bundle ID or prefix* per line. Terminals, code editors, and password managers are excluded by default; secure and sensitive fields are always skipped."
+                        "One bundle ID or prefix* per line. Terminals, code editors, and password managers are excluded by default, and an empty list restores those defaults. Secure and sensitive fields are always skipped."
                 )
                 ZStack(alignment: .topLeading) {
                     TextEditor(
@@ -228,7 +231,7 @@ public struct SettingsView: View {
                             .stroke(ReedTheme.border, lineWidth: 0.9)
                     )
                     if model.config.excludedBundleIDs.isEmpty {
-                        Text("No apps excluded besides always-on sensitive field checks.")
+                        Text("Empty list uses the default exclusions. Sensitive fields are always skipped.")
                             .font(ReedTheme.Fonts.body(12.5))
                             .foregroundStyle(ReedTheme.tertiaryInk)
                             .padding(.horizontal, 12)

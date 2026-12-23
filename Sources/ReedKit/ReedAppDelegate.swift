@@ -27,6 +27,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var accessibilityTrusted = false
     private var watcherPhase: WatcherPhase = .idle
     private var statusAPIKeyPresent: Bool?
+    private var statusKeychainError = false
     private var pendingScheduledReportID: Int64?
     private var hasPendingScheduledMessage = false
 
@@ -199,6 +200,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         self.model = model
         accessibilityTrusted = model.accessibilityTrusted
         statusAPIKeyPresent = model.hasAPIKey
+        statusKeychainError = false
         watcherPhase = coordinator.phase
         if hasPendingScheduledMessage {
             model.coachingMessage = "Your Sunday coaching report is ready."
@@ -371,6 +373,9 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         if !accessibilityTrusted {
             return "Accessibility needed"
         }
+        if statusKeychainError {
+            return "Watching · Keychain error"
+        }
         switch watcherPhase {
         case .idle:
             guard let hasKey = statusAPIKeyPresent else { return "Watching" }
@@ -416,8 +421,15 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             model.refreshAccessibilityStatus()
             model.refreshAPIKeyStatus()
             statusAPIKeyPresent = model.hasAPIKey
+            statusKeychainError = false
         } else {
-            statusAPIKeyPresent = (try? secretStore.readAPIKey()) != nil
+            do {
+                statusAPIKeyPresent = try secretStore.readAPIKey() != nil
+                statusKeychainError = false
+            } catch {
+                statusAPIKeyPresent = false
+                statusKeychainError = true
+            }
         }
     }
 

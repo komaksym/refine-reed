@@ -113,6 +113,7 @@ public enum SuggestionOutcome: Equatable, Sendable {
 
 public enum WatcherError: Error, Equatable, Sendable {
     case missingAPIKey
+    case keychain(String)
     case invalidConfiguration(String)
     case network(String)
     case http(status: Int, message: String)
@@ -126,6 +127,8 @@ public enum WatcherError: Error, Equatable, Sendable {
         switch self {
         case .missingAPIKey:
             return "Add your OpenRouter API key in Settings to check Polish text."
+        case .keychain(let detail):
+            return detail.isEmpty ? "Could not read the API key from Keychain." : detail
         case .invalidConfiguration(let reason):
             return reason.isEmpty ? "Check the model configuration in Settings." : reason
         case .network(let detail):
@@ -157,7 +160,7 @@ public enum WatcherError: Error, Equatable, Sendable {
             return true
         case .http(let status, _):
             return status >= 500 || status == 408
-        case .missingAPIKey, .invalidConfiguration, .applyFailed:
+        case .missingAPIKey, .keychain, .invalidConfiguration, .applyFailed:
             return false
         }
     }
