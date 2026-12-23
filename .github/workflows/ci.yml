@@ -7,9 +7,6 @@ on:
 permissions:
   contents: read
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -21,19 +18,84 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Select runner toolchain
+        id: toolchain
+        shell: bash
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          xcodes=(/Applications/Xcode_*.app)
+          print_toolchains() {
+            echo "Available Xcode toolchains:"
+            local apps=(/Applications/Xcode*.app)
+            if [ "${#apps[@]}" -eq 0 ]; then
+              echo "  (none found under /Applications)"
+            else
+              printf '  %s\n' "${apps[@]}"
+            fi
+          }
+          if [ "${#xcodes[@]}" -eq 0 ]; then
+            echo "::error::No Xcode_*.app toolchains found in /Applications"
+            print_toolchains
+            exit 1
+          fi
+          newest_xcode="$(python3 - "${xcodes[@]}" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          def version_key(path):
+              match = re.search(r"Xcode_(\d+(?:\.\d+)*)", Path(path).name)
+              return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+          print(max(sys.argv[1:], key=version_key))
+          PY
+          )"
+          echo "Selected toolchain: $newest_xcode"
+          export DEVELOPER_DIR="$newest_xcode/Contents/Developer"
           if [ ! -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]; then
-            echo "::error::Xcode 26.3 toolchain is not installed at $DEVELOPER_DIR"
+            echo "::error::Selected toolchain is missing xcodebuild: $DEVELOPER_DIR"
+            print_toolchains
+            exit 1
+          fi
+          xcode_version="$(xcodebuild -version | sed -n '1s/^Xcode //p')"
+          if [ -z "$xcode_version" ]; then
+            echo "::error::Could not determine Xcode version from $newest_xcode"
+            print_toolchains
             exit 1
           fi
           xcodebuild -version
-          xcrun swift --version
-          xcrun swift-format --version
+          swift_output="$(xcrun swift --version 2>&1)"
+          printf '%s\n' "$swift_output"
+          swift_version="$(printf '%s\n' "$swift_output" | sed -nE '1s/.*Swift version ([0-9]+(\.[0-9]+)*).*/\1/p')"
+          swift_major="${swift_version%%.*}"
+          if [ -z "$swift_major" ] || [ "$swift_major" -lt 6 ]; then
+            echo "::error::Swift 6+ is required; selected toolchain reported: ${swift_version:-unknown}"
+            print_toolchains
+            exit 1
+          fi
+          if ! xcrun swift-format --version; then
+            echo "::error::swift-format is unavailable in $newest_xcode"
+            print_toolchains
+            exit 1
+          fi
+          {
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          } >> "$GITHUB_ENV"
+          {
+            echo "xcode_version=$xcode_version"
+            echo "swift_version=$swift_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM build directory
+        uses: actions/cache@0057852bfaa89a56745cba3c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: macos-15-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}
 
       - name: Run evaluation tests
         run: python3 -m unittest discover -s Evaluation/tests
