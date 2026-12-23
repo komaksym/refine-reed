@@ -269,6 +269,120 @@ struct WatcherStateMachineTests {
         #expect(machine.phase == .idle)
     }
 
+    @Test("Partial selective apply recomputes category; full apply keeps model category")
+    func partialApplyRecomputesCategory() {
+        let original = "Dobrze , Lubie kawe"
+        let suggested = "Dobrze, Lubię kawę"
+
+        var machine = WatcherStateMachine()
+        let snap = makeSuggestion(
+            &machine,
+            text: original,
+            suggested: suggested,
+            explanation: "Mieszane poprawki.",
+            category: .loanword
+        )
+        guard let suggestion = machine.phase.suggestion else {
+            Issue.record("Expected suggestion")
+            return
+        }
+        #expect(suggestion.category == .loanword)
+        #expect(suggestion.edits.count == 3)
+        guard let spacingEdit = suggestion.edits.first(where: { $0.originalText == " " && $0.replacement.isEmpty }),
+            let spellingEdit = suggestion.edits.first(where: {
+                $0.originalText == "Lubie" && $0.replacement == "Lubię"
+            })
+        else {
+            Issue.record("Expected separate punctuation and spelling edits")
+            return
+        }
+
+        let spellingEffects = machine.handle(
+            .applyRequested(
+                editIDs: [spellingEdit.id],
+                liveFieldID: snap.fieldID,
+                liveText: snap.text,
+                liveSelection: snap.selection
+            )
+        )
+        guard let spellingApplied = containsApply(spellingEffects) else {
+            Issue.record("Expected spelling apply")
+            return
+        }
+        #expect(spellingApplied.newText == "Dobrze , Lubię kawe")
+        #expect(spellingApplied.edits.map(\.id) == [spellingEdit.id])
+        #expect(spellingApplied.category == .spelling)
+
+        var punctuationMachine = WatcherStateMachine()
+        let punctuationSnap = makeSuggestion(
+            &punctuationMachine,
+            text: original,
+            suggested: suggested,
+            explanation: "Mieszane poprawki.",
+            category: .loanword
+        )
+        let punctuationEffects = punctuationMachine.handle(
+            .applyRequested(
+                editIDs: [spacingEdit.id],
+                liveFieldID: punctuationSnap.fieldID,
+                liveText: punctuationSnap.text,
+                liveSelection: punctuationSnap.selection
+            )
+        )
+        guard let punctuationApplied = containsApply(punctuationEffects) else {
+            Issue.record("Expected punctuation apply")
+            return
+        }
+        #expect(punctuationApplied.newText == "Dobrze, Lubie kawe")
+        #expect(punctuationApplied.category == .punctuation)
+
+        var fullMachine = WatcherStateMachine()
+        let fullSnap = makeSuggestion(
+            &fullMachine,
+            text: original,
+            suggested: suggested,
+            explanation: "Mieszane poprawki.",
+            category: .loanword
+        )
+        let fullEffects = fullMachine.handle(
+            .applyRequested(
+                editIDs: nil,
+                liveFieldID: fullSnap.fieldID,
+                liveText: fullSnap.text,
+                liveSelection: fullSnap.selection
+            )
+        )
+        guard let fullApplied = containsApply(fullEffects) else {
+            Issue.record("Expected full apply")
+            return
+        }
+        #expect(fullApplied.newText == suggested)
+        #expect(fullApplied.edits.count == 3)
+        #expect(fullApplied.category == .loanword)
+
+        var explicitFullMachine = WatcherStateMachine()
+        let explicitSnap = makeSuggestion(
+            &explicitFullMachine,
+            text: original,
+            suggested: suggested,
+            explanation: "Mieszane poprawki.",
+            category: .loanword
+        )
+        guard let explicitSuggestion = explicitFullMachine.phase.suggestion else {
+            Issue.record("Expected suggestion")
+            return
+        }
+        let explicitEffects = explicitFullMachine.handle(
+            .applyRequested(
+                editIDs: Set(explicitSuggestion.edits.map(\.id)),
+                liveFieldID: explicitSnap.fieldID,
+                liveText: explicitSnap.text,
+                liveSelection: explicitSnap.selection
+            )
+        )
+        #expect(containsApply(explicitEffects)?.category == .loanword)
+    }
+
     @Test("Empty edit selection does not apply")
     func emptySelectionDoesNotApply() {
         var machine = WatcherStateMachine()

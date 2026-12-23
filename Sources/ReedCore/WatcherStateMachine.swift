@@ -511,6 +511,18 @@ public struct WatcherStateMachine: Sendable {
             selectedEdits = suggestion.edits
         }
 
+        let appliedCategory: MistakeCategory
+        if selectedEdits.count == suggestion.edits.count {
+            appliedCategory = suggestion.category
+        } else {
+            appliedCategory = MistakeCategory.classify(
+                original: suggestion.original,
+                suggestion: suggestion.suggested,
+                modelCategory: nil,
+                edits: selectedEdits
+            )
+        }
+
         let fieldNS = current.text as NSString
         let sentenceRange = suggestion.sentenceRange
         guard sentenceRange.location != NSNotFound,
@@ -560,7 +572,7 @@ public struct WatcherStateMachine: Sendable {
             newText: fullNewText,
             selection: NSRange(location: newCaret, length: 0),
             edits: selectedEdits,
-            category: suggestion.category,
+            category: appliedCategory,
             explanation: suggestion.explanation,
             fullSuggested: suggestion.suggested,
             field: current,
