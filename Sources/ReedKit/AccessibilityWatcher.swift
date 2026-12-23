@@ -491,6 +491,7 @@ public final class AccessibilityWatcher {
         if let old = focusedElement {
             observation.unobserve(element: old)
         }
+        notifyFocusLostIfNeeded()
         lastValue = nil
         lastSelection = nil
         lastFieldID = nil

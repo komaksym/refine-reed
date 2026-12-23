@@ -29,8 +29,9 @@ if [ -n "$secret_hits" ]; then
     fail "possible secret literal: $secret_hits"
 fi
 
-# The app must stay event-driven through Accessibility, not raw input capture or clipboard scraping.
-forbidden="$(grep -RInE '\b(CGEventTap|CGEventCreate|CGEventPost|IOHIDManager|NSPasteboard|charactersIgnoringModifiers)\b' Sources 2>/dev/null || true)"
+# The app must stay event-driven through Accessibility and scoped Carbon hotkeys,
+# not raw input capture, event monitors or clipboard scraping.
+forbidden="$(grep -RInE '\b(CGEventTap|CGEventTapCreate|CGEventTapEnable|CGEventCreate|CGEventPost|CGEventSource|IOHIDManager|NSPasteboard|charactersIgnoringModifiers|addGlobalMonitorForEvents|addLocalMonitorForEvents)\b' Sources 2>/dev/null || true)"
 if [ -n "$forbidden" ]; then
     fail "forbidden input or clipboard API usage: $forbidden"
 fi
@@ -38,9 +39,15 @@ fi
 if grep -nE '\.characters\b' Sources/ReedKit/SuggestionKeyMonitor.swift >/dev/null 2>&1; then
     fail "SuggestionKeyMonitor must inspect key codes only, never characters"
 fi
-monitor_hits="$(grep -RIn 'addGlobalMonitorForEvents\|addLocalMonitorForEvents' Sources 2>/dev/null | grep -v '^Sources/ReedKit/SuggestionKeyMonitor.swift:' || true)"
-if [ -n "$monitor_hits" ]; then
-    fail "event monitor outside SuggestionKeyMonitor: $monitor_hits"
+hotkey_hits="$(grep -RInE '\b(RegisterEventHotKey|UnregisterEventHotKey|InstallEventHandler|RemoveEventHandler|GetEventParameter)\b' Sources 2>/dev/null | grep -v '^Sources/ReedKit/SuggestionKeyMonitor.swift:' || true)"
+if [ -n "$hotkey_hits" ]; then
+    fail "global hotkey API outside SuggestionKeyMonitor: $hotkey_hits"
+fi
+if ! grep -q 'RegisterEventHotKey' Sources/ReedKit/SuggestionKeyMonitor.swift; then
+    fail "SuggestionKeyMonitor must use RegisterEventHotKey"
+fi
+if ! grep -q 'kEventHotKeyExclusive' Sources/ReedKit/SuggestionKeyMonitor.swift; then
+    fail "SuggestionKeyMonitor must register exclusive hotkeys"
 fi
 if ! grep -q 'keyCode' Sources/ReedKit/SuggestionKeyMonitor.swift; then
     fail "SuggestionKeyMonitor is missing key-code filtering"
