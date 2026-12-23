@@ -217,7 +217,7 @@ struct HistoryStoreTests {
         #expect(reports[0].id == onDemand.id)
         #expect(reports[0].trigger == .onDemand)
         #expect(reports[1].id == saved.id)
-        #expect(reports[1].summary.contains("No accepted corrections"))
+        #expect(reports[1].summary.contains("Brak przyjętych poprawek"))
         #expect(try store.latestReportDate(trigger: .scheduled) == now)
 
         try store.deleteAllHistory()

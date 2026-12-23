@@ -10,23 +10,23 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
 
     public var title: String {
         switch self {
-        case .punctuation: return "Punctuation"
-        case .spelling: return "Spelling"
-        case .inflection: return "Inflection"
-        case .syntax: return "Syntax"
-        case .style: return "Style"
-        case .loanword: return "Loanword"
+        case .punctuation: return "Interpunkcja"
+        case .spelling: return "Ortografia"
+        case .inflection: return "Fleksja"
+        case .syntax: return "Składnia"
+        case .style: return "Styl"
+        case .loanword: return "Zapożyczenia"
         }
     }
 
     public var shortTitle: String {
         switch self {
-        case .punctuation: return "Punctuation"
-        case .spelling: return "Spelling"
-        case .inflection: return "Inflection"
-        case .syntax: return "Syntax"
-        case .style: return "Style"
-        case .loanword: return "English / Ukrainian"
+        case .punctuation: return "Interpunkcja"
+        case .spelling: return "Ortografia"
+        case .inflection: return "Fleksja"
+        case .syntax: return "Składnia"
+        case .style: return "Styl"
+        case .loanword: return "Zapożyczenia"
         }
     }
 
@@ -44,17 +44,19 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
     public var tip: String {
         switch self {
         case .punctuation:
-            return "Check commas before „że”, „który” and inside subordinate clauses."
+            return
+                "Sprawdzaj przecinki przed „że”, „który” i w zdaniach podrzędnych; "
+                + "nie stawiaj spacji przed znakami interpunkcyjnymi."
         case .spelling:
-            return "Watch Polish diacritics and pairs like ó/u, rz/ż, and ch/h."
+            return "Uważaj na polskie znaki diakrytyczne oraz pary ó/u, rz/ż i ch/h."
         case .inflection:
-            return "Match case, gender, and number endings; reread noun–adjective pairs."
+            return "Dopasuj przypadek, rodzaj i liczbę końcówek; przeczytaj ponownie pary rzeczownik–przymiotnik."
         case .syntax:
-            return "Keep word order natural and avoid calques from English word order."
+            return "Układaj wyrazy w naturalnej kolejności po polsku i unikaj kalk z angielskiego."
         case .style:
-            return "Prefer short, neutral sentences and cut filler words."
+            return "Wybieraj krótkie, neutralne zdania i usuwaj zbędne wypełniacze."
         case .loanword:
-            return "Replace English or Ukrainian insertions with Polish when meaning stays clear."
+            return "Zastępuj angielskie i ukraińskie wtrącenia polskimi słowami, gdy znaczenie pozostaje jasne."
         }
     }
 

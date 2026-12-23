@@ -33,7 +33,7 @@ struct SuggestionCardPresentationTests {
             enabledEditIDs: [0, 1],
             showWhy: false
         )
-        #expect(full.headerTitle == "Spelling – Polish")
+        #expect(full.headerTitle == "Ortografia – Polish")
         #expect(full.whyButtonTitle == "Why")
         #expect(full.explanationHeading == "Explanation – Polish")
         #expect(full.applyTitle == "Apply")
@@ -226,7 +226,7 @@ struct SuggestionCardPresentationTests {
             showWhy: false
         )
         #expect(!presentation.hasMultipleEdits)
-        #expect(presentation.headerTitle == "Inflection – Polish")
+        #expect(presentation.headerTitle == "Fleksja – Polish")
         #expect(presentation.previewText == "Wczoraj poszedłem do sklepu.")
     }
 }

@@ -96,6 +96,24 @@ struct MistakeCategoryTests {
         #expect(category == .syntax)
     }
 
+    @Test("Polish category titles, short titles and tips are localized")
+    func polishCopy() {
+        #expect(MistakeCategory.punctuation.title == "Interpunkcja")
+        #expect(MistakeCategory.spelling.title == "Ortografia")
+        #expect(MistakeCategory.inflection.title == "Fleksja")
+        #expect(MistakeCategory.syntax.title == "Składnia")
+        #expect(MistakeCategory.style.title == "Styl")
+        #expect(MistakeCategory.loanword.title == "Zapożyczenia")
+        #expect(MistakeCategory.loanword.shortTitle == "Zapożyczenia")
+        #expect(MistakeCategory.inflection.tip.contains("Dopasuj"))
+        #expect(MistakeCategory.loanword.tip.contains("Zastępuj"))
+        for category in MistakeCategory.allCases {
+            #expect(!category.title.isEmpty)
+            #expect(!category.shortTitle.isEmpty)
+            #expect(!category.tip.isEmpty)
+        }
+    }
+
     @Test("Heuristic falls back to style for larger rewrites")
     func styleHeuristic() {
         let edits = TextDiff.edits(original: "To jest bardzo dobre", suggestion: "To jest świetne")

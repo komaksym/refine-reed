@@ -54,15 +54,21 @@ struct CoachingTests {
         #expect(report.count(for: .punctuation) == 0)
         #expect(report.recurringEdits.count == 1)
         #expect(report.recurringEdits.first?.count == 2)
-        #expect(report.summary.contains("You accepted 3 Polish corrections"))
-        #expect(report.summary.contains("Inflection (2)"))
-        #expect(report.summary.contains("recurred 2 times"))
+        #expect(report.summary.contains("przyjęto 3 poprawki"))
+        #expect(report.summary.contains("Najczęstsza kategoria to Fleksja (2 poprawki)"))
+        #expect(report.summary.contains("powtórzył się 2 razy"))
         #expect(report.tips.count == 2)
         #expect(report.tips[0].category == .inflection)
-        #expect(report.tips[0].text.contains("Match case"))
-        #expect(report.tips[0].text.contains("recurred"))
+        #expect(report.tips[0].text.contains("Dopasuj"))
+        #expect(report.tips[0].text.contains("powtórzył się"))
         #expect(report.tips[1].category == .loanword)
-        #expect(report.tips[1].text.contains("Replace English"))
+        #expect(report.tips[1].text.contains("Zastępuj"))
+        #expect(report.categoryExamples.count == 2)
+        let inflectionExamples = report.examples(for: .inflection)
+        #expect(inflectionExamples.count == 1)
+        #expect(inflectionExamples.first?.original == "Wczoraj poszłem do sklepu.")
+        #expect(inflectionExamples.first?.suggestion == "Wczoraj poszedłem do sklepu.")
+        #expect(report.examples(for: .punctuation).isEmpty)
     }
 
     @Test("Empty week produces a direction-filled report")
@@ -77,9 +83,92 @@ struct CoachingTests {
         #expect(report.totalAccepted == 0)
         #expect(report.categoryCounts.isEmpty)
         #expect(report.recurringEdits.isEmpty)
-        #expect(report.summary.contains("No accepted corrections"))
+        #expect(report.categoryExamples.isEmpty)
+        #expect(report.summary.contains("Brak przyjętych poprawek"))
         #expect(report.tips.count == 1)
-        #expect(report.tips[0].text.contains("Reread"))
+        #expect(report.tips[0].text.contains("Przeczytaj"))
+    }
+
+    @Test("Weekly report includes up to three deduplicated examples per category")
+    func weeklyExamples() {
+        let now = makeDate(2026, 12, 23, 12)
+        let corrections = [
+            correction("Lubie kawe", "Lubię kawę", category: .spelling, at: makeDate(2026, 12, 17, 10)),
+            correction("Lubie kawe", "Lubię kawę", category: .spelling, at: makeDate(2026, 12, 18, 10)),
+            correction("Dziekuje", "Dziękuję", category: .spelling, at: makeDate(2026, 12, 19, 10)),
+            correction("Juz wiem", "Już wiem", category: .spelling, at: makeDate(2026, 12, 20, 10)),
+            correction("Prosze bardzo", "Proszę bardzo", category: .spelling, at: makeDate(2026, 12, 21, 10)),
+            correction("Lubie kawe", "Lubię kawę", category: .spelling, at: makeDate(2026, 12, 22, 10)),
+            correction("Dobrze , jest", "Dobrze, jest", category: .punctuation, at: makeDate(2026, 12, 22, 12)),
+            correction("Stare zdanie", "Stare zdanie.", category: .punctuation, at: makeDate(2026, 12, 10, 10)),
+        ]
+
+        let report = CoachingReportGenerator.generate(
+            corrections: corrections,
+            generatedAt: now,
+            trigger: .onDemand,
+            calendar: calendar
+        )
+        #expect(report.categoryExamples.count == 2)
+        let spelling = report.categoryExamples.first { $0.category == .spelling }
+        #expect(spelling?.examples.count == 3)
+        #expect(spelling?.examples.first?.original == "Lubie kawe")
+        #expect(spelling?.examples.first?.suggestion == "Lubię kawę")
+        let pairs = spelling?.examples.map { "\($0.original)\u{1F}\($0.suggestion)" } ?? []
+        #expect(Set(pairs).count == pairs.count)
+
+        let punctuation = report.examples(for: .punctuation)
+        #expect(punctuation.count == 1)
+        #expect(punctuation.first?.original == "Dobrze , jest")
+        #expect(punctuation.first?.suggestion == "Dobrze, jest")
+        #expect(report.examples(for: .style).isEmpty)
+    }
+
+    @Test("Polish summary uses natural plural forms")
+    func polishPlurals() {
+        let now = makeDate(2026, 12, 23, 12)
+        func report(count: Int) -> WeeklyCoachingReport {
+            let corrections = (0..<count).map { index in
+                correction(
+                    "Zdanie \(index)",
+                    "Zdanie \(index).",
+                    category: .punctuation,
+                    at: makeDate(2026, 12, 22, 10, index)
+                )
+            }
+            return CoachingReportGenerator.generate(
+                corrections: corrections,
+                generatedAt: now,
+                trigger: .onDemand,
+                calendar: calendar
+            )
+        }
+        #expect(report(count: 1).summary.contains("przyjęto 1 poprawkę"))
+        #expect(report(count: 2).summary.contains("przyjęto 2 poprawki"))
+        #expect(report(count: 5).summary.contains("przyjęto 5 poprawek"))
+    }
+
+    @Test("Legacy report JSON without examples still decodes")
+    func legacyReportDecoding() throws {
+        let json = """
+            {
+              "generatedAt": 0,
+              "periodStart": 0,
+              "periodEnd": 0,
+              "trigger": "onDemand",
+              "totalAccepted": 0,
+              "categoryCounts": [],
+              "recurringEdits": [],
+              "summary": "stary raport",
+              "tips": []
+            }
+            """
+        let report = try JSONDecoder().decode(WeeklyCoachingReport.self, from: Data(json.utf8))
+        #expect(report.categoryExamples.isEmpty)
+        #expect(report.summary == "stary raport")
+        let encoded = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(WeeklyCoachingReport.self, from: encoded)
+        #expect(decoded == report)
     }
 
     @Test("Sunday 19:00 local occurrence is computed before and after the boundary")

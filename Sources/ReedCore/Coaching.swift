@@ -6,8 +6,8 @@ public enum CoachingTrigger: String, Codable, Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .scheduled: return "Weekly schedule"
-        case .onDemand: return "On demand"
+        case .scheduled: return "Harmonogram"
+        case .onDemand: return "Na żądanie"
         }
     }
 }
@@ -34,6 +34,30 @@ public struct CoachingTip: Codable, Equatable, Sendable {
     }
 }
 
+public struct CoachingExample: Codable, Equatable, Sendable, Identifiable {
+    public let original: String
+    public let suggestion: String
+
+    public var id: String { "\(original)\u{1F}\(suggestion)" }
+
+    public init(original: String, suggestion: String) {
+        self.original = original
+        self.suggestion = suggestion
+    }
+}
+
+public struct CategoryExamples: Codable, Equatable, Sendable, Identifiable {
+    public let category: MistakeCategory
+    public let examples: [CoachingExample]
+
+    public var id: String { category.rawValue }
+
+    public init(category: MistakeCategory, examples: [CoachingExample]) {
+        self.category = category
+        self.examples = examples
+    }
+}
+
 public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
     public let id: Int64?
     public let generatedAt: Date
@@ -45,6 +69,12 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
     public let recurringEdits: [RecurringEdit]
     public let summary: String
     public let tips: [CoachingTip]
+    public let categoryExamples: [CategoryExamples]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, generatedAt, periodStart, periodEnd, trigger, totalAccepted
+        case categoryCounts, recurringEdits, summary, tips, categoryExamples
+    }
 
     public init(
         id: Int64? = nil,
@@ -56,7 +86,8 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         categoryCounts: [CategoryCount],
         recurringEdits: [RecurringEdit],
         summary: String,
-        tips: [CoachingTip]
+        tips: [CoachingTip],
+        categoryExamples: [CategoryExamples] = []
     ) {
         self.id = id
         self.generatedAt = generatedAt
@@ -68,6 +99,38 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         self.recurringEdits = recurringEdits
         self.summary = summary
         self.tips = tips
+        self.categoryExamples = categoryExamples
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int64.self, forKey: .id)
+        generatedAt = try container.decode(Date.self, forKey: .generatedAt)
+        periodStart = try container.decode(Date.self, forKey: .periodStart)
+        periodEnd = try container.decode(Date.self, forKey: .periodEnd)
+        trigger = try container.decode(CoachingTrigger.self, forKey: .trigger)
+        totalAccepted = try container.decode(Int.self, forKey: .totalAccepted)
+        categoryCounts = try container.decode([CategoryCount].self, forKey: .categoryCounts)
+        recurringEdits = try container.decode([RecurringEdit].self, forKey: .recurringEdits)
+        summary = try container.decode(String.self, forKey: .summary)
+        tips = try container.decode([CoachingTip].self, forKey: .tips)
+        categoryExamples =
+            try container.decodeIfPresent([CategoryExamples].self, forKey: .categoryExamples) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encode(generatedAt, forKey: .generatedAt)
+        try container.encode(periodStart, forKey: .periodStart)
+        try container.encode(periodEnd, forKey: .periodEnd)
+        try container.encode(trigger, forKey: .trigger)
+        try container.encode(totalAccepted, forKey: .totalAccepted)
+        try container.encode(categoryCounts, forKey: .categoryCounts)
+        try container.encode(recurringEdits, forKey: .recurringEdits)
+        try container.encode(summary, forKey: .summary)
+        try container.encode(tips, forKey: .tips)
+        try container.encode(categoryExamples, forKey: .categoryExamples)
     }
 
     public func withID(_ id: Int64?) -> WeeklyCoachingReport {
@@ -81,12 +144,17 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
             categoryCounts: categoryCounts,
             recurringEdits: recurringEdits,
             summary: summary,
-            tips: tips
+            tips: tips,
+            categoryExamples: categoryExamples
         )
     }
 
     public func count(for category: MistakeCategory) -> Int {
         categoryCounts.first { $0.category == category }?.count ?? 0
+    }
+
+    public func examples(for category: MistakeCategory) -> [CoachingExample] {
+        categoryExamples.first { $0.category == category }?.examples ?? []
     }
 
     public var topCategory: CategoryCount? { categoryCounts.first }
@@ -119,21 +187,34 @@ public enum CoachingReportGenerator {
                 return lhsIndex < rhsIndex
             }
         let recurring = InsightsCalculator.recurringEdits(from: recent)
+        let examples = categoryExamples(from: recent, orderedCategories: categoryCounts)
 
         let summary: String
         if recent.isEmpty {
             summary =
-                "No accepted corrections in the last 7 days. Keep writing in Polish; your next accepted fix will start the next report."
+                "Brak przyjętych poprawek w ostatnich 7 dniach. Pisz dalej po polsku — pierwsza zaakceptowana poprawka rozpocznie kolejny raport."
         } else {
             let total = recent.count
-            let correctionWord = total == 1 ? "correction" : "corrections"
-            var text = "You accepted \(total) Polish \(correctionWord) in the last 7 days."
+            let correctionWord = polishPlural(
+                total,
+                one: "poprawkę",
+                few: "poprawki",
+                many: "poprawek"
+            )
+            var text = "W ciągu ostatnich 7 dni przyjęto \(total) \(correctionWord) w języku polskim."
             if let top = categoryCounts.first {
-                text += " The most frequent category was \(top.category.title) (\(top.count))."
+                let topWord = polishPlural(
+                    top.count,
+                    one: "poprawka",
+                    few: "poprawki",
+                    many: "poprawek"
+                )
+                text += " Najczęstsza kategoria to \(top.category.title) (\(top.count) \(topWord))."
             }
             if let repeated = recurring.first {
+                let times = repeated.count == 1 ? "raz" : "razy"
                 text +=
-                    " The same edit recurred \(repeated.count) times: „\(repeated.original)” → „\(repeated.suggestion)”."
+                    " Ten sam wzorzec powtórzył się \(repeated.count) \(times): „\(repeated.original)” → „\(repeated.suggestion)”."
             }
             summary = text
         }
@@ -146,7 +227,9 @@ public enum CoachingReportGenerator {
                 .reduce(0) { $0 + $1.count }
             var text = item.category.tip
             if repeatCount > 1 {
-                text += " This pattern recurred \(repeatCount) times this week; slow down when you see it."
+                let times = repeatCount == 1 ? "raz" : "razy"
+                text +=
+                    " Ten wzorzec powtórzył się w tym tygodniu \(repeatCount) \(times) — zwolnij, gdy go zauważysz."
             }
             tips.append(CoachingTip(category: item.category, text: text))
         }
@@ -154,7 +237,8 @@ public enum CoachingReportGenerator {
             tips = [
                 CoachingTip(
                     category: .style,
-                    text: "Reread each sentence once before sending; accepted fixes will shape next week's report."
+                    text:
+                        "Przeczytaj każde zdanie raz przed wysłaniem; zaakceptowane poprawki ukształtują przyszły raport."
                 )
             ]
         }
@@ -168,8 +252,66 @@ public enum CoachingReportGenerator {
             categoryCounts: categoryCounts,
             recurringEdits: recurring,
             summary: summary,
-            tips: tips
+            tips: tips,
+            categoryExamples: examples
         )
+    }
+
+    private struct ExampleKey: Hashable {
+        let category: MistakeCategory
+        let original: String
+        let suggestion: String
+    }
+
+    private static func categoryExamples(
+        from corrections: [AcceptedCorrection],
+        orderedCategories: [CategoryCount]
+    ) -> [CategoryExamples] {
+        var grouped: [ExampleKey: (count: Int, lastSeen: Date)] = [:]
+        for correction in corrections {
+            let original = correction.original.trimmingCharacters(in: .whitespacesAndNewlines)
+            let suggestion = correction.suggestion.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !original.isEmpty, !suggestion.isEmpty, original != suggestion else { continue }
+            let key = ExampleKey(
+                category: correction.category,
+                original: original,
+                suggestion: suggestion
+            )
+            if let existing = grouped[key] {
+                grouped[key] = (
+                    count: existing.count + 1,
+                    lastSeen: max(existing.lastSeen, correction.timestamp)
+                )
+            } else {
+                grouped[key] = (count: 1, lastSeen: correction.timestamp)
+            }
+        }
+
+        return orderedCategories.compactMap { item in
+            let examples =
+                grouped
+                .filter { $0.key.category == item.category }
+                .sorted { lhs, rhs in
+                    if lhs.value.count != rhs.value.count { return lhs.value.count > rhs.value.count }
+                    if lhs.value.lastSeen != rhs.value.lastSeen { return lhs.value.lastSeen > rhs.value.lastSeen }
+                    if lhs.key.original != rhs.key.original { return lhs.key.original < rhs.key.original }
+                    return lhs.key.suggestion < rhs.key.suggestion
+                }
+                .prefix(3)
+                .map { CoachingExample(original: $0.key.original, suggestion: $0.key.suggestion) }
+            guard !examples.isEmpty else { return nil }
+            return CategoryExamples(category: item.category, examples: Array(examples))
+        }
+    }
+
+    private static func polishPlural(_ count: Int, one: String, few: String, many: String) -> String {
+        if count == 1 { return one }
+        let mod10 = count % 10
+        let mod100 = count % 100
+        if mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) {
+            return few
+        }
+        return many
     }
 }
 
