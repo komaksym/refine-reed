@@ -33,7 +33,12 @@ class VerifyScriptTest(unittest.TestCase):
 set -euo pipefail
 APP="dist/Refine Reed.app"
 mkdir -p "$APP/Contents/MacOS"
-cp /usr/bin/true "$APP/Contents/MacOS/RefineReed"
+cat > "$APP/Contents/MacOS/RefineReed" <<'PROBE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '{"phys_footprint_bytes": 10485760, "phys_footprint_mb": 10.0, "resident_size_bytes": 20971520, "resident_size_mb": 20.0, "gate_metric": "resident_size < 50 MB (task_vm_info.resident_size, RSS)", "limit_mb": 50.0, "passed": true, "watcher_started": true, "watcher_running": true, "status_item_created": true, "window_created": false, "ax_attachment_isolated": true, "accessibility_trusted": false}\\n' > "$2"
+PROBE
+chmod +x "$APP/Contents/MacOS/RefineReed"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -99,15 +104,6 @@ for image in insights.png coaching.png settings.png insights-light.png card.png 
 done
 """,
             )
-            idle_probe = root / ".build" / "release" / "RefineReed"
-            write_executable(
-                idle_probe,
-                """#!/usr/bin/env bash
-set -euo pipefail
-printf '{"phys_footprint_mb": 10.0, "resident_size_mb": 20.0, "status_item_created": true, "window_created": false, "passed": true}\\n' > "$2"
-""",
-            )
-
             env = os.environ.copy()
             env.update(
                 {
