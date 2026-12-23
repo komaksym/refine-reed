@@ -15,7 +15,7 @@ jobs:
   verify:
     name: Verify
     runs-on: macos-15
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -107,3 +107,19 @@ jobs:
             exit 1
           fi
           bash scripts/verify.sh
+
+      - name: Run cross-process Accessibility verification
+        timeout-minutes: 2
+        run: |
+          if [ ! -f scripts/verify-ax.sh ]; then
+            echo "::error::scripts/verify-ax.sh is missing"
+            exit 1
+          fi
+          bash scripts/verify-ax.sh
+
+      - name: Show Accessibility verification log
+        if: failure()
+        run: |
+          if [ -f artifacts/ax-verification/verify-ax.log ]; then
+            cat artifacts/ax-verification/verify-ax.log
+          fi
