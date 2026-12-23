@@ -26,13 +26,21 @@ final class FakeTextSurface: TextEditingSurface {
 
 final class InMemoryConfigStore: ConfigStore {
     var config: AppConfig
+    private(set) var hasSavedConfig: Bool
+    private(set) var saveCount = 0
 
-    init(config: AppConfig = .defaultConfig) {
+    init(config: AppConfig = .defaultConfig, hasSavedConfig: Bool = true) {
         self.config = config
+        self.hasSavedConfig = hasSavedConfig
     }
 
     func load() -> AppConfig { config }
-    func save(_ config: AppConfig) { self.config = config }
+
+    func save(_ config: AppConfig) {
+        self.config = config
+        hasSavedConfig = true
+        saveCount += 1
+    }
 }
 
 final class InMemorySecretStore: SecretStore {

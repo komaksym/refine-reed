@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 
 @testable import ReedCore
@@ -22,6 +23,33 @@ struct CoachingTests {
             category: category,
             edits: TextDiff.edits(original: original, suggestion: suggestion)
         )
+    }
+
+    private func seedCorruptCorrectionRow(at url: URL, timestamp: Date) throws {
+        var database: OpaquePointer?
+        let code = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil)
+        guard code == SQLITE_OK, let database else {
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Unknown SQLite error"
+            if let database { sqlite3_close(database) }
+            throw HistoryStoreError.open(message)
+        }
+        defer { sqlite3_close(database) }
+
+        let sql = """
+            INSERT INTO corrections
+            (created_at, original, suggestion, explanation, category, edits_json, app_bundle_id, search_text)
+            VALUES (?, 'Stare zdanie', 'Stare zdanie.', 'x', 'punctuation', 'not-json', NULL, 'stare zdanie');
+            """
+        var statement: OpaquePointer?
+        let prepareCode = sqlite3_prepare_v2(database, sql, -1, &statement, nil)
+        guard prepareCode == SQLITE_OK, let statement else {
+            throw HistoryStoreError.sqlite(String(cString: sqlite3_errmsg(database)))
+        }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_double(statement, 1, timestamp.timeIntervalSince1970)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw HistoryStoreError.sqlite(String(cString: sqlite3_errmsg(database)))
+        }
     }
 
     @Test("Weekly report summarizes last 7 days, recurring categories and tips")
@@ -284,5 +312,83 @@ struct CoachingTests {
         #expect(
             service.nextScheduledDate(after: makeDate(2026, 12, 23, 12), calendar: calendar)
                 == makeDate(2026, 12, 27, 19, 0))
+    }
+
+    @Test("Weekly coaching services bound corrections to the seven-day window")
+    func serviceWindowBoundary() throws {
+        let store = try HistoryStore(path: ":memory:")
+        let service = CoachingService(store: store)
+        let now = makeDate(2026, 12, 23, 12)
+        func record(_ original: String, _ suggestion: String, category: MistakeCategory, at timestamp: Date) throws {
+            try store.recordAccepted(
+                original: original,
+                suggestion: suggestion,
+                explanation: "x",
+                category: category,
+                edits: TextDiff.edits(original: original, suggestion: suggestion),
+                at: timestamp
+            )
+        }
+        try record("Stare zdanie", "Stare zdanie.", category: .punctuation, at: makeDate(2026, 12, 16, 23, 59))
+        try record("Pierwszy dzien", "Pierwszy dzień.", category: .spelling, at: makeDate(2026, 12, 17, 0, 0))
+        try record("Ostatnie zdanie", "Ostatnie zdanie.", category: .style, at: makeDate(2026, 12, 23, 12, 0))
+        try record("Przyszle zdanie", "Przyszłe zdanie.", category: .loanword, at: makeDate(2026, 12, 23, 12, 1))
+
+        let onDemand = try service.generateNow(now: now, calendar: calendar)
+        #expect(onDemand.periodStart == makeDate(2026, 12, 17, 0, 0))
+        #expect(onDemand.periodEnd == now)
+        #expect(onDemand.totalAccepted == 2)
+        #expect(onDemand.count(for: .spelling) == 1)
+        #expect(onDemand.count(for: .style) == 1)
+        #expect(onDemand.count(for: .punctuation) == 0)
+        #expect(onDemand.count(for: .loanword) == 0)
+
+        let scheduled = try #require(try service.generateScheduledIfDue(now: now, calendar: calendar))
+        #expect(scheduled.periodStart == makeDate(2026, 12, 17, 0, 0))
+        #expect(scheduled.periodEnd == now)
+        #expect(scheduled.totalAccepted == 2)
+        #expect(scheduled.count(for: .spelling) == 1)
+        #expect(scheduled.count(for: .style) == 1)
+        #expect(scheduled.count(for: .punctuation) == 0)
+        #expect(scheduled.count(for: .loanword) == 0)
+    }
+
+    @Test("Coaching services do not load corrupt corrections outside the seven-day window")
+    func serviceSkipsCorruptRowsOutsideWindow() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reed-coaching-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite")
+
+        let now = makeDate(2026, 12, 23, 12)
+        let store = try HistoryStore(url: url)
+        try seedCorruptCorrectionRow(at: url, timestamp: makeDate(2026, 12, 10, 10))
+        try store.recordAccepted(
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            explanation: "x",
+            category: .inflection,
+            edits: TextDiff.edits(
+                original: "Wczoraj poszłem do sklepu.",
+                suggestion: "Wczoraj poszedłem do sklepu."
+            ),
+            at: makeDate(2026, 12, 22, 10)
+        )
+
+        #expect(throws: HistoryStoreError.corruptData) {
+            _ = try store.fetchCorrections(range: .allTime)
+        }
+
+        let service = CoachingService(store: store)
+        let onDemand = try service.generateNow(now: now, calendar: calendar)
+        #expect(onDemand.trigger == .onDemand)
+        #expect(onDemand.totalAccepted == 1)
+        #expect(onDemand.count(for: .inflection) == 1)
+
+        let scheduled = try #require(try service.generateScheduledIfDue(now: now, calendar: calendar))
+        #expect(scheduled.trigger == .scheduled)
+        #expect(scheduled.totalAccepted == 1)
+        #expect(scheduled.count(for: .inflection) == 1)
     }
 }
