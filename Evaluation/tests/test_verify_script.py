@@ -17,7 +17,7 @@ def write_executable(path, body):
 
 
 class VerifyScriptTest(unittest.TestCase):
-    def run_verify(self, test_output, test_status=0):
+    def run_verify(self, test_output, test_status=0, skip_snapshot=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "scripts").mkdir()
@@ -99,8 +99,10 @@ printf '  pixelWidth: 1600\\n  pixelHeight: 1470\\n'
                 snapshots,
                 """#!/usr/bin/env bash
 set -euo pipefail
-for image in insights.png coaching.png settings.png insights-light.png card.png card-why.png; do
-    printf 'png' > "$1/$image"
+for image in insights.png coaching.png settings.png insights-light.png card.png card-why.png card-long.png; do
+    if [ "$image" != "${FAKE_SKIP_SNAPSHOT:-}" ]; then
+        printf 'png' > "$1/$image"
+    fi
 done
 """,
             )
@@ -111,6 +113,7 @@ done
                     "FAKE_SWIFT_LOG": str(swift_log),
                     "FAKE_TEST_OUTPUT": str(fixture),
                     "FAKE_TEST_STATUS": str(test_status),
+                    "FAKE_SKIP_SNAPSHOT": skip_snapshot or "",
                 }
             )
             result = subprocess.run(
@@ -141,6 +144,11 @@ done
         self.assertIn("Test run with 96 tests in 14 suites passed", summary)
         self.assertIn('mock HTTP: ✔ Suite "OpenRouter over mock HTTP" passed', summary)
         self.assertIn('native NSTextView E2E: ✔ Suite "NSTextView native E2E" passed', summary)
+        self.assertIn(
+            "external AX: NOT RUN in verify.sh (run scripts/verify-ax.sh on a pre-trusted macOS host)",
+            summary,
+        )
+        self.assertIn("card-long.png=1600x1470", summary)
         self.assertIn("Temporary verification probe", log)
 
         test_runs = [line for line in invocations if line.startswith("test ")]
@@ -149,6 +157,14 @@ done
         build_tests = [line for line in invocations if line.startswith("build --build-tests")]
         self.assertEqual(len(build_tests), 1)
         self.assertIn("-Xswiftc -warnings-as-errors", build_tests[0])
+        plain_builds = [
+            line
+            for line in invocations
+            if line.startswith("build ")
+            and "--build-tests" not in line
+            and "-c release" not in line
+        ]
+        self.assertEqual(plain_builds, [])
 
     def test_failing_new_suite_fails_verification(self):
         output = (
@@ -192,6 +208,14 @@ done
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("native NSTextView E2E: FAILED (NSTextView native E2E did not run or did not pass)", summary)
+
+    def test_missing_card_long_snapshot_fails_verification(self):
+        output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
+        result, _, log, _ = self.run_verify(output, skip_snapshot="card-long.png")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MISSING expected artifact:", log)
+        self.assertIn("card-long.png", log)
 
 
 if __name__ == "__main__":

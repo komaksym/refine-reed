@@ -51,18 +51,13 @@ cat "$ART/lint.log" >> "$LOG"
 record "lint: passed (swift-format, policy, privacy, no Xcode project, script syntax)"
 
 section "2/7 Typecheck and build"
-if ! swift build -Xswiftc -warnings-as-errors > "$ART/typecheck.log" 2>&1; then
+if ! swift build --build-tests "${TEST_FLAGS[@]}" > "$ART/typecheck.log" 2>&1; then
     cat "$ART/typecheck.log" | tee -a "$LOG"
     record "typecheck: FAILED"
     exit 1
 fi
-if ! swift build --build-tests "${TEST_FLAGS[@]}" > "$ART/typecheck-tests.log" 2>&1; then
-    cat "$ART/typecheck-tests.log" | tee -a "$LOG"
-    record "test typecheck: FAILED"
-    exit 1
-fi
-cat "$ART/typecheck.log" "$ART/typecheck-tests.log" >> "$LOG"
-record "typecheck: passed (swift build + test targets, warnings as errors)"
+cat "$ART/typecheck.log" >> "$LOG"
+record "typecheck: passed (swift build --build-tests, warnings as errors)"
 
 section "3/7 Swift tests (all compiled suites)"
 TESTS_LOG="$ART/tests.log"
@@ -99,6 +94,7 @@ check_suite_passed "mock HTTP" "OpenRouter over mock HTTP"
 
 section "5/7 Native NSTextView end-to-end"
 check_suite_passed "native NSTextView E2E" "NSTextView native E2E"
+record "external AX: NOT RUN in verify.sh (run scripts/verify-ax.sh on a pre-trusted macOS host)"
 
 section "6/7 Package and snapshots"
 if ! scripts/package.sh > "$ART/package.log" 2>&1; then
@@ -123,7 +119,7 @@ if ! /usr/bin/codesign --verify --deep --strict "$APP" > "$ART/codesign.log" 2>&
     say "codesign verification failed"
     exit 1
 fi
-record "package: Refine Reed.app built, LSUIElement=true, LSMinimumSystemVersion=14.0, ad-hoc signature valid"
+record "package: Refine Reed.app built, LSUIElement=true, LSMinimumSystemVersion=14.0, codesign verification passed"
 
 if ! swift build -c release --product ReedSnapshots > "$ART/snapshots-build.log" 2>&1; then
     cat "$ART/snapshots-build.log" | tee -a "$LOG"
@@ -137,7 +133,7 @@ if ! "$ROOT/.build/release/ReedSnapshots" "$ART" > "$ART/snapshots.log" 2>&1; th
 fi
 cat "$ART/snapshots.log" >> "$LOG"
 SNAPSHOT_NOTES=""
-for image in insights.png coaching.png settings.png insights-light.png card.png card-why.png; do
+for image in insights.png coaching.png settings.png insights-light.png card.png card-why.png card-long.png; do
     require_file "$ART/$image"
     dims="$(sips -g pixelWidth -g pixelHeight "$ART/$image" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w"x"h}')"
     SNAPSHOT_NOTES="$SNAPSHOT_NOTES $image=$dims"

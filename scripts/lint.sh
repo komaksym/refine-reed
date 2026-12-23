@@ -46,7 +46,34 @@ if ! grep -q 'keyCode' Sources/ReedKit/SuggestionKeyMonitor.swift; then
     fail "SuggestionKeyMonitor is missing key-code filtering"
 fi
 
-logging_hits="$(grep -RInE '\b(NSLog|os_log|print)[[:space:]]*\(' Sources/ReedCore Sources/ReedKit Sources/ReedReed 2>/dev/null || true)"
+# Production sources must stay silent; comments may mention logging APIs.
+logging_hits="$(
+    python3 - <<'PY'
+import re
+from pathlib import Path
+
+roots = ("Sources/ReedCore", "Sources/ReedKit", "Sources/ReedReed")
+pattern = re.compile(r"\b(?:NSLog|os_log|Logger|debugPrint|dump|print)\s*\(")
+
+def strip_comments(source: str) -> str:
+    def blank(match: re.Match[str]) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    source = re.sub(r"/\*.*?\*/", blank, source, flags=re.S)
+    return re.sub(r"//[^\n]*", lambda match: " " * len(match.group(0)), source)
+
+for root in roots:
+    base = Path(root)
+    if not base.exists():
+        continue
+    for path in sorted(base.rglob("*.swift")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        cleaned = strip_comments(text)
+        for number, (raw, code) in enumerate(zip(text.splitlines(), cleaned.splitlines()), start=1):
+            if pattern.search(code):
+                print(f"{path}:{number}:{raw}")
+PY
+)"
 if [ -n "$logging_hits" ]; then
     fail "logging call in production sources: $logging_hits"
 fi
@@ -65,6 +92,7 @@ protected="$(
     {
         git diff --name-only -- docs .github GLOSSARY.md
         git diff --cached --name-only -- docs .github GLOSSARY.md
+        git ls-files --others --exclude-standard -- docs .github GLOSSARY.md
     } 2>/dev/null | sort -u || true
 )"
 if [ -n "$protected" ]; then
