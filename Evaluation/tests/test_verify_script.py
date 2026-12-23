@@ -99,7 +99,7 @@ printf '  pixelWidth: 1600\\n  pixelHeight: 1470\\n'
                 snapshots,
                 """#!/usr/bin/env bash
 set -euo pipefail
-for image in insights.png coaching.png settings.png insights-light.png card.png card-why.png card-long.png; do
+for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png; do
     if [ "$image" != "${FAKE_SKIP_SNAPSHOT:-}" ]; then
         printf 'png' > "$1/$image"
     fi
@@ -148,6 +148,7 @@ done
             "external AX: NOT RUN in verify.sh (run scripts/verify-ax.sh on a pre-trusted macOS host)",
             summary,
         )
+        self.assertIn("card-dark.png=1600x1470", summary)
         self.assertIn("card-long.png=1600x1470", summary)
         self.assertIn("Temporary verification probe", log)
 
@@ -208,6 +209,14 @@ done
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("native NSTextView E2E: FAILED (NSTextView native E2E did not run or did not pass)", summary)
+
+    def test_missing_card_dark_snapshot_fails_verification(self):
+        output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
+        result, _, log, _ = self.run_verify(output, skip_snapshot="card-dark.png")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MISSING expected artifact:", log)
+        self.assertIn("card-dark.png", log)
 
     def test_missing_card_long_snapshot_fails_verification(self):
         output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
