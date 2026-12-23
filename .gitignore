@@ -1,0 +1,23 @@
+# Build outputs
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcresult/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.mobileprovision
+
+# Local proof and logs
+.proof/
+proof/
+*.log
+
+# macOS
+.DS_Store
