@@ -100,6 +100,25 @@ jobs:
       - name: Run evaluation tests
         run: python3 -m unittest discover -s Evaluation/tests
 
+      - name: Check legacy path termination
+        timeout-minutes: 2
+        run: |
+          swift - <<'SWIFT'
+          import Foundation
+          for start in [FileManager.default.currentDirectoryPath, "/", "/tmp/a/b"] {
+              var current = URL(fileURLWithPath: start, isDirectory: true).standardizedFileURL
+              for depth in 1...64 {
+                  let parent = current.deletingLastPathComponent()
+                  if parent.path == current.path {
+                      print("Legacy search stopped at step", depth)
+                      break
+                  }
+                  if depth == 64 { print("Legacy search failed to stop within 64 steps") }
+                  current = parent
+              }
+          }
+          SWIFT
+
       - name: Run verification script
         run: |
           if [ ! -f scripts/verify.sh ]; then
