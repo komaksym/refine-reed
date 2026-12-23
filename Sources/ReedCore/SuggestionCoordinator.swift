@@ -1,0 +1,249 @@
+import Foundation
+
+/// Boundary between the coordinator and a real editable field (AX) or an NSTextView fixture.
+@MainActor
+public protocol TextEditingSurface: AnyObject {
+    func currentSnapshot() -> FieldSnapshot?
+    @discardableResult
+    func replaceText(with newText: String, selection: NSRange) -> Bool
+}
+
+/// Drives the typed watcher state machine with debounce, HTTP checks, selective apply, and history.
+@MainActor
+public final class SuggestionCoordinator {
+    public private(set) var machine = WatcherStateMachine()
+    public private(set) var enabledEditIDs: Set<Int> = []
+    public var onStateChange: ((WatcherPhase) -> Void)?
+    public var onSuggestionApplied: ((AppliedSuggestion) -> Void)?
+
+    public var debounceNanoseconds: UInt64
+
+    private let client: any SuggestionCompleting
+    private let configProvider: () -> AppConfig
+    private let apiKeyProvider: () throws -> String?
+    private let surface: any TextEditingSurface
+    private let history: HistoryStore
+    private let now: () -> Date
+    private var debounceTask: Task<Void, Never>?
+    private var requestTask: Task<Void, Never>?
+    private var lastSuggestionRevision: Int?
+
+    public init(
+        client: any SuggestionCompleting,
+        configProvider: @escaping () -> AppConfig,
+        apiKeyProvider: @escaping () throws -> String?,
+        surface: any TextEditingSurface,
+        history: HistoryStore,
+        now: @escaping () -> Date = Date.init,
+        debounceNanoseconds: UInt64 = 650_000_000
+    ) {
+        self.client = client
+        self.configProvider = configProvider
+        self.apiKeyProvider = apiKeyProvider
+        self.surface = surface
+        self.history = history
+        self.now = now
+        self.debounceNanoseconds = debounceNanoseconds
+    }
+
+    public var phase: WatcherPhase { machine.phase }
+    public var activeSnapshot: FieldSnapshot? { machine.active }
+    public var currentSuggestion: Suggestion? { machine.phase.suggestion }
+
+    public var previewEdits: [SelectiveEdit] {
+        guard let suggestion = currentSuggestion else { return [] }
+        return suggestion.edits.filter { enabledEditIDs.contains($0.id) }
+    }
+
+    public var previewText: String? {
+        guard let suggestion = currentSuggestion else { return nil }
+        return TextDiff.apply(edits: previewEdits, to: suggestion.original)
+    }
+
+    public var previewSegments: [DiffSegment] {
+        guard let suggestion = currentSuggestion else { return [] }
+        return TextDiff.segments(original: suggestion.original, edits: previewEdits)
+    }
+
+    public var canApply: Bool {
+        currentSuggestion != nil && !enabledEditIDs.isEmpty
+    }
+
+    public func fieldChanged(_ snapshot: FieldSnapshot) {
+        dispatch(.fieldChanged(snapshot))
+    }
+
+    public func selectionChanged(_ range: NSRange) {
+        dispatch(.selectionChanged(range))
+    }
+
+    public func focusLost() {
+        dispatch(.focusLost)
+    }
+
+    public func dismiss() {
+        dispatch(.dismissed)
+    }
+
+    public func dismissError() {
+        dispatch(.errorDismissed)
+    }
+
+    public func toggleEdit(id: Int) {
+        guard currentSuggestion != nil else { return }
+        if enabledEditIDs.contains(id) {
+            enabledEditIDs.remove(id)
+        } else {
+            enabledEditIDs.insert(id)
+        }
+        onStateChange?(machine.phase)
+    }
+
+    public func acceptSuggestion() {
+        guard case .suggesting = machine.phase else { return }
+        guard let live = surface.currentSnapshot() else {
+            dispatch(
+                .applyRequested(
+                    editIDs: enabledEditIDs,
+                    liveFieldID: "",
+                    liveText: "",
+                    liveSelection: NSRange(location: NSNotFound, length: 0)
+                )
+            )
+            return
+        }
+        dispatch(
+            .applyRequested(
+                editIDs: enabledEditIDs,
+                liveFieldID: live.fieldID,
+                liveText: live.text,
+                liveSelection: live.selection
+            )
+        )
+    }
+
+    /// Re-runs the last active field after an error, used by the error card's Retry action.
+    public func retryLastCheck() {
+        guard case .error = machine.phase, let active = machine.active else { return }
+        dispatch(.focusLost)
+        dispatch(.fieldChanged(active))
+    }
+
+    @discardableResult
+    public func dispatch(_ event: WatcherEvent) -> [WatcherEffect] {
+        let previousRevision = machine.revision
+        let effects = machine.handle(event)
+
+        if let suggestion = machine.phase.suggestion {
+            if lastSuggestionRevision != suggestion.revision || previousRevision != machine.revision {
+                enabledEditIDs = Set(suggestion.edits.map(\.id))
+                lastSuggestionRevision = suggestion.revision
+            }
+        } else {
+            lastSuggestionRevision = nil
+            enabledEditIDs = []
+        }
+
+        apply(effects)
+        onStateChange?(machine.phase)
+        return effects
+    }
+
+    private func apply(_ effects: [WatcherEffect]) {
+        for effect in effects {
+            switch effect {
+            case .cancelPending:
+                debounceTask?.cancel()
+                debounceTask = nil
+                requestTask?.cancel()
+                requestTask = nil
+
+            case .scheduleDebounce(let revision, _):
+                debounceTask?.cancel()
+                let nanoseconds = debounceNanoseconds
+                debounceTask = Task { @MainActor [weak self] in
+                    do {
+                        try await Task.sleep(nanoseconds: nanoseconds)
+                    } catch {
+                        return
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    self.dispatch(.debounceElapsed(revision: revision))
+                }
+
+            case .requestSuggestion(let revision, let snapshot):
+                requestTask?.cancel()
+                requestTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let config = self.configProvider()
+                    let key: String
+                    do {
+                        guard let value = try self.apiKeyProvider(), !value.isEmpty else {
+                            throw WatcherError.missingAPIKey
+                        }
+                        key = value
+                    } catch let error as WatcherError {
+                        self.dispatch(
+                            .reply(revision: revision, selection: snapshot.selection, outcome: .failure(error))
+                        )
+                        return
+                    } catch {
+                        self.dispatch(
+                            .reply(revision: revision, selection: snapshot.selection, outcome: .failure(.missingAPIKey))
+                        )
+                        return
+                    }
+
+                    do {
+                        let payload = try await self.client.suggest(
+                            config: config,
+                            apiKey: key,
+                            text: snapshot.text
+                        )
+                        if Task.isCancelled { return }
+                        let outcome: SuggestionOutcome = payload.map { .suggestion($0) } ?? .unchanged
+                        self.dispatch(
+                            .reply(revision: revision, selection: snapshot.selection, outcome: outcome)
+                        )
+                    } catch is CancellationError {
+                        return
+                    } catch let error as WatcherError {
+                        self.dispatch(
+                            .reply(revision: revision, selection: snapshot.selection, outcome: .failure(error))
+                        )
+                    } catch {
+                        self.dispatch(
+                            .reply(
+                                revision: revision,
+                                selection: snapshot.selection,
+                                outcome: .failure(.network("Request failed."))
+                            )
+                        )
+                    }
+                }
+
+            case .apply(let applied):
+                let replaced = surface.replaceText(with: applied.newText, selection: applied.selection)
+                if replaced {
+                    do {
+                        try history.recordAccepted(
+                            original: applied.original,
+                            suggestion: applied.newText,
+                            explanation: applied.explanation,
+                            category: applied.category,
+                            edits: applied.edits,
+                            appBundleID: applied.field.appBundleID,
+                            at: now()
+                        )
+                    } catch {
+                        // Text replacement already succeeded; never block the writer for a history error.
+                    }
+                    machine.handle(.applied(newText: applied.newText, newSelection: applied.selection))
+                    onSuggestionApplied?(applied)
+                } else {
+                    machine.handle(.applyFailed)
+                }
+            }
+        }
+    }
+}
