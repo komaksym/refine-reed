@@ -140,14 +140,16 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
     private static func sanitizedErrorMessage(from data: Data, apiKey: String) -> String {
         var message = ""
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let error = object["error"] as? [String: Any],
-           let raw = error["message"] as? String {
+            let error = object["error"] as? [String: Any],
+            let raw = error["message"] as? String
+        {
             message = raw
         } else if let raw = String(data: data, encoding: .utf8) {
             message = raw
         }
         message = message.replacingOccurrences(of: apiKey, with: "[redacted]")
-        message = message
+        message =
+            message
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)

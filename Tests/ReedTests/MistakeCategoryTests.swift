@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 @Suite("Mistake category")
@@ -34,24 +35,37 @@ struct MistakeCategoryTests {
     @Test("Heuristic detects punctuation-only changes")
     func punctuationHeuristic() {
         let edits = TextDiff.edits(original: "To jest dobrze", suggestion: "To jest dobrze.")
-        #expect(MistakeCategory.classify(original: "To jest dobrze", suggestion: "To jest dobrze.", modelCategory: nil, edits: edits) == .punctuation)
+        #expect(
+            MistakeCategory.classify(
+                original: "To jest dobrze", suggestion: "To jest dobrze.", modelCategory: nil, edits: edits)
+                == .punctuation)
         let comma = TextDiff.edits(original: "Dobrze , jest", suggestion: "Dobrze, jest")
-        #expect(MistakeCategory.classify(original: "Dobrze , jest", suggestion: "Dobrze, jest", modelCategory: nil, edits: comma) == .punctuation)
+        #expect(
+            MistakeCategory.classify(
+                original: "Dobrze , jest", suggestion: "Dobrze, jest", modelCategory: nil, edits: comma) == .punctuation
+        )
     }
 
     @Test("Heuristic detects English and Ukrainian loanwords")
     func loanwordHeuristic() {
         let english = TextDiff.edits(original: "Zrób review tego", suggestion: "Zrób przegląd tego")
-        #expect(MistakeCategory.classify(original: "Zrób review tego", suggestion: "Zrób przegląd tego", modelCategory: nil, edits: english) == .loanword)
+        #expect(
+            MistakeCategory.classify(
+                original: "Zrób review tego", suggestion: "Zrób przegląd tego", modelCategory: nil, edits: english)
+                == .loanword)
 
         let ukrainian = TextDiff.edits(original: "Dzień dobry дякую", suggestion: "Dzień dobry, dziękuję")
-        #expect(MistakeCategory.classify(original: "Dzień dobry дякую", suggestion: "Dzień dobry, dziękuję", modelCategory: nil, edits: ukrainian) == .loanword)
+        #expect(
+            MistakeCategory.classify(
+                original: "Dzień dobry дякую", suggestion: "Dzień dobry, dziękuję", modelCategory: nil, edits: ukrainian
+            ) == .loanword)
     }
 
     @Test("Heuristic detects diacritic spelling fixes")
     func spellingHeuristic() {
         let edits = TextDiff.edits(original: "Lubie kawe", suggestion: "Lubię kawę")
-        let category = MistakeCategory.classify(original: "Lubie kawe", suggestion: "Lubię kawę", modelCategory: nil, edits: edits)
+        let category = MistakeCategory.classify(
+            original: "Lubie kawe", suggestion: "Lubię kawę", modelCategory: nil, edits: edits)
         #expect(category == .spelling)
     }
 

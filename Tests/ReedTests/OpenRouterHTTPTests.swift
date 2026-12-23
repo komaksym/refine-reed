@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 @Suite("OpenRouter over mock HTTP")
@@ -74,7 +75,8 @@ struct OpenRouterHTTPTests {
         let result = try await client.suggest(config: .defaultConfig, apiKey: "test-key-not-real", text: "Lubie kawe.")
         #expect(result == nil)
 
-        let fencedJSON = "```json\n" + #"{"suggestion":"Lubię kawę.","explanation":"x","category":"spelling"}"# + "\n```"
+        let fencedJSON =
+            "```json\n" + #"{"suggestion":"Lubię kawę.","explanation":"x","category":"spelling"}"# + "\n```"
         let server2 = MockOpenRouterServer { _ in .chatCompletion(content: fencedJSON) }
         try await server2.start()
         defer { server2.stop() }
@@ -125,7 +127,7 @@ struct OpenRouterHTTPTests {
     @Test("HTTP 401 exposes sanitized error message without the API key")
     func unauthorizedError() async throws {
         let server = MockOpenRouterServer { _ in
-            .json(["error": ["message": "Invalid credentials test-key-not-real provided" ]], status: 401)
+            .json(["error": ["message": "Invalid credentials test-key-not-real provided"]], status: 401)
         }
         try await server.start()
         defer { server.stop() }

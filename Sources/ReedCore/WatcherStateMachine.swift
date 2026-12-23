@@ -37,9 +37,10 @@ public struct FieldSnapshot: Equatable, Sendable {
 
     public static func == (lhs: FieldSnapshot, rhs: FieldSnapshot) -> Bool {
         guard lhs.fieldID == rhs.fieldID,
-              lhs.appBundleID == rhs.appBundleID,
-              lhs.text == rhs.text,
-              lhs.selection == rhs.selection else { return false }
+            lhs.appBundleID == rhs.appBundleID,
+            lhs.text == rhs.text,
+            lhs.selection == rhs.selection
+        else { return false }
         return rectsEqual(lhs.fieldFrame, rhs.fieldFrame) && rectsEqual(lhs.caretRect, rhs.caretRect)
     }
 
@@ -283,9 +284,10 @@ public struct WatcherStateMachine: Sendable {
 
     private mutating func handleFieldChanged(_ snapshot: FieldSnapshot) -> [WatcherEffect] {
         if let current = active,
-           let suppressed = suppressedText,
-           snapshot.fieldID == suppressedFieldID,
-           snapshot.text == suppressed {
+            let suppressed = suppressedText,
+            snapshot.fieldID == suppressedFieldID,
+            snapshot.text == suppressed
+        {
             suppressedText = nil
             suppressedFieldID = nil
             self.active = snapshot
@@ -341,9 +343,10 @@ public struct WatcherStateMachine: Sendable {
         outcome: SuggestionOutcome
     ) -> [WatcherEffect] {
         guard revision == self.revision,
-              case .checking = phase,
-              let active,
-              active.selection == selection else {
+            case .checking = phase,
+            let active,
+            active.selection == selection
+        else {
             return []
         }
 
@@ -359,7 +362,8 @@ public struct WatcherStateMachine: Sendable {
             let suggested = payload.suggestion
             let trimmedSuggestion = suggested.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedSuggestion.isEmpty
-                || trimmedSuggestion == original.trimmingCharacters(in: .whitespacesAndNewlines) {
+                || trimmedSuggestion == original.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
                 phase = .idle
                 return []
             }
@@ -396,11 +400,12 @@ public struct WatcherStateMachine: Sendable {
         liveSelection: NSRange
     ) -> [WatcherEffect] {
         guard case .suggesting(let suggestion) = phase,
-              let current = active,
-              liveFieldID == current.fieldID,
-              liveText == current.text,
-              liveSelection == current.selection,
-              liveSelection == suggestion.selection else {
+            let current = active,
+            liveFieldID == current.fieldID,
+            liveText == current.text,
+            liveSelection == current.selection,
+            liveSelection == suggestion.selection
+        else {
             self.active = nil
             phase = .idle
             revision += 1
@@ -415,11 +420,13 @@ public struct WatcherStateMachine: Sendable {
             selectedEdits = suggestion.edits
         }
 
-        guard let change = TextDiff.applyChange(
-            edits: selectedEdits,
-            to: suggestion.original,
-            selection: suggestion.selection
-        ) else {
+        guard
+            let change = TextDiff.applyChange(
+                edits: selectedEdits,
+                to: suggestion.original,
+                selection: suggestion.selection
+            )
+        else {
             active = nil
             phase = .idle
             revision += 1

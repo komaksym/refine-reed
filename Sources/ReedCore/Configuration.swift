@@ -42,7 +42,8 @@ public final class UserDefaultsConfigStore: ConfigStore {
 
     public func load() -> AppConfig {
         guard let data = defaults.data(forKey: key),
-              let decoded = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+            let decoded = try? JSONDecoder().decode(AppConfig.self, from: data)
+        else {
             return .defaultConfig
         }
         return decoded

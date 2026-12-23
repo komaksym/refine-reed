@@ -57,8 +57,8 @@ public enum LanguageGate {
         za zatem zawsze zaś zbyt ze zeszłego zima zimno zobaczyć zrobić zrobił zrobię zły zła złe źle
         żaden żadna żadne żeby
         """
-            .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
+        .split(whereSeparator: \.isWhitespace)
+        .map(String.init)
     )
 
     private static let englishVocabulary: Set<String> = Set(
@@ -67,8 +67,8 @@ public enum LanguageGate {
         review reviews reviewed reviewing approve approves approved approving merge merges merged merging branch branches commit commits committed committing push pushes pulled pull request requests issue issues ticket tickets sprint sprints meeting meetings deadline deadlines task tasks feature features bug bugs fix fixes fixed deploy deploys deployed release releases build builds test tests testing code codes file files update updates updated change changes changed create creates created delete deletes deleted project projects client clients user users team teams plan plans call calls email emails mail message messages feedback workshop workshops report reports dashboard dashboards design designs mockup mockups wireframe wireframes landing page pages website websites app apps api apis endpoint endpoints backend frontend database databases server servers cloud login logins password passwords token tokens key keys script scripts function functions method methods class classes component components view views model models data string strings array arrays object objects error errors warning warnings story stories backlog epic epics scope timeline milestone milestones estimate estimates estimation status progress blocker blockers
         please thanks thank hello hi hey good great nice awesome cool perfect done ready open close save start stop run running work works working need needs needed want wants wanted know knows known think thinks thought make makes made take takes took give gives gave look looks looked find finds found tell tells told ask asks asked try tries tried leave leaves left feel feels felt become becomes became put puts mean means meant keep keeps kept let lets begin begins began seem seems seemed help helps helped talk talks talked turn turns turned move moves moved live lives lived believe believes believed hold holds held bring brings brought happen happens happened write writes wrote provide provides provided sit sits sat stand stands stood lose loses lost pay pays paid meet meets met include includes included continue continues continued set sets learn learns learned change lead leads led understand understands understood watch watches watched follow follows followed stop stops stopped speak speaks spoke read reads allow allows allowed add adds added spend spends spent grow grows grew
         """
-            .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
+        .split(whereSeparator: \.isWhitespace)
+        .map(String.init)
     )
 
     private static let foldedPolishVocabulary: Set<String> = Set(

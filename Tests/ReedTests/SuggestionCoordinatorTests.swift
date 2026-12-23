@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 private final class ControllableClient: SuggestionCompleting, @unchecked Sendable {
@@ -341,8 +342,8 @@ private final class LockedCounter: @unchecked Sendable {
     }
 }
 
-private extension FieldSnapshot {
-    func withFieldID(_ id: String) -> FieldSnapshot {
+extension FieldSnapshot {
+    fileprivate func withFieldID(_ id: String) -> FieldSnapshot {
         FieldSnapshot(
             fieldID: id,
             appBundleID: appBundleID,

@@ -100,7 +100,8 @@ public enum CoachingReportGenerator {
         calendar: Calendar = .current
     ) -> WeeklyCoachingReport {
         let periodEnd = generatedAt
-        let periodStart = calendar.date(byAdding: .day, value: -7, to: generatedAt)
+        let periodStart =
+            calendar.date(byAdding: .day, value: -7, to: generatedAt)
             ?? generatedAt.addingTimeInterval(-7 * 86_400)
         let recent = corrections.filter { $0.timestamp >= periodStart && $0.timestamp <= periodEnd }
 
@@ -108,7 +109,8 @@ public enum CoachingReportGenerator {
         for correction in recent {
             counts[correction.category, default: 0] += 1
         }
-        let categoryCounts = counts
+        let categoryCounts =
+            counts
             .map { CategoryCount(category: $0.key, count: $0.value) }
             .sorted { lhs, rhs in
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
@@ -120,7 +122,8 @@ public enum CoachingReportGenerator {
 
         let summary: String
         if recent.isEmpty {
-            summary = "No accepted corrections in the last 7 days. Keep writing in Polish; your next accepted fix will start the next report."
+            summary =
+                "No accepted corrections in the last 7 days. Keep writing in Polish; your next accepted fix will start the next report."
         } else {
             let total = recent.count
             let correctionWord = total == 1 ? "correction" : "corrections"
@@ -129,14 +132,16 @@ public enum CoachingReportGenerator {
                 text += " The most frequent category was \(top.category.title) (\(top.count))."
             }
             if let repeated = recurring.first {
-                text += " The same edit recurred \(repeated.count) times: „\(repeated.original)” → „\(repeated.suggestion)”."
+                text +=
+                    " The same edit recurred \(repeated.count) times: „\(repeated.original)” → „\(repeated.suggestion)”."
             }
             summary = text
         }
 
         var tips: [CoachingTip] = []
         for item in categoryCounts {
-            let repeatCount = recurring
+            let repeatCount =
+                recurring
                 .filter { $0.category == item.category }
                 .reduce(0) { $0 + $1.count }
             var text = item.category.tip

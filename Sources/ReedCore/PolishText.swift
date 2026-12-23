@@ -9,7 +9,8 @@ public enum PolishTextNormalizer {
 
     public static func fold(_ text: String) -> String {
         let mapped = String(text.map { replacements[$0] ?? $0 })
-        return mapped
+        return
+            mapped
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pl_PL"))
             .lowercased()
     }

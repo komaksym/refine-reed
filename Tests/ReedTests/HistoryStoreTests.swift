@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 @Suite("SQLite correction history")
@@ -182,9 +183,9 @@ struct HistoryStoreTests {
         #expect(stats.recurringEdits[0].category == .inflection)
         #expect(stats.buckets.count == 7)
         #expect(stats.buckets.map(\.count).reduce(0, +) == 4)
-        #expect(stats.buckets[3].count == 1) // Dec 20
-        #expect(stats.buckets[4].count == 1) // Dec 21
-        #expect(stats.buckets[5].count == 2) // Dec 22
+        #expect(stats.buckets[3].count == 1)  // Dec 20
+        #expect(stats.buckets[4].count == 1)  // Dec 21
+        #expect(stats.buckets[5].count == 2)  // Dec 22
     }
 
     @Test("Reports persist with ids and trigger ordering")

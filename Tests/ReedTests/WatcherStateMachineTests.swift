@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 @Suite("Watcher state machine")
@@ -313,10 +314,16 @@ struct WatcherStateMachineTests {
         #expect(machine.phase == .idle)
         #expect(machine.revision == revisionBefore)
 
-        let typed = snapshot(applied.newText + " Dalej", selection: NSRange(location: (applied.newText + " Dalej").utf16.count, length: 0))
+        let typed = snapshot(
+            applied.newText + " Dalej",
+            selection: NSRange(location: (applied.newText + " Dalej").utf16.count, length: 0))
         let typedEffects = machine.handle(.fieldChanged(typed))
         #expect(machine.phase == .debouncing)
-        #expect(typedEffects.contains { if case .scheduleDebounce = $0 { return true }; return false })
+        #expect(
+            typedEffects.contains {
+                if case .scheduleDebounce = $0 { return true }
+                return false
+            })
     }
 
     @Test("Failure and unchanged replies resolve to error and idle")
@@ -352,7 +359,8 @@ struct WatcherStateMachineTests {
                 revision: 1,
                 selection: snap.selection,
                 outcome: .suggestion(
-                    SuggestionPayload(suggestion: "To jest poprawne zdanie.", explanation: "Brak zmian.", category: .style)
+                    SuggestionPayload(
+                        suggestion: "To jest poprawne zdanie.", explanation: "Brak zmian.", category: .style)
                 )
             )
         )

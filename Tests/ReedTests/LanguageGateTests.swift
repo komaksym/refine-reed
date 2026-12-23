@@ -1,4 +1,5 @@
 import Testing
+
 @testable import ReedCore
 
 @Suite("Language Gate")
@@ -69,7 +70,8 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("   \n") == .suppress(.empty))
         #expect(LanguageGate.evaluate("Ok") == .suppress(.tooShort))
         #expect(LanguageGate.evaluate("To") == .suppress(.tooShort))
-        #expect(LanguageGate.evaluate(String(repeating: "a", count: LanguageGate.maxCharacters + 1)) == .suppress(.tooLong))
+        #expect(
+            LanguageGate.evaluate(String(repeating: "a", count: LanguageGate.maxCharacters + 1)) == .suppress(.tooLong))
     }
 
     @Test("Other Latin text without Polish signal is suppressed")

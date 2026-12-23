@@ -90,7 +90,8 @@ public enum InsightsCalculator {
         for correction in corrections {
             counts[correction.category, default: 0] += 1
         }
-        let categoryCounts = counts
+        let categoryCounts =
+            counts
             .map { CategoryCount(category: $0.key, count: $0.value) }
             .sorted { lhs, rhs in
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
@@ -127,7 +128,8 @@ public enum InsightsCalculator {
             }
         }
 
-        return groups
+        return
+            groups
             .compactMap { key, value -> RecurringEdit? in
                 guard value.count >= 2 else { return nil }
                 return RecurringEdit(

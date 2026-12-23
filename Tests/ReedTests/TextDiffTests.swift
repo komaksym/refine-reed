@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 @Suite("Text diff and selective edits")
@@ -124,12 +125,18 @@ struct TextDiffTests {
     @Test("Overlapping or out-of-bounds edits are rejected")
     func invalidEditsRejected() {
         let original = "Lubie kawe"
-        let first = SelectiveEdit(id: 0, originalRange: NSRange(location: 0, length: 5), originalText: "Lubie", replacement: "Lubię")
-        let overlapping = SelectiveEdit(id: 1, originalRange: NSRange(location: 3, length: 4), originalText: "ie k", replacement: "x")
-        #expect(TextDiff.applyChange(edits: [first, overlapping], to: original, selection: NSRange(location: 0, length: 0)) == nil)
+        let first = SelectiveEdit(
+            id: 0, originalRange: NSRange(location: 0, length: 5), originalText: "Lubie", replacement: "Lubię")
+        let overlapping = SelectiveEdit(
+            id: 1, originalRange: NSRange(location: 3, length: 4), originalText: "ie k", replacement: "x")
+        #expect(
+            TextDiff.applyChange(edits: [first, overlapping], to: original, selection: NSRange(location: 0, length: 0))
+                == nil)
 
-        let outOfBounds = SelectiveEdit(id: 2, originalRange: NSRange(location: 9, length: 5), originalText: "kawe", replacement: "kawę")
-        #expect(TextDiff.applyChange(edits: [outOfBounds], to: original, selection: NSRange(location: 0, length: 0)) == nil)
+        let outOfBounds = SelectiveEdit(
+            id: 2, originalRange: NSRange(location: 9, length: 5), originalText: "kawe", replacement: "kawę")
+        #expect(
+            TextDiff.applyChange(edits: [outOfBounds], to: original, selection: NSRange(location: 0, length: 0)) == nil)
     }
 
     @Test("Empty original and insertions")

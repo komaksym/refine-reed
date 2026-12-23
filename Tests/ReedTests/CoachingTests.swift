@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import ReedCore
 
 @Suite("Coaching reports and Sunday schedule")
@@ -27,8 +28,12 @@ struct CoachingTests {
     func weeklyReport() {
         let now = makeDate(2026, 12, 23, 12)
         let corrections = [
-            correction("Wczoraj poszłem do sklepu.", "Wczoraj poszedłem do sklepu.", category: .inflection, at: makeDate(2026, 12, 21, 10)),
-            correction("Wczoraj poszłem do sklepu.", "Wczoraj poszedłem do sklepu.", category: .inflection, at: makeDate(2026, 12, 22, 10)),
+            correction(
+                "Wczoraj poszłem do sklepu.", "Wczoraj poszedłem do sklepu.", category: .inflection,
+                at: makeDate(2026, 12, 21, 10)),
+            correction(
+                "Wczoraj poszłem do sklepu.", "Wczoraj poszedłem do sklepu.", category: .inflection,
+                at: makeDate(2026, 12, 22, 10)),
             correction("Zrób review tego", "Zrób przegląd tego", category: .loanword, at: makeDate(2026, 12, 22, 12)),
             correction("Stare zdanie", "Stare zdanie.", category: .punctuation, at: makeDate(2026, 12, 10, 10)),
         ]
@@ -86,17 +91,23 @@ struct CoachingTests {
         let sundayAfter = makeDate(2026, 12, 20, 19, 1)
         let wednesday = makeDate(2026, 12, 23, 12, 0)
 
-        #expect(CoachingSchedule.latestOccurrence(onOrBefore: saturday, calendar: calendar) == makeDate(2026, 12, 13, 19, 0))
+        #expect(
+            CoachingSchedule.latestOccurrence(onOrBefore: saturday, calendar: calendar) == makeDate(2026, 12, 13, 19, 0)
+        )
         #expect(CoachingSchedule.nextOccurrence(after: saturday, calendar: calendar) == makeDate(2026, 12, 20, 19, 0))
 
-        #expect(CoachingSchedule.latestOccurrence(onOrBefore: sundayBefore, calendar: calendar) == makeDate(2026, 12, 13, 19, 0))
-        #expect(CoachingSchedule.nextOccurrence(after: sundayBefore, calendar: calendar) == makeDate(2026, 12, 20, 19, 0))
+        #expect(
+            CoachingSchedule.latestOccurrence(onOrBefore: sundayBefore, calendar: calendar)
+                == makeDate(2026, 12, 13, 19, 0))
+        #expect(
+            CoachingSchedule.nextOccurrence(after: sundayBefore, calendar: calendar) == makeDate(2026, 12, 20, 19, 0))
 
         #expect(CoachingSchedule.latestOccurrence(onOrBefore: sundayAt, calendar: calendar) == sundayAt)
         #expect(CoachingSchedule.nextOccurrence(after: sundayAt, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
 
         #expect(CoachingSchedule.latestOccurrence(onOrBefore: sundayAfter, calendar: calendar) == sundayAt)
-        #expect(CoachingSchedule.nextOccurrence(after: sundayAfter, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
+        #expect(
+            CoachingSchedule.nextOccurrence(after: sundayAfter, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
 
         #expect(CoachingSchedule.latestOccurrence(onOrBefore: wednesday, calendar: calendar) == sundayAt)
         #expect(CoachingSchedule.nextOccurrence(after: wednesday, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
@@ -104,13 +115,13 @@ struct CoachingTests {
 
     @Test("Sunday schedule keeps wall-clock 19:00 across DST changes")
     func dstChanges() {
-        let springBefore = makeDate(2026, 3, 22, 19, 0) // CET
+        let springBefore = makeDate(2026, 3, 22, 19, 0)  // CET
         let springAfter = CoachingSchedule.nextOccurrence(after: springBefore, calendar: calendar)
         #expect(calendar.component(.hour, from: springAfter) == 19)
         #expect(calendar.component(.day, from: springAfter) == 29)
         #expect(Int(springAfter.timeIntervalSince(springBefore)) == 7 * 86_400 - 3_600)
 
-        let fallBefore = makeDate(2026, 10, 18, 19, 0) // CEST
+        let fallBefore = makeDate(2026, 10, 18, 19, 0)  // CEST
         let fallAfter = CoachingSchedule.nextOccurrence(after: fallBefore, calendar: calendar)
         #expect(calendar.component(.hour, from: fallAfter) == 19)
         #expect(calendar.component(.day, from: fallAfter) == 25)
@@ -153,6 +164,8 @@ struct CoachingTests {
 
         let reports = try service.reports()
         #expect(reports.count == 3)
-        #expect(service.nextScheduledDate(after: makeDate(2026, 12, 23, 12), calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
+        #expect(
+            service.nextScheduledDate(after: makeDate(2026, 12, 23, 12), calendar: calendar)
+                == makeDate(2026, 12, 27, 19, 0))
     }
 }

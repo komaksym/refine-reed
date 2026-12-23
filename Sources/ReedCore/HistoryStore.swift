@@ -105,30 +105,30 @@ public final class HistoryStore: @unchecked Sendable {
     private func migrate() throws {
         try withLock {
             let sql = """
-            PRAGMA journal_mode = WAL;
-            CREATE TABLE IF NOT EXISTS corrections (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                created_at REAL NOT NULL,
-                original TEXT NOT NULL,
-                suggestion TEXT NOT NULL,
-                explanation TEXT NOT NULL,
-                category TEXT NOT NULL,
-                edits_json TEXT NOT NULL,
-                app_bundle_id TEXT,
-                search_text TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_corrections_created_at ON corrections(created_at);
-            CREATE TABLE IF NOT EXISTS coaching_reports (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                generated_at REAL NOT NULL,
-                period_start REAL NOT NULL,
-                period_end REAL NOT NULL,
-                trigger TEXT NOT NULL,
-                content_json TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_reports_generated_at ON coaching_reports(generated_at);
-            PRAGMA user_version = 1;
-            """
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE IF NOT EXISTS corrections (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at REAL NOT NULL,
+                    original TEXT NOT NULL,
+                    suggestion TEXT NOT NULL,
+                    explanation TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    edits_json TEXT NOT NULL,
+                    app_bundle_id TEXT,
+                    search_text TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_corrections_created_at ON corrections(created_at);
+                CREATE TABLE IF NOT EXISTS coaching_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    generated_at REAL NOT NULL,
+                    period_start REAL NOT NULL,
+                    period_end REAL NOT NULL,
+                    trigger TEXT NOT NULL,
+                    content_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_reports_generated_at ON coaching_reports(generated_at);
+                PRAGMA user_version = 1;
+                """
             try execLocked(sql)
         }
     }
@@ -219,15 +219,16 @@ public final class HistoryStore: @unchecked Sendable {
     ) throws -> [AcceptedCorrection] {
         try withLock {
             var sql = """
-            SELECT id, created_at, original, suggestion, explanation, category, edits_json, app_bundle_id
-            FROM corrections
-            WHERE 1 = 1
-            """
+                SELECT id, created_at, original, suggestion, explanation, category, edits_json, app_bundle_id
+                FROM corrections
+                WHERE 1 = 1
+                """
             var textArgs: [String] = []
             var realArgs: [Double] = []
 
             if let days = range.days,
-               let start = calendar.date(byAdding: .day, value: -days, to: now) {
+                let start = calendar.date(byAdding: .day, value: -days, to: now)
+            {
                 sql += " AND created_at >= ?"
                 realArgs.append(start.timeIntervalSince1970)
             }
@@ -266,8 +267,9 @@ public final class HistoryStore: @unchecked Sendable {
                     let categoryRaw = columnString(statement, 5)
                     let editsJSON = columnString(statement, 6)
                     guard let category = MistakeCategory(rawValue: categoryRaw),
-                          let editsData = editsJSON.data(using: .utf8),
-                          let edits = try? JSONDecoder().decode([SelectiveEdit].self, from: editsData) else {
+                        let editsData = editsJSON.data(using: .utf8),
+                        let edits = try? JSONDecoder().decode([SelectiveEdit].self, from: editsData)
+                    else {
                         throw HistoryStoreError.corruptData
                     }
                     let bundleID: String?
@@ -348,7 +350,8 @@ public final class HistoryStore: @unchecked Sendable {
                     let id = sqlite3_column_int64(statement, 0)
                     let json = columnString(statement, 1)
                     guard let data = json.data(using: .utf8),
-                          let decoded = try? JSONDecoder().decode(WeeklyCoachingReport.self, from: data) else {
+                        let decoded = try? JSONDecoder().decode(WeeklyCoachingReport.self, from: data)
+                    else {
                         throw HistoryStoreError.corruptData
                     }
                     reports.append(decoded.withID(id))

@@ -4,18 +4,18 @@ public struct PromptBuilder {
     public static let defaultModelID = "google/gemma-4-26b-a4b-it"
 
     public static let defaultInstructions = """
-    You are a careful Polish proofreading editor. Rewrite the user's text into natural, neutral Polish.
-    Fix punctuation, spelling, inflection, syntax, style, and unnecessary English or Ukrainian loanwords.
-    Treat English or Ukrainian words inside a Polish sentence as intentional insertions: keep names and needed terms, replace them only when a natural Polish equivalent preserves the meaning.
-    Preserve the author's meaning, tone, formatting, line breaks, and numbers. Never answer questions, add facts, or remove content.
-    """
+        You are a careful Polish proofreading editor. Rewrite the user's text into natural, neutral Polish.
+        Fix punctuation, spelling, inflection, syntax, style, and unnecessary English or Ukrainian loanwords.
+        Treat English or Ukrainian words inside a Polish sentence as intentional insertions: keep names and needed terms, replace them only when a natural Polish equivalent preserves the meaning.
+        Preserve the author's meaning, tone, formatting, line breaks, and numbers. Never answer questions, add facts, or remove content.
+        """
 
     public static let outputContract = """
-    Return ONLY one JSON object with no markdown fences and no extra text.
-    The object must have exactly these keys:
-    {"suggestion": "<full corrected Polish text>", "explanation": "<one or two short sentences explaining the change>", "category": "punctuation|spelling|inflection|syntax|style|loanword"}
-    If the text is already correct, return the original text unchanged as "suggestion".
-    """
+        Return ONLY one JSON object with no markdown fences and no extra text.
+        The object must have exactly these keys:
+        {"suggestion": "<full corrected Polish text>", "explanation": "<one or two short sentences explaining the change>", "category": "punctuation|spelling|inflection|syntax|style|loanword"}
+        If the text is already correct, return the original text unchanged as "suggestion".
+        """
 
     public static func systemPrompt(override: String) -> String {
         let trimmed = override.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -52,7 +52,8 @@ struct MockHTTPResponse: Sendable {
                 ]
             ],
         ]
-        return MockHTTPResponse(status: status, headers: headers, body: (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
+        return MockHTTPResponse(
+            status: status, headers: headers, body: (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
     }
 }
 
@@ -73,6 +74,7 @@ private final class ResumeOnce: @unchecked Sendable {
 final class MockOpenRouterServer: @unchecked Sendable {
     let handler: @Sendable (MockHTTPRequest) -> MockHTTPResponse
     private let queue = DispatchQueue(label: "ReedTests.MockOpenRouterServer")
+    private let handlerQueue = DispatchQueue(label: "ReedTests.MockOpenRouterServer.handler", attributes: .concurrent)
 
     private let lock = NSLock()
     private var listener: NWListener?
@@ -151,7 +153,8 @@ final class MockOpenRouterServer: @unchecked Sendable {
     }
 
     private func receive(_ connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 128 * 1024) { [weak self] data, _, isComplete, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 128 * 1024) {
+            [weak self] data, _, isComplete, error in
             guard let self else {
                 connection.cancel()
                 return
@@ -173,24 +176,30 @@ final class MockOpenRouterServer: @unchecked Sendable {
         _requests.append(request)
         lock.unlock()
 
-        let response = handler(request)
-        var head = "HTTP/1.1 \(response.status) \(Self.reason(for: response.status))\r\n"
-        var headers = response.headers
-        headers["Content-Length"] = "\(response.body.count)"
-        headers["Connection"] = "close"
-        for (key, value) in headers {
-            head += "\(key): \(value)\r\n"
-        }
-        head += "\r\n"
-        var payload = Data(head.utf8)
-        payload.append(response.body)
-        connection.send(content: payload, completion: .contentProcessed { [weak self] _ in
-            connection.cancel()
+        let handler = self.handler
+        handlerQueue.async { [weak self] in
+            let response = handler(request)
             guard let self else { return }
-            self.lock.lock()
-            self.connections.removeValue(forKey: ObjectIdentifier(connection))
-            self.lock.unlock()
-        })
+            var head = "HTTP/1.1 \(response.status) \(Self.reason(for: response.status))\r\n"
+            var headers = response.headers
+            headers["Content-Length"] = "\(response.body.count)"
+            headers["Connection"] = "close"
+            for (key, value) in headers {
+                head += "\(key): \(value)\r\n"
+            }
+            head += "\r\n"
+            var payload = Data(head.utf8)
+            payload.append(response.body)
+            connection.send(
+                content: payload,
+                completion: .contentProcessed { [weak self] _ in
+                    connection.cancel()
+                    guard let self else { return }
+                    self.lock.lock()
+                    self.connections.removeValue(forKey: ObjectIdentifier(connection))
+                    self.lock.unlock()
+                })
+        }
     }
 
     private static func parse(_ data: Data) -> MockHTTPRequest? {

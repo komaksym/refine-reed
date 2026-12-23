@@ -60,7 +60,8 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
 
     public static func parse(_ raw: String?) -> MistakeCategory? {
         guard let raw else { return nil }
-        let normalized = raw
+        let normalized =
+            raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "-", with: "_")
@@ -72,8 +73,9 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
         case "syntax", "składnia", "skladnia": return .syntax
         case "style", "styl": return .style
         case "loanword", "loanwords", "english_ukrainian_loanword", "english/ukrainian_loanword",
-             "english_/_ukrainian_loanword", "english_ukrainian", "anglicism", "ukrainianism",
-             "zapożyczenie", "zapożyczenia": return .loanword
+            "english_/_ukrainian_loanword", "english_ukrainian", "anglicism", "ukrainianism",
+            "zapożyczenie", "zapożyczenia":
+            return .loanword
         default: return nil
         }
     }
@@ -109,7 +111,8 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
             }
         }
         if removed.allSatisfy({ !$0.isLetter && !$0.isNumber })
-            && inserted.allSatisfy({ !$0.isLetter && !$0.isNumber }) {
+            && inserted.allSatisfy({ !$0.isLetter && !$0.isNumber })
+        {
             return .punctuation
         }
 
@@ -131,7 +134,8 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
             let after = edit.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !before.isEmpty, !after.isEmpty else { return false }
             if before.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-                || after.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+                || after.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+            {
                 return false
             }
             return stripDiacritics(before) == stripDiacritics(after) && before != after

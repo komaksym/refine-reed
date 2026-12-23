@@ -1,7 +1,7 @@
 import Foundation
 
 /// One selective change inside the original text. Ranges are UTF-16 offsets.
-public struct SelectiveEdit: Equatable, Sendable, Codable {
+public struct SelectiveEdit: Equatable, Sendable, Codable, Identifiable {
     public let id: Int
     public let location: Int
     public let length: Int
@@ -89,7 +89,9 @@ public enum TextDiff {
             let kind: TokenKind
             if character.isWhitespace {
                 kind = .space
-            } else if character.isLetter || character.isNumber || character == "_" || character == "'" || character == "’" {
+            } else if character.isLetter || character.isNumber || character == "_" || character == "'"
+                || character == "’"
+            {
                 kind = .word
             } else {
                 kind = .other
