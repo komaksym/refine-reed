@@ -309,11 +309,28 @@ enum ReedSnapshotRenderer {
             edits: collapsedSuggestion.edits.filter { collapsed.enabledEditIDs.contains($0.id) }
         )
         try render(
-            CardScenarioView(presentation: collapsed, editorText: collapsedEditor, canvasHeight: 620),
+            CardScenarioView(
+                presentation: collapsed,
+                editorText: collapsedEditor,
+                canvasHeight: 620,
+                scheme: .light
+            ),
             size: CGSize(width: 860, height: 620),
             scheme: .light,
             opaque: false,
             to: directory.appendingPathComponent("card.png")
+        )
+        try render(
+            CardScenarioView(
+                presentation: collapsed,
+                editorText: collapsedEditor,
+                canvasHeight: 620,
+                scheme: .dark
+            ),
+            size: CGSize(width: 860, height: 620),
+            scheme: .dark,
+            opaque: false,
+            to: directory.appendingPathComponent("card-dark.png")
         )
 
         let explainedSuggestion = Suggestion(
@@ -339,7 +356,12 @@ enum ReedSnapshotRenderer {
             edits: explainedSuggestion.edits.filter { explained.enabledEditIDs.contains($0.id) }
         )
         try render(
-            CardScenarioView(presentation: explained, editorText: explainedEditor, canvasHeight: 680),
+            CardScenarioView(
+                presentation: explained,
+                editorText: explainedEditor,
+                canvasHeight: 680,
+                scheme: .light
+            ),
             size: CGSize(width: 860, height: 680),
             scheme: .light,
             opaque: false,
@@ -369,7 +391,12 @@ enum ReedSnapshotRenderer {
             edits: longSuggestion.edits.filter { longPresentation.enabledEditIDs.contains($0.id) }
         )
         try render(
-            CardScenarioView(presentation: longPresentation, editorText: longEditor, canvasHeight: 680),
+            CardScenarioView(
+                presentation: longPresentation,
+                editorText: longEditor,
+                canvasHeight: 680,
+                scheme: .light
+            ),
             size: CGSize(width: 860, height: 680),
             scheme: .light,
             opaque: false,
@@ -377,7 +404,7 @@ enum ReedSnapshotRenderer {
         )
 
         let summary = """
-            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-why.png, card-long.png
+            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png
             Window: 800x735pt · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
@@ -443,6 +470,39 @@ private struct CardScenarioView: View {
     let presentation: SuggestionCardPresentation
     let editorText: NSAttributedString
     let canvasHeight: CGFloat
+    let scheme: ColorScheme
+
+    private var cardUnderlay: Color {
+        scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.55)
+    }
+
+    private var cardBorder: Color {
+        scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
+    }
+
+    private var editorChrome: Color {
+        scheme == .dark
+            ? Color(red: 0.18, green: 0.19, blue: 0.19)
+            : Color(red: 0.93, green: 0.95, blue: 0.97)
+    }
+
+    private var editorBody: Color {
+        scheme == .dark
+            ? Color(red: 0.13, green: 0.14, blue: 0.14)
+            : Color.white
+    }
+
+    private var chromeText: Color {
+        scheme == .dark
+            ? Color(white: 0.72)
+            : Color(red: 0.38, green: 0.43, blue: 0.48)
+    }
+
+    private var footerText: Color {
+        scheme == .dark
+            ? Color(white: 0.58)
+            : Color(red: 0.50, green: 0.55, blue: 0.60)
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -478,15 +538,15 @@ private struct CardScenarioView: View {
                 )
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.55))
+                        .fill(cardUnderlay)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.black.opacity(0.12), lineWidth: 0.9)
+                        .stroke(cardBorder, lineWidth: 0.9)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .shadow(color: Color.black.opacity(0.26), radius: 22, x: 0, y: 12)
-                .environment(\.colorScheme, .light)
+                .environment(\.colorScheme, scheme)
 
                 editorWindow
             }
@@ -507,15 +567,15 @@ private struct CardScenarioView: View {
                 Spacer()
                 Text("List do Ani.md")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color(red: 0.38, green: 0.43, blue: 0.48))
+                    .foregroundStyle(chromeText)
                 Spacer()
                 Text("Polish")
                     .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(Color(red: 0.55, green: 0.60, blue: 0.65))
+                    .foregroundStyle(footerText)
             }
             .padding(.horizontal, 14)
             .frame(height: 32)
-            .background(Color(red: 0.93, green: 0.95, blue: 0.97))
+            .background(editorChrome)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 WavyDiffView(attributedText: editorText)
@@ -523,18 +583,18 @@ private struct CardScenarioView: View {
                 Spacer(minLength: 0)
                 Text("Always on · Accessibility field watcher · Tab applies, Esc dismisses")
                     .font(.system(size: 10.5, weight: .regular))
-                    .foregroundStyle(Color(red: 0.50, green: 0.55, blue: 0.60))
+                    .foregroundStyle(footerText)
             }
             .padding(18)
         }
         .frame(width: 520, height: 196)
-        .background(Color.white)
+        .background(editorBody)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.55), lineWidth: 1)
+                .stroke(cardBorder, lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.22), radius: 24, x: 0, y: 12)
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, scheme)
     }
 }

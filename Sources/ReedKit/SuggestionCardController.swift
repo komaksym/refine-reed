@@ -7,6 +7,23 @@ final class SuggestionCardPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+final class SuggestionCardEffectView: NSVisualEffectView {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBorderColor()
+    }
+
+    func updateBorderColor() {
+        let color = ReedTheme.dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.12),
+            dark: NSColor(white: 1.0, alpha: 0.16)
+        )
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = color.cgColor
+        }
+    }
+}
+
 public enum SuggestionCardLayout {
     public static let preferredWidth: CGFloat = 420
     public static let gap: CGFloat = 9
@@ -64,7 +81,7 @@ public final class SuggestionCardController {
     private let presentsWindows: Bool
     private let visibleFrameProvider: (() -> CGRect?)?
     private var panel: SuggestionCardPanel?
-    private var visualEffect: NSVisualEffectView?
+    private var visualEffect: SuggestionCardEffectView?
     private var hostingView: NSHostingView<AnyView>?
     private var pendingContentBuilder: ((CGFloat, CGFloat?) -> AnyView)?
     private var lastAnchor: CGRect?
@@ -195,7 +212,7 @@ public final class SuggestionCardController {
         }
     }
 
-    private func ensurePanel() -> (SuggestionCardPanel, NSVisualEffectView) {
+    private func ensurePanel() -> (SuggestionCardPanel, SuggestionCardEffectView) {
         if let panel, let visualEffect {
             return (panel, visualEffect)
         }
@@ -213,26 +230,24 @@ public final class SuggestionCardController {
         newPanel.becomesKeyOnlyIfNeeded = true
         newPanel.hidesOnDeactivate = false
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        newPanel.appearance = NSAppearance(named: .aqua)
 
-        let effect = NSVisualEffectView(
+        let effect = SuggestionCardEffectView(
             frame: newPanel.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 420, height: 120))
         effect.material = .popover
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.appearance = NSAppearance(named: .aqua)
         effect.wantsLayer = true
         effect.layer?.cornerRadius = 14
         effect.layer?.masksToBounds = true
         effect.layer?.borderWidth = 1
-        effect.layer?.borderColor = NSColor(white: 0.0, alpha: 0.12).cgColor
+        effect.updateBorderColor()
         newPanel.contentView = effect
         panel = newPanel
         visualEffect = effect
         return (newPanel, effect)
     }
 
-    private func ensureHosting(in effect: NSVisualEffectView) -> NSHostingView<AnyView> {
+    private func ensureHosting(in effect: SuggestionCardEffectView) -> NSHostingView<AnyView> {
         if let hostingView { return hostingView }
         let hosting = NSHostingView(rootView: AnyView(EmptyView()))
         hosting.translatesAutoresizingMaskIntoConstraints = true

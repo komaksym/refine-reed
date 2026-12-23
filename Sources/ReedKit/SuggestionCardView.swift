@@ -101,13 +101,13 @@ public struct SuggestionCardView: View {
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.white.opacity(0.82))
+                            .fill(ReedTheme.panel)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.black.opacity(0.12), lineWidth: 0.8)
+                            .stroke(ReedTheme.border, lineWidth: 0.8)
                     )
-                    .shadow(color: Color.black.opacity(0.08), radius: 1.5, x: 0, y: 1)
+                    .shadow(color: ReedTheme.ink.opacity(0.08), radius: 1.5, x: 0, y: 1)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -300,11 +300,11 @@ public struct SuggestionErrorCardView: View {
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.white.opacity(0.82))
+                                    .fill(ReedTheme.panel)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(Color.black.opacity(0.12), lineWidth: 0.8)
+                                    .stroke(ReedTheme.border, lineWidth: 0.8)
                             )
                     }
                     .buttonStyle(.plain)
@@ -317,11 +317,11 @@ public struct SuggestionErrorCardView: View {
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.white.opacity(0.82))
+                                    .fill(ReedTheme.panel)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(Color.black.opacity(0.12), lineWidth: 0.8)
+                                    .stroke(ReedTheme.border, lineWidth: 0.8)
                             )
                     }
                     .buttonStyle(.plain)
