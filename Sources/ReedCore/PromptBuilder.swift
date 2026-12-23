@@ -1,0 +1,104 @@
+import Foundation
+
+public struct PromptBuilder {
+    public static let defaultModelID = "google/gemma-4-26b-a4b-it"
+
+    public static let defaultInstructions = """
+        You are a careful Polish proofreading editor. Rewrite the user's text into natural, neutral Polish.
+        Fix punctuation, spelling, inflection, syntax, style, and unnecessary English or Ukrainian loanwords.
+        Treat English or Ukrainian words inside a Polish sentence as intentional insertions: keep names and needed terms, replace them only when a natural Polish equivalent preserves the meaning.
+        Preserve the author's meaning, tone, formatting, line breaks, and numbers. Never answer questions, add facts, or remove content.
+        """
+
+    public static let outputContract = """
+        Return ONLY one JSON object with no markdown fences and no extra text.
+        The object must have exactly these keys:
+        {"suggestion": "<full corrected Polish text>", "explanation": "<one or two short sentences explaining the change>", "category": "punctuation|spelling|inflection|syntax|style|loanword"}
+        If the text is already correct, return the original text unchanged as "suggestion".
+        """
+
+    public static func systemPrompt(override: String) -> String {
+        let trimmed = override.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instructions = trimmed.isEmpty ? defaultInstructions : trimmed
+        return instructions + "\n\n" + outputContract
+    }
+
+    public static func userMessage(text: String) -> String {
+        "Popraw poniższy tekst i zwróć wyłącznie JSON zgodny z kontraktem:\n\n\(text)"
+    }
+
+    public static func messages(config: AppConfig, text: String) -> [ChatMessage] {
+        [
+            ChatMessage(role: "system", content: systemPrompt(override: config.promptOverride)),
+            ChatMessage(role: "user", content: userMessage(text: text)),
+        ]
+    }
+}
+
+public struct ChatMessage: Codable, Equatable, Sendable {
+    public let role: String
+    public let content: String
+
+    public init(role: String, content: String) {
+        self.role = role
+        self.content = content
+    }
+}
+
+public enum SuggestionPayloadParser {
+    private struct PayloadDTO: Decodable {
+        let suggestion: String?
+        let explanation: String?
+        let why: String?
+        let category: String?
+    }
+
+    public static func parse(_ content: String, original: String) throws -> SuggestionPayload? {
+        let cleaned = extractJSONObject(from: stripFence(content))
+        guard let data = cleaned.data(using: .utf8) else {
+            throw WatcherError.invalidResponse("The model reply was not UTF-8 text.")
+        }
+        let dto: PayloadDTO
+        do {
+            dto = try JSONDecoder().decode(PayloadDTO.self, from: data)
+        } catch {
+            throw WatcherError.invalidResponse("The model reply was not valid JSON.")
+        }
+        guard let suggestion = dto.suggestion else {
+            throw WatcherError.invalidResponse("The model reply had no suggestion.")
+        }
+        let trimmedSuggestion = suggestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedSuggestion.isEmpty { return nil }
+        if trimmedSuggestion == original.trimmingCharacters(in: .whitespacesAndNewlines) { return nil }
+
+        let rawExplanation = (dto.explanation ?? dto.why ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let explanation = rawExplanation.isEmpty ? "Natural, neutral Polish." : rawExplanation
+        return SuggestionPayload(
+            suggestion: suggestion,
+            explanation: explanation,
+            category: MistakeCategory.parse(dto.category)
+        )
+    }
+
+    private static func stripFence(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            if let newline = text.firstIndex(of: "\n") {
+                text = String(text[text.index(after: newline)...])
+            } else {
+                text = String(text.dropFirst(3))
+            }
+            if let fence = text.range(of: "```", options: .backwards) {
+                text = String(text[..<fence.lowerBound])
+            }
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func extractJSONObject(from raw: String) -> String {
+        guard let first = raw.firstIndex(of: "{"), let last = raw.lastIndex(of: "}"), first <= last else {
+            return raw
+        }
+        return String(raw[first...last])
+    }
+}

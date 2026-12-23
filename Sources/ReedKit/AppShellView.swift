@@ -1,0 +1,148 @@
+import ReedCore
+import SwiftUI
+
+public struct AppShellView: View {
+    @ObservedObject public var model: AppModel
+
+    public init(model: AppModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            SidebarView(model: model)
+            Group {
+                switch model.section {
+                case .insights:
+                    InsightsView(model: model)
+                case .coaching:
+                    CoachingView(model: model)
+                case .settings:
+                    SettingsView(model: model)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ReedTheme.canvas)
+        }
+        .frame(minWidth: 760, minHeight: 620)
+        .background(ReedTheme.canvas)
+    }
+}
+
+struct SidebarView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                ReedMark(size: 28)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Refine Reed")
+                        .font(ReedTheme.Fonts.display(18, weight: .semibold))
+                        .foregroundStyle(ReedTheme.ink)
+                    Text("Neutral Polish, always on")
+                        .font(ReedTheme.Fonts.body(10.5))
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                }
+            }
+            .padding(.top, 44)
+            .padding(.horizontal, 16)
+
+            Spacer().frame(height: 26)
+
+            VStack(spacing: 4) {
+                ForEach(AppSection.allCases) { section in
+                    SidebarButton(
+                        section: section,
+                        selected: model.section == section
+                    ) {
+                        model.openSection(section)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+
+            Spacer(minLength: 16)
+
+            VStack(alignment: .leading, spacing: 9) {
+                if !model.accessibilityTrusted {
+                    Button {
+                        model.openSection(.settings)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(ReedTheme.butter)
+                            Text("Accessibility permission needed")
+                                .font(ReedTheme.Fonts.label(11, weight: .medium))
+                                .foregroundStyle(ReedTheme.ink)
+                                .lineLimit(1)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                HStack(spacing: 6) {
+                    StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent)
+                    Text(model.statusText)
+                        .font(ReedTheme.Fonts.label(11.5, weight: .medium))
+                        .foregroundStyle(ReedTheme.ink)
+                        .lineLimit(1)
+                }
+                Text("History stays on this Mac")
+                    .font(ReedTheme.Fonts.body(10.5))
+                    .foregroundStyle(ReedTheme.tertiaryInk)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(ReedTheme.panel.opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(ReedTheme.border.opacity(0.9), lineWidth: 0.8)
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 14)
+        }
+        .frame(width: 220)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(ReedTheme.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(ReedTheme.border.opacity(0.9))
+                .frame(width: 1)
+        }
+    }
+}
+
+struct SidebarButton: View {
+    let section: AppSection
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: section.symbolName)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? ReedTheme.accent : ReedTheme.secondaryInk)
+                    .frame(width: 18)
+                Text(section.title)
+                    .font(ReedTheme.Fonts.body(13.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? ReedTheme.accentWash : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}

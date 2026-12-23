@@ -1,0 +1,252 @@
+import Foundation
+import Testing
+
+@testable import ReedCore
+
+@Suite("SQLite correction history")
+struct HistoryStoreTests {
+    private func makeStore() throws -> HistoryStore {
+        try HistoryStore(path: ":memory:")
+    }
+
+    @discardableResult
+    private func record(
+        _ store: HistoryStore,
+        original: String,
+        suggestion: String,
+        category: MistakeCategory,
+        at timestamp: Date,
+        explanation: String = "Wyjaśnienie.",
+        appBundleID: String? = "com.example.Writer"
+    ) throws -> Int64 {
+        try store.recordAccepted(
+            original: original,
+            suggestion: suggestion,
+            explanation: explanation,
+            category: category,
+            edits: TextDiff.edits(original: original, suggestion: suggestion),
+            appBundleID: appBundleID,
+            at: timestamp
+        )
+    }
+
+    @Test("Records accepted corrections and reads them newest first")
+    func recordAndFetch() throws {
+        let store = try makeStore()
+        let first = try record(
+            store,
+            original: "Lubie kawe",
+            suggestion: "Lubię kawę",
+            category: .spelling,
+            at: makeDate(2026, 12, 20, 10),
+            explanation: "Diakrytyki."
+        )
+        let second = try record(
+            store,
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            category: .inflection,
+            at: makeDate(2026, 12, 21, 10)
+        )
+        #expect(first > 0)
+        #expect(second > first)
+
+        let fetched = try store.fetchCorrections(range: .allTime)
+        #expect(fetched.count == 2)
+        #expect(fetched[0].id == second)
+        #expect(fetched[0].original == "Wczoraj poszłem do sklepu.")
+        #expect(fetched[0].category == .inflection)
+        #expect(fetched[0].edits.count == 1)
+        #expect(fetched[0].appBundleID == "com.example.Writer")
+        #expect(fetched[1].id == first)
+        #expect(fetched[1].explanation == "Diakrytyki.")
+        #expect(fetched[1].edits.first?.replacement == "Lubię")
+    }
+
+    @Test("Search ignores case and Polish diacritics across fields")
+    func searchFolding() throws {
+        let store = try makeStore()
+        try record(
+            store,
+            original: "Lubie kawe",
+            suggestion: "Lubię kawę",
+            category: .spelling,
+            at: makeDate(2026, 12, 20, 10),
+            explanation: "Poprawione diakrytyki."
+        )
+        try record(
+            store,
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            category: .inflection,
+            at: makeDate(2026, 12, 21, 10),
+            explanation: "Czas przeszły."
+        )
+
+        #expect(try store.fetchCorrections(search: "lubie").count == 1)
+        #expect(try store.fetchCorrections(search: "KAWĘ").count == 1)
+        #expect(try store.fetchCorrections(search: "kawę").first?.original == "Lubie kawe")
+        #expect(try store.fetchCorrections(search: "poszlem").count == 1)
+        #expect(try store.fetchCorrections(search: "POSZEDŁEM").count == 1)
+        #expect(try store.fetchCorrections(search: "diakrytyki").count == 1)
+        #expect(try store.fetchCorrections(search: "czas przeszły").count == 1)
+        #expect(try store.fetchCorrections(search: "   ").count == 2)
+        #expect(try store.fetchCorrections(search: "nie ma takiego").isEmpty)
+    }
+
+    @Test("Search treats percent and underscore literally")
+    func searchEscapesWildcards() throws {
+        let store = try makeStore()
+        try record(
+            store,
+            original: "Rabat 50% dzisiaj",
+            suggestion: "Rabat 50% dzisiaj.",
+            category: .punctuation,
+            at: makeDate(2026, 12, 20, 10)
+        )
+        try record(
+            store,
+            original: "Rabat 500 dzisiaj",
+            suggestion: "Rabat 500 dzisiaj.",
+            category: .punctuation,
+            at: makeDate(2026, 12, 21, 10)
+        )
+        #expect(try store.fetchCorrections(search: "50%").count == 1)
+        #expect(try store.fetchCorrections(search: "50_").isEmpty)
+        #expect(try store.fetchCorrections(search: "500").count == 1)
+    }
+
+    @Test("Time ranges filter corrections relative to now")
+    func timeRanges() throws {
+        let store = try makeStore()
+        let now = makeDate(2026, 12, 23, 12)
+        try record(
+            store,
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            category: .inflection,
+            at: makeDate(2026, 12, 21, 10)
+        )
+        try record(
+            store,
+            original: "Lubie kawe",
+            suggestion: "Lubię kawę",
+            category: .spelling,
+            at: makeDate(2026, 12, 10, 10)
+        )
+        let last7 = try store.fetchCorrections(range: .last7Days, now: now, calendar: fixedCalendar())
+        #expect(last7.count == 1)
+        #expect(last7[0].category == .inflection)
+        let last30 = try store.fetchCorrections(range: .last30Days, now: now, calendar: fixedCalendar())
+        #expect(last30.count == 2)
+        let all = try store.fetchCorrections(range: .allTime, now: now, calendar: fixedCalendar())
+        #expect(all.count == 2)
+    }
+
+    @Test("Stats aggregate categories, buckets and recurring edits")
+    func statsAndRecurring() throws {
+        let store = try makeStore()
+        let now = makeDate(2026, 12, 23, 12)
+        for day in [20, 21] {
+            try record(
+                store,
+                original: "Wczoraj poszłem do sklepu.",
+                suggestion: "Wczoraj poszedłem do sklepu.",
+                category: .inflection,
+                at: makeDate(2026, 12, day, 9)
+            )
+        }
+        try record(
+            store,
+            original: "Zrób review tego",
+            suggestion: "Zrób przegląd tego",
+            category: .loanword,
+            at: makeDate(2026, 12, 22, 9)
+        )
+        try record(
+            store,
+            original: "Lubie kawe",
+            suggestion: "Lubię kawę",
+            category: .spelling,
+            at: makeDate(2026, 12, 22, 11)
+        )
+
+        let stats = try store.stats(range: .last7Days, now: now, calendar: fixedCalendar())
+        #expect(stats.totalAccepted == 4)
+        #expect(stats.categoryCounts.first?.category == .inflection)
+        #expect(stats.count(for: .inflection) == 2)
+        #expect(stats.count(for: .loanword) == 1)
+        #expect(stats.count(for: .spelling) == 1)
+        #expect(stats.recurringEdits.count == 1)
+        #expect(stats.recurringEdits[0].original == "Wczoraj poszłem do sklepu.")
+        #expect(stats.recurringEdits[0].count == 2)
+        #expect(stats.recurringEdits[0].category == .inflection)
+        #expect(stats.buckets.count == 7)
+        #expect(stats.buckets.map(\.count).reduce(0, +) == 4)
+        #expect(stats.buckets[3].count == 1)  // Dec 20
+        #expect(stats.buckets[4].count == 1)  // Dec 21
+        #expect(stats.buckets[5].count == 2)  // Dec 22
+    }
+
+    @Test("Reports persist with ids and trigger ordering")
+    func reportsPersistence() throws {
+        let store = try makeStore()
+        let now = makeDate(2026, 12, 20, 19, 5)
+        let report = CoachingReportGenerator.generate(
+            corrections: [],
+            generatedAt: now,
+            trigger: .scheduled,
+            calendar: fixedCalendar()
+        )
+        let saved = try store.saveReport(report)
+        #expect(saved.id != nil)
+        #expect(try store.latestReportDate(trigger: .scheduled) == now)
+        #expect(try store.latestReportDate(trigger: .onDemand) == nil)
+
+        let later = makeDate(2026, 12, 21, 10)
+        let onDemand = try store.saveReport(
+            CoachingReportGenerator.generate(
+                corrections: [],
+                generatedAt: later,
+                trigger: .onDemand,
+                calendar: fixedCalendar()
+            )
+        )
+        let reports = try store.fetchReports()
+        #expect(reports.count == 2)
+        #expect(reports[0].id == onDemand.id)
+        #expect(reports[0].trigger == .onDemand)
+        #expect(reports[1].id == saved.id)
+        #expect(reports[1].summary.contains("No accepted corrections"))
+        #expect(try store.latestReportDate(trigger: .scheduled) == now)
+
+        try store.deleteAllHistory()
+        #expect(try store.fetchCorrections().isEmpty)
+        #expect(try store.fetchReports().isEmpty)
+        #expect(try store.latestReportDate(trigger: .scheduled) == nil)
+    }
+
+    @Test("History survives closing and reopening the SQLite file")
+    func filePersistence() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reed-history-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite")
+
+        do {
+            let store = try HistoryStore(url: url)
+            try record(
+                store,
+                original: "Lubie kawe",
+                suggestion: "Lubię kawę",
+                category: .spelling,
+                at: makeDate(2026, 12, 20, 10)
+            )
+        }
+        let reopened = try HistoryStore(url: url)
+        let fetched = try reopened.fetchCorrections(search: "kawę")
+        #expect(fetched.count == 1)
+        #expect(fetched[0].suggestion == "Lubię kawę")
+    }
+}

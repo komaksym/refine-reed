@@ -4,6 +4,8 @@
 build/
 DerivedData/
 *.xcresult/
+dist/
+artifacts/
 
 # Secrets and local environment
 .env
@@ -21,3 +23,4 @@ proof/
 
 # macOS
 .DS_Store
+*.xcuserstate

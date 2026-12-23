@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+FAILURES=0
+fail() {
+    echo "lint: FAIL: $*" >&2
+    FAILURES=$((FAILURES + 1))
+}
+pass() {
+    echo "lint: ok: $*"
+}
+
+for script in scripts/verify.sh scripts/package.sh scripts/lint.sh; do
+    if [ ! -x "$script" ]; then
+        fail "$script is not executable"
+    fi
+done
+
+xcode_files="$(find . \( -path ./.build -o -path ./dist -o -path ./artifacts -o -path ./.git \) -prune -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -print)"
+if [ -n "$xcode_files" ]; then
+    fail "Xcode project files found: $xcode_files"
+fi
+
+secret_hits="$(grep -RInE '(sk-or-v1-|sk-proj-|AIza[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' Sources Tests Package.swift README.md scripts/package.sh scripts/verify.sh 2>/dev/null || true)"
+if [ -n "$secret_hits" ]; then
+    fail "possible secret literal: $secret_hits"
+fi
+
+# The app must stay event-driven through Accessibility, not raw input capture or clipboard scraping.
+forbidden="$(grep -RInE '\b(CGEventTap|CGEventCreate|CGEventPost|IOHIDManager|NSPasteboard|charactersIgnoringModifiers)\b' Sources 2>/dev/null || true)"
+if [ -n "$forbidden" ]; then
+    fail "forbidden input or clipboard API usage: $forbidden"
+fi
+
+if grep -nE '\.characters\b' Sources/ReedKit/SuggestionKeyMonitor.swift >/dev/null 2>&1; then
+    fail "SuggestionKeyMonitor must inspect key codes only, never characters"
+fi
+monitor_hits="$(grep -RIn 'addGlobalMonitorForEvents\|addLocalMonitorForEvents' Sources 2>/dev/null | grep -v '^Sources/ReedKit/SuggestionKeyMonitor.swift:' || true)"
+if [ -n "$monitor_hits" ]; then
+    fail "event monitor outside SuggestionKeyMonitor: $monitor_hits"
+fi
+if ! grep -q 'keyCode' Sources/ReedKit/SuggestionKeyMonitor.swift; then
+    fail "SuggestionKeyMonitor is missing key-code filtering"
+fi
+
+logging_hits="$(grep -RInE '\b(NSLog|os_log|print)[[:space:]]*\(' Sources/ReedCore Sources/ReedKit Sources/ReedReed 2>/dev/null || true)"
+if [ -n "$logging_hits" ]; then
+    fail "logging call in production sources: $logging_hits"
+fi
+
+real_network="$(grep -RIn 'openrouter\.ai\|URLSession\.shared' Tests 2>/dev/null || true)"
+if [ -n "$real_network" ]; then
+    fail "tests reference the live service or shared session: $real_network"
+fi
+real_system="$(grep -RIn 'KeychainSecretStore\|SMAppService' Tests 2>/dev/null || true)"
+if [ -n "$real_system" ]; then
+    fail "tests instantiate real Keychain or login-item APIs: $real_system"
+fi
+
+if git cat-file -e '3197e36^{commit}' 2>/dev/null; then
+    protected="$(git diff --name-only 3197e36 -- docs .github GLOSSARY.md 2>/dev/null || true)"
+    if [ -n "$protected" ]; then
+        fail "protected paths changed: $protected"
+    fi
+fi
+
+for script in scripts/*.sh; do
+    if ! bash -n "$script"; then
+        fail "bash syntax error in $script"
+    fi
+done
+
+SWIFT_FORMAT="$(xcrun --find swift-format 2>/dev/null || true)"
+if [ -n "$SWIFT_FORMAT" ] && [ -x "$SWIFT_FORMAT" ]; then
+    if ! "$SWIFT_FORMAT" lint --configuration .swift-format --recursive Sources Tests Package.swift; then
+        fail "swift-format lint reported style issues"
+    else
+        pass "swift-format lint"
+    fi
+else
+    echo "lint: swift-format not found; skipped Swift style lint"
+fi
+
+if [ "$FAILURES" -gt 0 ]; then
+    echo "lint: $FAILURES failure(s)" >&2
+    exit 1
+fi
+pass "policy, privacy, script and project checks"
+echo "lint: all checks passed"

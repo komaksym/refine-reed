@@ -1,0 +1,349 @@
+import AppKit
+import Foundation
+import ReedCore
+import Testing
+
+@testable import ReedKit
+
+private func suggestionJSON(_ suggestion: String, _ explanation: String, _ category: String) -> String {
+    let object: [String: String] = [
+        "suggestion": suggestion,
+        "explanation": explanation,
+        "category": category,
+    ]
+    let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    return String(data: data, encoding: .utf8) ?? "{}"
+}
+
+private func requestUserText(_ request: MockHTTPRequest) -> String {
+    let messages = request.jsonBody["messages"] as? [[String: Any]] ?? []
+    return messages.last?["content"] as? String ?? ""
+}
+
+@Suite("NSTextView native E2E", .serialized)
+@MainActor
+struct NSTextViewE2ETests {
+    private func makeTextView(_ text: String) -> (NSWindow, NSTextView) {
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 140))
+        textView.allowsUndo = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.font = NSFont.systemFont(ofSize: 15)
+        textView.string = text
+        textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        let window = NSWindow(
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 480, height: 140),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = textView
+        window.layoutIfNeeded()
+        return (window, textView)
+    }
+
+    private func makeCoordinator(
+        server: MockOpenRouterServer,
+        surface: NSTextViewSurface,
+        history: HistoryStore,
+        debounce: UInt64 = 10_000_000
+    ) -> SuggestionCoordinator {
+        let client = OpenRouterClient(
+            transport: makeTestTransport(timeout: 4),
+            endpoint: server.baseURL.appendingPathComponent("api/v1/chat/completions")
+        )
+        let config = AppConfig(modelID: "google/gemma-4-26b-a4b-it")
+        return SuggestionCoordinator(
+            client: client,
+            configProvider: { config },
+            apiKeyProvider: { "fixture-key-not-real" },
+            surface: surface,
+            history: history,
+            now: { makeDate(2026, 12, 23, 12) },
+            debounceNanoseconds: debounce
+        )
+    }
+
+    @Test("AX-style flow checks Polish text, applies selective NSTextView edits, stores history and ignores echo")
+    func fullFlowWithSelectiveEdits() async throws {
+        let server = MockOpenRouterServer { request in
+            let user = requestUserText(request)
+            if user.contains("iherbate") {
+                return .chatCompletion(
+                    content: suggestionJSON(
+                        "Wczoraj poszedłem do sklepu i kupiłem kawę i herbatę.",
+                        "Poprawiono pisownię i dodano przecinek?",
+                        "spelling"
+                    )
+                )
+            }
+            if user.contains("Wczoraj poszłem do sklepu i kupilem kawe.") {
+                return .chatCompletion(
+                    content: suggestionJSON(
+                        "Wczoraj poszedłem do sklepu i kupiłem kawę.",
+                        "Poprawiono formy czasowników oraz diakrytyki.",
+                        "inflection"
+                    )
+                )
+            }
+            return .chatCompletion(content: suggestionJSON(user, "Bez zmian.", "style"))
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let original = "Wczoraj poszłem do sklepu i kupilem kawe."
+        let (window, textView) = makeTextView(original)
+        defer { window.close() }
+        let surface = NSTextViewSurface(
+            textView: textView,
+            fieldFrame: CGRect(x: 80, y: 220, width: 520, height: 120),
+            caretRect: CGRect(x: 420, y: 280, width: 2, height: 18)
+        )
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
+
+        var phases: [WatcherPhase] = []
+        coordinator.onStateChange = { phases.append($0) }
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(coordinator.phase == .debouncing)
+
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
+        guard let suggestion = coordinator.currentSuggestion else {
+            Issue.record("Expected suggestion in NSTextView flow")
+            return
+        }
+        #expect(suggestion.original == original)
+        #expect(suggestion.suggested == "Wczoraj poszedłem do sklepu i kupiłem kawę.")
+        #expect(suggestion.category == .inflection)
+        #expect(suggestion.edits.count == 3)
+        #expect(coordinator.enabledEditIDs == [0, 1, 2])
+        #expect(coordinator.previewText == suggestion.suggested)
+
+        // Selectively skip the last edit (kawe -> kawę); Tab then applies only enabled hunks.
+        coordinator.toggleEdit(id: 2)
+        #expect(coordinator.enabledEditIDs == [0, 1])
+        let preview = "Wczoraj poszedłem do sklepu i kupiłem kawe."
+        #expect(coordinator.previewText == preview)
+
+        coordinator.acceptSuggestion()
+        #expect(coordinator.phase == .idle)
+        #expect(textView.string == preview)
+        #expect(textView.selectedRange() == NSRange(location: preview.utf16.count, length: 0))
+        #expect(textView.undoManager?.canUndo == true)
+
+        #expect(phases.contains(.debouncing))
+        #expect(phases.contains(.checking))
+        #expect(phases.contains { $0.suggestion != nil })
+        #expect(phases.last == .idle)
+
+        // Verify the real HTTP request that reached the mock OpenRouter server.
+        #expect(server.requests.count == 1)
+        let request = try #require(server.requests.first)
+        #expect(request.method == "POST")
+        #expect(request.path == "/api/v1/chat/completions")
+        #expect(request.header("authorization") == "Bearer fixture-key-not-real")
+        #expect(request.jsonBody["model"] as? String == "google/gemma-4-26b-a4b-it")
+        let user = requestUserText(request)
+        #expect(user.contains(original))
+        let messages = try #require(request.jsonBody["messages"] as? [[String: Any]])
+        let system = try #require(messages.first?["content"] as? String)
+        #expect(system.contains("neutral Polish"))
+        #expect(system.contains("English or Ukrainian"))
+
+        // SQLite Correction History stores only what was actually applied.
+        let records = try history.fetchCorrections(search: "poszlem")
+        #expect(records.count == 1)
+        #expect(records[0].original == original)
+        #expect(records[0].suggestion == preview)
+        #expect(records[0].category == .inflection)
+        #expect(records[0].edits.map(\.id) == [0, 1])
+        #expect(!records[0].suggestion.contains("kawę"))
+        #expect(try history.fetchCorrections(search: "kupilem").count == 1)
+        #expect(try history.fetchCorrections(search: "zupelnie inna fraza").isEmpty)
+
+        // Echo notification after AX/NSTextView replacement must not call the model again.
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        try await Task.sleep(nanoseconds: 80_000_000)
+        #expect(coordinator.phase == .idle)
+        #expect(server.requests.count == 1)
+        #expect(try history.fetchCorrections().count == 1)
+
+        // New typing after echo resumes the watcher normally.
+        let typed = preview + " iherbate"
+        textView.string = typed
+        textView.setSelectedRange(NSRange(location: (typed as NSString).length, length: 0))
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
+        #expect(server.requests.count == 2)
+        #expect(coordinator.currentSuggestion?.original == typed)
+        #expect(coordinator.currentSuggestion?.suggested == "Wczoraj poszedłem do sklepu i kupiłem kawę i herbatę.")
+    }
+
+    @Test("Esc dismisses the card, keeps NSTextView intact and records nothing")
+    func escapeDismisses() async throws {
+        let server = MockOpenRouterServer { request in
+            let user = requestUserText(request)
+            if user.contains("Lubie kawe.") {
+                return .chatCompletion(
+                    content: suggestionJSON("Lubię kawę.", "Poprawiono diakrytyki.", "spelling")
+                )
+            }
+            return .chatCompletion(content: suggestionJSON(user, "Bez zmian.", "style"))
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let (window, textView) = makeTextView("Lubie kawe.")
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
+        #expect(coordinator.currentSuggestion?.suggested == "Lubię kawę.")
+
+        coordinator.dismiss()
+        #expect(coordinator.phase == .idle)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        #expect(textView.string == "Lubie kawe.")
+        #expect(textView.selectedRange() == NSRange(location: 11, length: 0))
+        #expect(server.requests.count == 1)
+        #expect(try history.fetchCorrections().isEmpty)
+    }
+
+    @Test("Selection change during in-flight HTTP rejects the reply and leaves NSTextView untouched")
+    func selectionChangeDuringHTTP() async throws {
+        let server = MockOpenRouterServer { _ in
+            Thread.sleep(forTimeInterval: 0.25)
+            return .chatCompletion(
+                content: suggestionJSON("Wczoraj poszedłem do sklepu.", "Poprawiono formę.", "inflection")
+            )
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let original = "Wczoraj poszłem do sklepu."
+        let (window, textView) = makeTextView(original)
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(await waitUntil(timeout: 2) { server.requests.count == 1 })
+        #expect(coordinator.phase == .checking)
+
+        textView.setSelectedRange(NSRange(location: 4, length: 0))
+        coordinator.selectionChanged(textView.selectedRange())
+        #expect(coordinator.phase == .idle)
+
+        try await Task.sleep(nanoseconds: 380_000_000)
+        #expect(coordinator.phase == .idle)
+        #expect(coordinator.currentSuggestion == nil)
+        #expect(textView.string == original)
+        #expect(textView.selectedRange() == NSRange(location: 4, length: 0))
+        #expect(server.requests.count == 1)
+        #expect(try history.fetchCorrections().isEmpty)
+    }
+
+    @Test("Out-of-order delayed HTTP reply is rejected in favor of newer text")
+    func staleResponseRejected() async throws {
+        let server = MockOpenRouterServer { request in
+            let user = requestUserText(request)
+            if user.contains("herbate") {
+                return .chatCompletion(
+                    content: suggestionJSON("Lubię kawę i herbatę.", "Nowa odpowiedź.", "spelling")
+                )
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+            return .chatCompletion(
+                content: suggestionJSON("Lubię kawę.", "Stara odpowiedź.", "spelling")
+            )
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let first = "Lubie kawe."
+        let (window, textView) = makeTextView(first)
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(await waitUntil(timeout: 2) { server.requests.count == 1 })
+
+        let second = "Lubie kawe i herbate."
+        textView.string = second
+        textView.setSelectedRange(NSRange(location: (second as NSString).length, length: 0))
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+
+        // Second reply returns fast; then the delayed first reply must be ignored.
+        #expect(await waitUntil(timeout: 2) { coordinator.currentSuggestion?.original == second })
+        try await Task.sleep(nanoseconds: 380_000_000)
+        #expect(server.requests.count == 2)
+        #expect(coordinator.currentSuggestion?.original == second)
+        #expect(coordinator.currentSuggestion?.suggested == "Lubię kawę i herbatę.")
+        #expect(coordinator.phase.suggestion != nil)
+        #expect(textView.string == second)
+        #expect(try history.fetchCorrections().isEmpty)
+    }
+
+    @Test("Mock HTTP 429 error surfaces typed error and keeps NSTextView text untouched")
+    func rateLimitErrorE2E() async throws {
+        let server = MockOpenRouterServer { _ in
+            MockHTTPResponse(
+                status: 429,
+                headers: ["Content-Type": "application/json", "Retry-After": "5"],
+                body: Data(#"{"error":{"message":"Too many requests from fixture-key-not-real"}}"#.utf8)
+            )
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let original = "Lubie kawe."
+        let (window, textView) = makeTextView(original)
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.error == .rateLimited(retryAfter: 5) })
+        #expect(textView.string == original)
+        #expect(server.requests.count == 1)
+        #expect(try history.fetchCorrections().isEmpty)
+
+        coordinator.dismissError()
+        #expect(coordinator.phase == .idle)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(textView.string == original)
+        #expect(coordinator.phase == .idle)
+    }
+
+    @Test("Pure English typed into NSTextView performs no HTTP call and stays idle")
+    func gateE2E() async throws {
+        let server = MockOpenRouterServer { _ in
+            .chatCompletion(content: suggestionJSON("ignored", "ignored", "style"))
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let (window, textView) = makeTextView("This is plain English text.")
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(coordinator.phase == .idle)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        #expect(coordinator.phase == .idle)
+        #expect(server.requests.isEmpty)
+        #expect(textView.string == "This is plain English text.")
+    }
+}
