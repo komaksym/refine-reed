@@ -69,6 +69,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         configureApplication()
+        applyFirstRunLaunchAtLoginDefaultIfNeeded()
         startWatcher()
         runCoachingTick()
         scheduleTimers()
@@ -180,6 +181,18 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             self?.needsAttention ?? false
         }
         statusController.refresh()
+    }
+
+    private func applyFirstRunLaunchAtLoginDefaultIfNeeded() {
+        guard !probeMode, let store = configStore else { return }
+        let enroller = LaunchAtLoginFirstRunEnroller(
+            configStore: store,
+            controller: SystemLaunchAtLoginController()
+        )
+        enroller.applyIfNeeded(
+            isPackagedApp: LaunchAtLoginDefaultPolicy.isRunningPackagedApplication(),
+            isProbe: probeMode
+        )
     }
 
     @discardableResult

@@ -29,6 +29,11 @@ public struct AppConfig: Codable, Equatable, Sendable {
 public protocol ConfigStore: AnyObject {
     func load() -> AppConfig
     func save(_ config: AppConfig)
+    var hasSavedConfig: Bool { get }
+}
+
+public extension ConfigStore {
+    var hasSavedConfig: Bool { true }
 }
 
 public final class UserDefaultsConfigStore: ConfigStore {
@@ -38,6 +43,10 @@ public final class UserDefaultsConfigStore: ConfigStore {
     public init(defaults: UserDefaults = .standard, key: String = "refineReed.config.v1") {
         self.defaults = defaults
         self.key = key
+    }
+
+    public var hasSavedConfig: Bool {
+        defaults.data(forKey: key) != nil
     }
 
     public func load() -> AppConfig {

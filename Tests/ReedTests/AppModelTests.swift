@@ -41,10 +41,11 @@ struct AppModelTests {
     private func makeFixture(
         now: Date = makeDate(2026, 12, 23, 12),
         accessibility: Bool = true,
-        keyPresent: Bool = false
+        keyPresent: Bool = false,
+        hasSavedConfig: Bool = true
     ) throws -> Fixture {
         let history = try HistoryStore(path: ":memory:")
-        let configStore = InMemoryConfigStore()
+        let configStore = InMemoryConfigStore(hasSavedConfig: hasSavedConfig)
         let secretStore = InMemorySecretStore(key: keyPresent ? "fixture-key-not-real" : nil)
         let surface = FakeTextSurface(snapshot: nil)
         let coordinator = SuggestionCoordinator(
@@ -434,5 +435,27 @@ struct AppModelTests {
         model.removeAPIKey()
         #expect(refreshes == 6)
         #expect(!model.hasAPIKey)
+    }
+
+    @Test("First-run launch-at-login default respects a subsequent user opt-out")
+    func firstRunLaunchAtLoginRespectsOptOut() throws {
+        let fixture = try makeFixture(hasSavedConfig: false)
+        let enroller = LaunchAtLoginFirstRunEnroller(
+            configStore: fixture.configStore,
+            controller: fixture.launchAtLogin
+        )
+        #expect(enroller.applyIfNeeded(isPackagedApp: true, isProbe: false))
+        #expect(fixture.launchAtLogin.isEnabled)
+        #expect(fixture.configStore.load().launchAtLogin)
+
+        fixture.model.refreshAll()
+        #expect(fixture.model.launchAtLoginEnabled)
+        fixture.model.setLaunchAtLogin(false)
+        #expect(!fixture.launchAtLogin.isEnabled)
+        #expect(!fixture.configStore.load().launchAtLogin)
+
+        #expect(!enroller.applyIfNeeded(isPackagedApp: true, isProbe: false))
+        #expect(!fixture.launchAtLogin.isEnabled)
+        #expect(!fixture.configStore.load().launchAtLogin)
     }
 }
