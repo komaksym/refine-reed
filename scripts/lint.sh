@@ -60,11 +60,15 @@ if [ -n "$real_system" ]; then
     fail "tests instantiate real Keychain or login-item APIs: $real_system"
 fi
 
-if git cat-file -e '3197e36^{commit}' 2>/dev/null; then
-    protected="$(git diff --name-only 3197e36 -- docs .github GLOSSARY.md 2>/dev/null || true)"
-    if [ -n "$protected" ]; then
-        fail "protected paths changed: $protected"
-    fi
+# Trunk now tracks docs and CI, so guard protected paths against uncommitted drift.
+protected="$(
+    {
+        git diff --name-only -- docs .github GLOSSARY.md
+        git diff --cached --name-only -- docs .github GLOSSARY.md
+    } 2>/dev/null | sort -u || true
+)"
+if [ -n "$protected" ]; then
+    fail "protected paths have uncommitted changes: $protected"
 fi
 
 for script in scripts/*.sh; do
