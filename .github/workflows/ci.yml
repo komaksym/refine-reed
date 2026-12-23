@@ -123,6 +123,22 @@ jobs:
           fi
           bash scripts/verify-ax.sh
 
+      - name: Package signed app zip
+        run: |
+          /usr/bin/codesign --verify --deep --strict "dist/Refine Reed.app"
+          /usr/bin/ditto -c -k --keepParent "dist/Refine Reed.app" "dist/Refine Reed.zip"
+          test -s "dist/Refine Reed.zip"
+
+      - name: Upload signed app zip and synthetic verification screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: refine-reed-package
+          path: |
+            dist/Refine Reed.zip
+            artifacts/verification/*.png
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Show Accessibility verification log
         if: failure()
         run: |
