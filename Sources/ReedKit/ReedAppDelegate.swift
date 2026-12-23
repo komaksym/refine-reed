@@ -137,11 +137,14 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
 
         keyMonitor = SuggestionKeyMonitor(
             phaseProvider: { [weak self] in self?.coordinator.phase ?? .idle },
+            canApplyProvider: { [weak self] in self?.coordinator.canApply ?? false },
             actionHandler: { [weak self] action in
                 self?.handleKeyAction(action)
             }
         )
-        keyMonitor.start()
+        cardController.onVisibilityChange = { [weak self] _ in
+            self?.syncKeyMonitor()
+        }
 
         watcher.onFieldChanged = { [weak self] snapshot in
             self?.coordinator.fieldChanged(snapshot)
@@ -208,13 +211,64 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         statusController.refresh()
 
         let snapshot = coordinator.activeSnapshot
-        let anchor = snapshot?.caretRect ?? snapshot?.fieldFrame
-        cardController.update(phase: phase, coordinator: coordinator, anchor: anchor)
-
-        if case .suggesting = phase, let frame = snapshot?.fieldFrame {
-            overlayController.show(under: frame)
-        } else {
+        let fallbackAnchor = snapshot?.caretRect ?? snapshot?.fieldFrame
+        switch phase {
+        case .suggesting(let suggestion):
+            let spans = affectedSpans(for: suggestion)
+            let affectedAnchor = UnderlineOverlayGeometry.affectedBounds(of: spans)
+            cardController.update(
+                phase: phase,
+                coordinator: coordinator,
+                anchor: affectedAnchor ?? fallbackAnchor,
+                revealOnHover: affectedAnchor != nil
+            )
+            if spans.isEmpty {
+                overlayController.hide()
+            } else {
+                overlayController.show(spans: spans) { [weak self] in
+                    self?.cardController.reveal()
+                }
+            }
+        case .error:
             overlayController.hide()
+            cardController.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
+        case .idle, .debouncing, .checking:
+            overlayController.hide()
+            cardController.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
+        }
+        syncKeyMonitor()
+    }
+
+    private func affectedSpans(for suggestion: Suggestion) -> [UnderlineSpan] {
+        var spans: [UnderlineSpan] = []
+        for edit in suggestion.edits {
+            if edit.originalRange.length > 0 {
+                let rects = surface.boundsForChange(edit.originalRange)
+                if !rects.isEmpty {
+                    spans.append(UnderlineSpan(range: edit.originalRange, kind: .removed, rects: rects))
+                }
+            } else {
+                let range = NSRange(location: edit.location, length: 0)
+                let rects = surface.boundsForChange(range)
+                if !rects.isEmpty {
+                    spans.append(UnderlineSpan(range: range, kind: .inserted, rects: rects))
+                }
+            }
+        }
+        return spans
+    }
+
+    private func syncKeyMonitor() {
+        guard let keyMonitor, let cardController, let coordinator else { return }
+        let active = SuggestionKeyScope.isActive(
+            cardVisible: cardController.isVisible,
+            phase: coordinator.phase,
+            canApply: coordinator.canApply
+        )
+        if active {
+            keyMonitor.start()
+        } else {
+            keyMonitor.stop()
         }
     }
 

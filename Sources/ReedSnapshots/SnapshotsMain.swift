@@ -304,9 +304,13 @@ enum ReedSnapshotRenderer {
             enabledEditIDs: Set(collapsedSuggestion.edits.map(\.id)),
             showWhy: false
         )
+        let collapsedEditor = SuggestionCardBuilder.attributedEditorText(
+            original: collapsedSuggestion.original,
+            edits: collapsedSuggestion.edits.filter { collapsed.enabledEditIDs.contains($0.id) }
+        )
         try render(
-            CardScenarioView(presentation: collapsed, cardTopOffset: 150, editorTopOffset: 336),
-            size: CGSize(width: 860, height: 600),
+            CardScenarioView(presentation: collapsed, editorText: collapsedEditor, canvasHeight: 620),
+            size: CGSize(width: 860, height: 620),
             scheme: .light,
             opaque: false,
             to: directory.appendingPathComponent("card.png")
@@ -330,16 +334,50 @@ enum ReedSnapshotRenderer {
             enabledEditIDs: Set(explainedSuggestion.edits.map(\.id)),
             showWhy: true
         )
+        let explainedEditor = SuggestionCardBuilder.attributedEditorText(
+            original: explainedSuggestion.original,
+            edits: explainedSuggestion.edits.filter { explained.enabledEditIDs.contains($0.id) }
+        )
         try render(
-            CardScenarioView(presentation: explained, cardTopOffset: 84, editorTopOffset: 340),
-            size: CGSize(width: 860, height: 600),
+            CardScenarioView(presentation: explained, editorText: explainedEditor, canvasHeight: 680),
+            size: CGSize(width: 860, height: 680),
             scheme: .light,
             opaque: false,
             to: directory.appendingPathComponent("card-why.png")
         )
 
+        let longOriginal =
+            "Wczoraj koło południa poszłem z moim starszym bratem do nowo otwartego sklepu na rogu ulicy i kupilem świeży chleb, masło oraz kawe."
+        let longSuggested =
+            "Wczoraj koło południa poszedłem z moim starszym bratem do nowo otwartego sklepu na rogu ulicy i kupiłem świeży chleb, masło oraz kawę."
+        let longSuggestion = Suggestion(
+            original: longOriginal,
+            suggested: longSuggested,
+            explanation: "Fixed verb forms and diacritics across a longer sentence.",
+            category: .inflection,
+            edits: TextDiff.edits(original: longOriginal, suggestion: longSuggested),
+            selection: NSRange(location: longOriginal.utf16.count, length: 0),
+            revision: 3
+        )
+        let longPresentation = SuggestionCardBuilder.build(
+            suggestion: longSuggestion,
+            enabledEditIDs: Set(longSuggestion.edits.map(\.id)),
+            showWhy: false
+        )
+        let longEditor = SuggestionCardBuilder.attributedEditorText(
+            original: longSuggestion.original,
+            edits: longSuggestion.edits.filter { longPresentation.enabledEditIDs.contains($0.id) }
+        )
+        try render(
+            CardScenarioView(presentation: longPresentation, editorText: longEditor, canvasHeight: 680),
+            size: CGSize(width: 860, height: 680),
+            scheme: .light,
+            opaque: false,
+            to: directory.appendingPathComponent("card-long.png")
+        )
+
         let summary = """
-            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-why.png
+            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-why.png, card-long.png
             Window: 800x735pt · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
@@ -403,11 +441,11 @@ enum ReedSnapshotRenderer {
 
 private struct CardScenarioView: View {
     let presentation: SuggestionCardPresentation
-    let cardTopOffset: CGFloat
-    let editorTopOffset: CGFloat
+    let editorText: NSAttributedString
+    let canvasHeight: CGFloat
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack(alignment: .top) {
             LinearGradient(
                 colors: [
                     Color(red: 0.16, green: 0.38, blue: 0.55),
@@ -426,34 +464,37 @@ private struct CardScenarioView: View {
                 .frame(width: 340, height: 340)
                 .offset(x: -130, y: 280)
 
-            editorWindow
-                .offset(x: 145, y: editorTopOffset)
+            VStack(spacing: 12) {
+                SuggestionCardView(
+                    presentation: presentation,
+                    onApply: {},
+                    onDismiss: {},
+                    onToggleWhy: {},
+                    onToggleEdit: { _ in }
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.regularMaterial)
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.black.opacity(0.12), lineWidth: 0.9)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: Color.black.opacity(0.26), radius: 22, x: 0, y: 12)
+                .environment(\.colorScheme, .light)
 
-            SuggestionCardView(
-                presentation: presentation,
-                onApply: {},
-                onDismiss: {},
-                onToggleWhy: {},
-                onToggleEdit: { _ in }
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.regularMaterial)
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.black.opacity(0.12), lineWidth: 0.9)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: Color.black.opacity(0.26), radius: 22, x: 0, y: 12)
-            .offset(x: 150, y: cardTopOffset)
-            .environment(\.colorScheme, .light)
+                editorWindow
+            }
+            .frame(width: 560)
+            .padding(.top, 42)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 860, height: 600)
+        .frame(width: 860, height: canvasHeight)
         .clipped()
     }
 
@@ -477,10 +518,9 @@ private struct CardScenarioView: View {
             .background(Color(red: 0.93, green: 0.95, blue: 0.97))
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                editorText
-                    .font(.system(size: 15, weight: .regular))
-                    .lineSpacing(4)
-                Spacer()
+                WavyDiffView(attributedText: editorText)
+                    .frame(width: 484, alignment: .leading)
+                Spacer(minLength: 0)
                 Text("Always on · Accessibility field watcher · Tab applies, Esc dismisses")
                     .font(.system(size: 10.5, weight: .regular))
                     .foregroundStyle(Color(red: 0.50, green: 0.55, blue: 0.60))
@@ -496,18 +536,5 @@ private struct CardScenarioView: View {
         )
         .shadow(color: Color.black.opacity(0.22), radius: 24, x: 0, y: 12)
         .environment(\.colorScheme, .light)
-    }
-
-    private var editorText: Text {
-        let ink = Color(red: 0.10, green: 0.12, blue: 0.15)
-        let removed = Color(red: 0.71, green: 0.23, blue: 0.18)
-        return Text("Lubie ")
-            .foregroundColor(removed)
-            .underline(true, color: removed)
-            + Text("kawe")
-            .foregroundColor(removed)
-            .underline(true, color: removed)
-            + Text(".")
-            .foregroundColor(ink)
     }
 }

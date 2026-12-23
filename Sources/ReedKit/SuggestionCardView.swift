@@ -3,6 +3,8 @@ import SwiftUI
 
 public struct SuggestionCardView: View {
     public let presentation: SuggestionCardPresentation
+    public let cardWidth: CGFloat
+    public let maxDiffHeight: CGFloat?
     public let onApply: () -> Void
     public let onDismiss: () -> Void
     public let onToggleWhy: () -> Void
@@ -10,12 +12,16 @@ public struct SuggestionCardView: View {
 
     public init(
         presentation: SuggestionCardPresentation,
+        cardWidth: CGFloat = 420,
+        maxDiffHeight: CGFloat? = nil,
         onApply: @escaping () -> Void,
         onDismiss: @escaping () -> Void,
         onToggleWhy: @escaping () -> Void,
         onToggleEdit: @escaping (Int) -> Void
     ) {
         self.presentation = presentation
+        self.cardWidth = cardWidth
+        self.maxDiffHeight = maxDiffHeight
         self.onApply = onApply
         self.onDismiss = onDismiss
         self.onToggleWhy = onToggleWhy
@@ -49,8 +55,7 @@ public struct SuggestionCardView: View {
                 .accessibilityLabel("Why this change")
             }
 
-            WavyDiffView(attributedText: presentation.attributedDiff)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            diffView
 
             if presentation.hasMultipleEdits {
                 editToggles
@@ -112,45 +117,56 @@ public struct SuggestionCardView: View {
             }
         }
         .padding(EdgeInsets(top: 13, leading: 15, bottom: 12, trailing: 15))
-        .frame(width: 420, alignment: .leading)
+        .frame(width: cardWidth, alignment: .leading)
+    }
+
+    @ViewBuilder private var diffView: some View {
+        if let maxDiffHeight {
+            ScrollView(.vertical, showsIndicators: true) {
+                WavyDiffView(attributedText: presentation.attributedDiff)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: maxDiffHeight)
+        } else {
+            WavyDiffView(attributedText: presentation.attributedDiff)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var editToggles: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(presentation.edits) { edit in
-                    let enabled = presentation.enabledEditIDs.contains(edit.id)
-                    Button {
-                        onToggleEdit(edit.id)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(enabled ? ReedTheme.accent : ReedTheme.tertiaryInk)
-                            Text(editChipLabel(edit))
-                                .font(ReedTheme.Fonts.body(11.5, weight: enabled ? .medium : .regular))
-                                .foregroundStyle(enabled ? ReedTheme.ink : ReedTheme.secondaryInk)
-                                .strikethrough(!enabled, color: ReedTheme.tertiaryInk)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(enabled ? ReedTheme.accentWash : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(enabled ? ReedTheme.accent.opacity(0.28) : ReedTheme.border, lineWidth: 0.8)
-                        )
-                        .contentShape(Rectangle())
+        EditChipFlowLayout(spacing: 6) {
+            ForEach(presentation.edits) { edit in
+                let enabled = presentation.enabledEditIDs.contains(edit.id)
+                Button {
+                    onToggleEdit(edit.id)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(enabled ? ReedTheme.accent : ReedTheme.tertiaryInk)
+                        Text(editChipLabel(edit))
+                            .font(ReedTheme.Fonts.body(11.5, weight: enabled ? .medium : .regular))
+                            .foregroundStyle(enabled ? ReedTheme.ink : ReedTheme.secondaryInk)
+                            .strikethrough(!enabled, color: ReedTheme.tertiaryInk)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Toggle edit \(edit.originalText) to \(edit.replacement)")
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(enabled ? ReedTheme.accentWash : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(enabled ? ReedTheme.accent.opacity(0.28) : ReedTheme.border, lineWidth: 0.8)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Toggle edit \(edit.originalText) to \(edit.replacement)")
             }
         }
-        .frame(height: 24)
     }
 
     private func editChipLabel(_ edit: SelectiveEdit) -> String {
@@ -159,6 +175,48 @@ public struct SuggestionCardView: View {
         let left = before.isEmpty ? "∅" : before
         let right = after.isEmpty ? "∅" : after
         return "\(left) → \(right)"
+    }
+}
+
+private struct EditChipFlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let limit = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > limit {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        let width = limit.isFinite ? min(widest, limit) : widest
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
 
@@ -186,6 +244,7 @@ struct ExplanationBullets: View {
 public struct SuggestionErrorCardView: View {
     public let message: String
     public let isMissingKey: Bool
+    public let cardWidth: CGFloat
     public let onDismiss: () -> Void
     public let onRetry: () -> Void
     public let onOpenSettings: () -> Void
@@ -193,12 +252,14 @@ public struct SuggestionErrorCardView: View {
     public init(
         message: String,
         isMissingKey: Bool,
+        cardWidth: CGFloat = 420,
         onDismiss: @escaping () -> Void,
         onRetry: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
         self.message = message
         self.isMissingKey = isMissingKey
+        self.cardWidth = cardWidth
         self.onDismiss = onDismiss
         self.onRetry = onRetry
         self.onOpenSettings = onOpenSettings
@@ -268,7 +329,7 @@ public struct SuggestionErrorCardView: View {
             }
         }
         .padding(EdgeInsets(top: 14, leading: 15, bottom: 12, trailing: 15))
-        .frame(width: 420, alignment: .leading)
+        .frame(width: cardWidth, alignment: .leading)
     }
 }
 

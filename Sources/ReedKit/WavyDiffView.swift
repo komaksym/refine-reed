@@ -43,13 +43,13 @@ final class WavyLayoutManager: NSLayoutManager {
     }
 }
 
-final class WavyContainerView: NSView {
+public final class WavyContainerView: NSView {
     let textView: NSTextView
     let wavyLayoutManager: WavyLayoutManager
     let textContainer: NSTextContainer
     private var lastAttributedText = NSAttributedString()
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         let storage = NSTextStorage()
         let layoutManager = WavyLayoutManager()
         let container = NSTextContainer(size: NSSize(width: max(1, frameRect.width), height: .greatestFiniteMagnitude))
@@ -78,13 +78,13 @@ final class WavyContainerView: NSView {
         addSubview(textView)
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var isFlipped: Bool { true }
+    public override var isFlipped: Bool { true }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         textView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
         textView.textContainer?.containerSize = NSSize(width: bounds.width, height: .greatestFiniteMagnitude)
@@ -106,26 +106,34 @@ final class WavyContainerView: NSView {
         return ceil(used.height) + 5
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
     }
 }
 
-struct WavyDiffView: NSViewRepresentable {
+public struct WavyDiffView: NSViewRepresentable {
     let attributedText: NSAttributedString
 
-    func makeNSView(context: Context) -> WavyContainerView {
+    public init(attributedText: NSAttributedString) {
+        self.attributedText = attributedText
+    }
+
+    public func makeNSView(context: Context) -> WavyContainerView {
         let view = WavyContainerView(frame: NSRect(x: 0, y: 0, width: 360, height: 20))
         view.setAttributedText(attributedText)
         return view
     }
 
-    func updateNSView(_ nsView: WavyContainerView, context: Context) {
+    public func updateNSView(_ nsView: WavyContainerView, context: Context) {
         nsView.setAttributedText(attributedText)
         nsView.invalidateIntrinsicContentSize()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WavyContainerView, context: Context) -> CGSize? {
+    public func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: WavyContainerView,
+        context: Context
+    ) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
         let height = nsView.fittingHeight(for: width)
         return CGSize(width: width, height: height)

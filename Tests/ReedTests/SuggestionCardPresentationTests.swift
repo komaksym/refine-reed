@@ -104,6 +104,87 @@ struct SuggestionCardPresentationTests {
         #expect(spaceAttributes[.backgroundColor] == nil)
     }
 
+    @Test("Deleted and inserted words are separated visually in the card diff")
+    func separatedDiffWords() throws {
+        let suggestion = makeSuggestion()
+        let presentation = SuggestionCardBuilder.build(
+            suggestion: suggestion,
+            enabledEditIDs: [0, 1],
+            showWhy: false
+        )
+        let attributed = presentation.attributedDiff
+        let ns = attributed.string as NSString
+        let removedRange = ns.range(of: "Lubie")
+        #expect(removedRange.location != NSNotFound)
+        let separatorIndex = removedRange.location + removedRange.length
+        #expect(ns.substring(with: NSRange(location: separatorIndex, length: 1)) == "\u{2009}")
+        #expect(ns.substring(with: NSRange(location: separatorIndex + 1, length: 5)) == "Lubię")
+        let separatorAttributes = attributed.attributes(at: separatorIndex, effectiveRange: nil)
+        #expect(separatorAttributes[.backgroundColor] == nil)
+        #expect(separatorAttributes[.reedWavyUnderline] == nil)
+        #expect(separatorAttributes[.strikethroughStyle] == nil)
+        let kern = (separatorAttributes[.kern] as? NSNumber)?.doubleValue ?? 0
+        #expect(kern > 0)
+        #expect(attributed.string.contains("kawe"))
+        #expect(attributed.string.contains("kawę"))
+    }
+
+    @Test("Editor attribution keeps original text and marks only affected words")
+    func editorAttribution() throws {
+        let original = "Zrób review tego PR przed merge."
+        let suggested = "Zrób przegląd tego PR przed scaleniem."
+        let suggestion = makeSuggestion(
+            original: original,
+            suggested: suggested,
+            category: .loanword
+        )
+        let editor = SuggestionCardBuilder.attributedEditorText(original: original, edits: suggestion.edits)
+        #expect(editor.string == original)
+        let ns = editor.string as NSString
+
+        let review = ns.range(of: "review")
+        #expect(review.location != NSNotFound)
+        let reviewAttributes = editor.attributes(at: review.location, effectiveRange: nil)
+        #expect(reviewAttributes[.reedWavyUnderline] as? NSColor != nil)
+        #expect(reviewAttributes[.foregroundColor] as? NSColor != nil)
+
+        let merge = ns.range(of: "merge")
+        #expect(merge.location != NSNotFound)
+        #expect(editor.attributes(at: merge.location, effectiveRange: nil)[.reedWavyUnderline] as? NSColor != nil)
+
+        let unaffected = ns.range(of: "Zrób")
+        #expect(unaffected.location != NSNotFound)
+        #expect(editor.attributes(at: unaffected.location, effectiveRange: nil)[.reedWavyUnderline] == nil)
+        #expect(editor.attributes(at: unaffected.location, effectiveRange: nil)[.foregroundColor] as? NSColor != nil)
+    }
+
+    @Test("Long diffs wrap to a finite height and fit inside the screen cap")
+    func longDiffFits() throws {
+        let original =
+            "Wczoraj koło południa poszłem z moim starszym bratem do nowo otwartego sklepu na rogu ulicy i kupilem świeży chleb, masło oraz kawe."
+        let suggested =
+            "Wczoraj koło południa poszedłem z moim starszym bratem do nowo otwartego sklepu na rogu ulicy i kupiłem świeży chleb, masło oraz kawę."
+        let suggestion = makeSuggestion(original: original, suggested: suggested)
+        let presentation = SuggestionCardBuilder.build(
+            suggestion: suggestion,
+            enabledEditIDs: Set(suggestion.edits.map(\.id)),
+            showWhy: false
+        )
+        let container = WavyContainerView(frame: NSRect(x: 0, y: 0, width: 390, height: 20))
+        container.setAttributedText(presentation.attributedDiff)
+        let narrow = container.fittingHeight(for: 390)
+        let wide = container.fittingHeight(for: 700)
+        #expect(narrow.isFinite)
+        #expect(narrow > 40)
+        #expect(narrow >= wide)
+        let fitted = SuggestionCardLayout.fittedSize(
+            preferredWidth: 420,
+            naturalHeight: narrow + 220,
+            visible: CGRect(x: 0, y: 0, width: 1000, height: 500)
+        )
+        #expect(fitted.height <= 484)
+    }
+
     @Test("Explanation bullets split sentences and strip dash prefixes")
     func explanationBullets() {
         let bullets = SuggestionCardBuilder.bullets(

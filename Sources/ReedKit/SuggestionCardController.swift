@@ -7,23 +7,87 @@ final class SuggestionCardPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+public enum SuggestionCardLayout {
+    public static let preferredWidth: CGFloat = 420
+    public static let gap: CGFloat = 9
+    public static let margin: CGFloat = 8
+
+    public static func fittedSize(
+        preferredWidth: CGFloat,
+        naturalHeight: CGFloat,
+        visible: CGRect
+    ) -> CGSize {
+        let availableWidth = max(240, visible.width - 2 * margin)
+        let width = min(preferredWidth, availableWidth)
+        let maxHeight = max(120, visible.height - 2 * margin)
+        let sanitized = naturalHeight.isFinite ? naturalHeight : 120
+        let height = min(max(44, ceil(sanitized)), maxHeight)
+        return CGSize(width: width, height: height)
+    }
+
+    public static func positionedFrame(size: CGSize, anchor: CGRect?, visible: CGRect) -> CGRect {
+        let x: CGFloat
+        var y: CGFloat
+        if let anchor {
+            x = anchor.midX - size.width / 2
+            y = anchor.maxY + gap
+            if y + size.height > visible.maxY - margin {
+                let below = anchor.minY - gap - size.height
+                if below >= visible.minY + margin {
+                    y = below
+                } else {
+                    y = visible.maxY - size.height - margin
+                }
+            }
+        } else {
+            x = visible.maxX - size.width - 24
+            y = visible.maxY - size.height - 24
+        }
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - size.width - margin)
+        let minY = visible.minY + margin
+        let maxY = max(minY, visible.maxY - size.height - margin)
+        let clampedX = min(max(x, minX), maxX)
+        let clampedY = min(max(y, minY), maxY)
+        return NSRect(x: round(clampedX), y: round(clampedY), width: size.width, height: size.height)
+    }
+}
+
 @MainActor
 public final class SuggestionCardController {
     public var onOpenSettings: () -> Void = {}
+    public var onVisibilityChange: ((Bool) -> Void)?
+    public private(set) var isVisible = false
+    public private(set) var lastPresentation: SuggestionCardPresentation?
+    public private(set) var lastFrame: CGRect?
 
+    private let presentsWindows: Bool
+    private let visibleFrameProvider: (() -> CGRect?)?
     private var panel: SuggestionCardPanel?
     private var visualEffect: NSVisualEffectView?
     private var hostingView: NSHostingView<AnyView>?
+    private var pendingContentBuilder: ((CGFloat, CGFloat?) -> AnyView)?
     private var lastAnchor: CGRect?
     private var currentShowWhy = false
     private var lastSuggestionRevision: Int?
     private weak var coordinator: SuggestionCoordinator?
-    public private(set) var isVisible = false
-    public private(set) var lastPresentation: SuggestionCardPresentation?
 
-    public init() {}
+    public init() {
+        presentsWindows = true
+        visibleFrameProvider = nil
+    }
 
-    public func update(phase: WatcherPhase, coordinator: SuggestionCoordinator, anchor: CGRect?) {
+    init(presentsWindows: Bool, visibleFrameProvider: (() -> CGRect?)? = nil) {
+        self.presentsWindows = presentsWindows
+        self.visibleFrameProvider = visibleFrameProvider
+    }
+
+    public func update(
+        phase: WatcherPhase,
+        coordinator: SuggestionCoordinator,
+        anchor: CGRect?,
+        revealOnHover: Bool = false
+    ) {
         self.coordinator = coordinator
         if let anchor { lastAnchor = anchor }
         switch phase {
@@ -38,8 +102,82 @@ public final class SuggestionCardController {
                 showWhy: currentShowWhy
             )
             lastPresentation = presentation
+            let builder = makeSuggestionContentBuilder(
+                presentation: presentation,
+                coordinator: coordinator
+            )
+            pendingContentBuilder = builder
+            if isVisible || !revealOnHover {
+                present(builder)
+            }
+
+        case .error(let error):
+            lastSuggestionRevision = nil
+            lastPresentation = nil
+            let isMissingKey: Bool
+            if case .missingAPIKey = error {
+                isMissingKey = true
+            } else {
+                isMissingKey = false
+            }
+            let builder: (CGFloat, CGFloat?) -> AnyView = { [weak self, weak coordinator] width, _ in
+                let content = SuggestionErrorCardView(
+                    message: error.message,
+                    isMissingKey: isMissingKey,
+                    cardWidth: width,
+                    onDismiss: { [weak coordinator] in coordinator?.dismissError() },
+                    onRetry: { [weak coordinator] in coordinator?.retryLastCheck() },
+                    onOpenSettings: { [weak self] in
+                        self?.onOpenSettings()
+                    }
+                )
+                return AnyView(content)
+            }
+            pendingContentBuilder = builder
+            currentShowWhy = false
+            present(builder)
+
+        case .idle, .debouncing, .checking:
+            lastSuggestionRevision = nil
+            lastPresentation = nil
+            hide()
+        }
+    }
+
+    public func reveal() {
+        guard !isVisible, let builder = pendingContentBuilder else { return }
+        present(builder)
+    }
+
+    public func hide() {
+        pendingContentBuilder = nil
+        if presentsWindows {
+            panel?.orderOut(nil)
+        }
+        let wasVisible = isVisible
+        isVisible = false
+        lastFrame = nil
+        if wasVisible {
+            onVisibilityChange?(false)
+        }
+    }
+
+    public func toggleWhyForPreview() {
+        guard let coordinator, case .suggesting = coordinator.phase else { return }
+        currentShowWhy.toggle()
+        update(phase: coordinator.phase, coordinator: coordinator, anchor: lastAnchor)
+    }
+
+    private func makeSuggestionContentBuilder(
+        presentation: SuggestionCardPresentation,
+        coordinator: SuggestionCoordinator
+    ) -> (CGFloat, CGFloat?) -> AnyView {
+        { [weak self, weak coordinator] width, maxDiffHeight in
+            guard let self, let coordinator else { return AnyView(EmptyView()) }
             let content = SuggestionCardView(
                 presentation: presentation,
+                cardWidth: width,
+                maxDiffHeight: maxDiffHeight,
                 onApply: { [weak coordinator] in coordinator?.acceptSuggestion() },
                 onDismiss: { [weak coordinator] in coordinator?.dismiss() },
                 onToggleWhy: { [weak self, weak coordinator] in
@@ -53,45 +191,8 @@ public final class SuggestionCardController {
                     self.update(phase: coordinator.phase, coordinator: coordinator, anchor: self.lastAnchor)
                 }
             )
-            present(AnyView(content), anchor: anchor ?? lastAnchor)
-
-        case .error(let error):
-            lastSuggestionRevision = nil
-            lastPresentation = nil
-            let isMissingKey: Bool
-            if case .missingAPIKey = error {
-                isMissingKey = true
-            } else {
-                isMissingKey = false
-            }
-            let content = SuggestionErrorCardView(
-                message: error.message,
-                isMissingKey: isMissingKey,
-                onDismiss: { [weak coordinator] in coordinator?.dismissError() },
-                onRetry: { [weak coordinator] in coordinator?.retryLastCheck() },
-                onOpenSettings: { [weak self] in
-                    self?.onOpenSettings()
-                }
-            )
-            currentShowWhy = false
-            present(AnyView(content), anchor: anchor ?? lastAnchor)
-
-        case .idle, .debouncing, .checking:
-            lastSuggestionRevision = nil
-            lastPresentation = nil
-            hide()
+            return AnyView(content)
         }
-    }
-
-    public func hide() {
-        panel?.orderOut(nil)
-        isVisible = false
-    }
-
-    public func toggleWhyForPreview() {
-        guard let coordinator, case .suggesting = coordinator.phase else { return }
-        currentShowWhy.toggle()
-        update(phase: coordinator.phase, coordinator: coordinator, anchor: lastAnchor)
     }
 
     private func ensurePanel() -> (SuggestionCardPanel, NSVisualEffectView) {
@@ -131,66 +232,89 @@ public final class SuggestionCardController {
         return (newPanel, effect)
     }
 
-    private func present(_ content: AnyView, anchor: CGRect?) {
-        let (panel, effect) = ensurePanel()
-        let hosting: NSHostingView<AnyView>
-        if let existing = hostingView {
-            hosting = existing
-            hosting.rootView = content
-        } else {
-            hosting = NSHostingView(rootView: content)
-            hosting.translatesAutoresizingMaskIntoConstraints = true
-            hosting.autoresizingMask = [.width, .height]
-            effect.addSubview(hosting)
-            hostingView = hosting
+    private func ensureHosting(in effect: NSVisualEffectView) -> NSHostingView<AnyView> {
+        if let hostingView { return hostingView }
+        let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        hosting.autoresizingMask = [.width, .height]
+        effect.addSubview(hosting)
+        hostingView = hosting
+        return hosting
+    }
+
+    private func present(_ builder: @escaping (CGFloat, CGFloat?) -> AnyView) {
+        let visible = visibleFrame(containing: lastAnchor)
+        let preferred = SuggestionCardLayout.fittedSize(
+            preferredWidth: SuggestionCardLayout.preferredWidth,
+            naturalHeight: 120,
+            visible: visible
+        ).width
+        let width = min(SuggestionCardLayout.preferredWidth, preferred)
+        guard presentsWindows else {
+            let size = SuggestionCardLayout.fittedSize(
+                preferredWidth: width,
+                naturalHeight: 120,
+                visible: visible
+            )
+            lastFrame = SuggestionCardLayout.positionedFrame(size: size, anchor: lastAnchor, visible: visible)
+            isVisible = true
+            onVisibilityChange?(true)
+            return
         }
 
-        hosting.frame = NSRect(x: 0, y: 0, width: 420, height: 10)
+        let (panel, effect) = ensurePanel()
+        let hosting = ensureHosting(in: effect)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+        hosting.rootView = builder(width, nil)
         hosting.layoutSubtreeIfNeeded()
-        var fitting = hosting.fittingSize
-        if !fitting.height.isFinite || fitting.height < 20 {
-            fitting = hosting.intrinsicContentSize
+        var naturalHeight = hosting.fittingSize.height
+        if !naturalHeight.isFinite || naturalHeight < 20 {
+            naturalHeight = hosting.intrinsicContentSize.height
         }
-        let size = NSSize(width: 420, height: max(44, ceil(fitting.height.isFinite ? fitting.height : 120)))
-        let frame = positionedFrame(size: size, anchor: anchor)
+        if !naturalHeight.isFinite || naturalHeight < 20 {
+            naturalHeight = 120
+        }
+        let maxHeight = max(120, visible.height - 2 * SuggestionCardLayout.margin)
+        if ceil(naturalHeight) > maxHeight {
+            let diffCap = max(72, maxHeight - 170)
+            hosting.rootView = builder(width, diffCap)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+            hosting.layoutSubtreeIfNeeded()
+            var capped = hosting.fittingSize.height
+            if !capped.isFinite || capped < 20 {
+                capped = 120
+            }
+            naturalHeight = capped
+        }
+        let size = SuggestionCardLayout.fittedSize(
+            preferredWidth: width,
+            naturalHeight: naturalHeight,
+            visible: visible
+        )
+        let frame = SuggestionCardLayout.positionedFrame(size: size, anchor: lastAnchor, visible: visible)
         panel.setFrame(frame, display: false)
         effect.frame = NSRect(origin: .zero, size: size)
         hosting.frame = NSRect(origin: .zero, size: size)
         panel.layoutIfNeeded()
         panel.orderFrontRegardless()
+        lastFrame = frame
         isVisible = true
+        onVisibilityChange?(true)
     }
 
-    private func positionedFrame(size: NSSize, anchor: CGRect?) -> NSRect {
-        let screen = screen(containing: anchor)
-        let visible =
-            screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let gap: CGFloat = 9
-        var x: CGFloat
-        var y: CGFloat
-        if let anchor {
-            x = anchor.midX - size.width / 2
-            y = anchor.maxY + gap
-            if y + size.height > visible.maxY - 6 {
-                let below = anchor.minY - gap - size.height
-                if below >= visible.minY + 6 {
-                    y = below
-                } else {
-                    y = visible.maxY - size.height - 6
-                }
-            }
-        } else {
-            x = visible.maxX - size.width - 24
-            y = visible.maxY - size.height - 24
+    private func visibleFrame(containing rect: CGRect?) -> CGRect {
+        if let visibleFrameProvider, let provided = visibleFrameProvider() {
+            return provided
         }
-        x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
-        y = min(max(y, visible.minY + 8), visible.maxY - size.height - 8)
-        return NSRect(x: round(x), y: round(y), width: size.width, height: size.height)
-    }
-
-    private func screen(containing rect: CGRect?) -> NSScreen? {
-        guard let rect else { return NSScreen.main }
-        let point = CGPoint(x: rect.midX, y: rect.midY)
-        return NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+        if let rect {
+            let point = CGPoint(x: rect.midX, y: rect.midY)
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+                return screen.visibleFrame
+            }
+        }
+        if let main = NSScreen.main {
+            return main.visibleFrame
+        }
+        return NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 }

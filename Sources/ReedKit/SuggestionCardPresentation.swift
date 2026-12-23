@@ -62,7 +62,7 @@ public enum SuggestionCardBuilder {
             .foregroundColor: ReedTheme.inkNS,
             .paragraphStyle: paragraph,
         ]
-        for segment in segments {
+        for (index, segment) in segments.enumerated() {
             switch segment {
             case .equal(let text):
                 result.append(NSAttributedString(string: text, attributes: baseAttributes))
@@ -73,7 +73,13 @@ public enum SuggestionCardBuilder {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 attributes[.strikethroughColor] = ReedTheme.removedNS
                 attributes[.reedWavyUnderline] = ReedTheme.removedNS
-                result.append(NSAttributedString(string: text, attributes: attributes))
+                let piece = NSMutableAttributedString(string: text, attributes: attributes)
+                result.append(piece)
+                if index + 1 < segments.count, case .inserted = segments[index + 1] {
+                    var separator = baseAttributes
+                    separator[.kern] = NSNumber(value: 1.5)
+                    result.append(NSAttributedString(string: "\u{2009}", attributes: separator))
+                }
             case .inserted(let text):
                 var attributes = baseAttributes
                 attributes[.foregroundColor] = ReedTheme.insertedNS
@@ -81,6 +87,43 @@ public enum SuggestionCardBuilder {
                 attributes[.reedWavyUnderline] = ReedTheme.insertedNS
                 result.append(NSAttributedString(string: text, attributes: attributes))
             }
+        }
+        return result
+    }
+
+    /// Original editor text with red waves under the words a suggestion changes.
+    public static func attributedEditorText(
+        original: String,
+        edits: [SelectiveEdit],
+        font: NSFont = .systemFont(ofSize: 15, weight: .regular)
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let ns = original as NSString
+        let baseAttributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: ReedTheme.inkNS,
+        ]
+        let sorted = edits.sorted { $0.originalRange.location < $1.originalRange.location }
+        var cursor = 0
+        for edit in sorted {
+            let start = max(0, min(edit.originalRange.location, ns.length))
+            let end = max(start, min(start + edit.originalRange.length, ns.length))
+            if start > cursor {
+                let equal = ns.substring(with: NSRange(location: cursor, length: start - cursor))
+                result.append(NSAttributedString(string: equal, attributes: baseAttributes))
+            }
+            if end > start {
+                var attributes = baseAttributes
+                attributes[.foregroundColor] = ReedTheme.removedNS
+                attributes[.reedWavyUnderline] = ReedTheme.removedNS
+                let removed = ns.substring(with: NSRange(location: start, length: end - start))
+                result.append(NSAttributedString(string: removed, attributes: attributes))
+            }
+            cursor = max(cursor, end)
+        }
+        if cursor < ns.length {
+            let rest = ns.substring(with: NSRange(location: cursor, length: ns.length - cursor))
+            result.append(NSAttributedString(string: rest, attributes: baseAttributes))
         }
         return result
     }
