@@ -1,0 +1,237 @@
+import AppKit
+import Foundation
+import ReedCore
+
+@testable import ReedKit
+
+final class FakeAXElement: AXElementToken {
+    let id: String
+    var metadata: AXFieldMetadata
+    var value: String
+    var selection: NSRange
+    var frame: CGRect?
+    var boundsProvider: ((NSRange) -> CGRect?)?
+    var valueReadCount = 0
+    var selectionReadCount = 0
+    var metadataReadCount = 0
+    var setValueCalls: [String] = []
+    var selectedRangeCalls: [NSRange] = []
+    var selectedTextCalls: [String] = []
+    var boundsQueries: [NSRange] = []
+    var setValueSucceeds = true
+    var setSelectedRangeSucceeds = true
+    var setSelectedTextSucceeds = true
+
+    init(
+        id: String,
+        metadata: AXFieldMetadata = AXFieldMetadata(
+            role: "AXTextArea",
+            subrole: nil,
+            placeholder: nil,
+            title: nil,
+            help: nil,
+            description: nil
+        ),
+        value: String = "",
+        selection: NSRange? = nil,
+        frame: CGRect? = nil
+    ) {
+        self.id = id
+        self.metadata = metadata
+        self.value = value
+        self.selection = selection ?? NSRange(location: (value as NSString).length, length: 0)
+        self.frame = frame
+    }
+
+    func isSameElement(as other: any AXElementToken) -> Bool {
+        guard let other = other as? FakeAXElement else { return false }
+        return other.id == id
+    }
+
+    var elementHash: Int {
+        id.hashValue
+    }
+}
+
+final class FakeAXBridge: AXBridge {
+    var focusedByPID: [pid_t: FakeAXElement] = [:]
+    var onFieldMutated: ((FakeAXElement, String) -> Void)?
+    var boundsFailures: Set<String> = []
+
+    func focusedElement(pid: pid_t) -> (any AXElementToken)? {
+        focusedByPID[pid]
+    }
+
+    func metadata(of element: any AXElementToken) -> AXFieldMetadata {
+        guard let element = element as? FakeAXElement else {
+            return AXFieldMetadata(
+                role: nil,
+                subrole: nil,
+                placeholder: nil,
+                title: nil,
+                help: nil,
+                description: nil
+            )
+        }
+        element.metadataReadCount += 1
+        return element.metadata
+    }
+
+    func readValue(of element: any AXElementToken) -> String? {
+        guard let element = element as? FakeAXElement else { return nil }
+        element.valueReadCount += 1
+        return element.value
+    }
+
+    func readSelection(of element: any AXElementToken) -> NSRange? {
+        guard let element = element as? FakeAXElement else { return nil }
+        element.selectionReadCount += 1
+        return element.selection
+    }
+
+    func readFrame(of element: any AXElementToken) -> CGRect? {
+        (element as? FakeAXElement)?.frame
+    }
+
+    func boundsForRange(_ range: NSRange, of element: any AXElementToken) -> CGRect? {
+        guard let element = element as? FakeAXElement else { return nil }
+        element.boundsQueries.append(range)
+        if boundsFailures.contains("\(range.location):\(range.length)") { return nil }
+        if let provider = element.boundsProvider { return provider(range) }
+        return CGRect(x: CGFloat(range.location), y: 100, width: CGFloat(max(range.length, 1)), height: 18)
+    }
+
+    func setValue(_ value: String, on element: any AXElementToken) -> Bool {
+        guard let element = element as? FakeAXElement else { return false }
+        element.setValueCalls.append(value)
+        guard element.setValueSucceeds else { return false }
+        element.value = value
+        onFieldMutated?(element, kAXValueChangedNotification as String)
+        return true
+    }
+
+    func setSelectedRange(_ range: NSRange, on element: any AXElementToken) -> Bool {
+        guard let element = element as? FakeAXElement else { return false }
+        element.selectedRangeCalls.append(range)
+        guard element.setSelectedRangeSucceeds else { return false }
+        let length = (element.value as NSString).length
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= length else {
+            return false
+        }
+        let changed = element.selection != range
+        element.selection = range
+        if changed {
+            onFieldMutated?(element, kAXSelectedTextChangedNotification as String)
+        }
+        return true
+    }
+
+    func setSelectedText(_ text: String, on element: any AXElementToken) -> Bool {
+        guard let element = element as? FakeAXElement else { return false }
+        element.selectedTextCalls.append(text)
+        guard element.setSelectedTextSucceeds else { return false }
+        let mutable = NSMutableString(string: element.value)
+        let range = element.selection
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= mutable.length else {
+            return false
+        }
+        mutable.replaceCharacters(in: range, with: text)
+        element.value = mutable as String
+        element.selection = NSRange(location: range.location + (text as NSString).length, length: 0)
+        onFieldMutated?(element, kAXValueChangedNotification as String)
+        return true
+    }
+}
+
+final class FakeAXObservation: AXObservationBridge {
+    var onFocusChanged: (() -> Void)?
+    var onElementNotification: ((any AXElementToken, String) -> Void)?
+    var attachSucceeds = true
+    var attachedPID: pid_t?
+    var observed: [FakeAXElement] = []
+    var detachCount = 0
+
+    func attach(pid: pid_t) -> Bool {
+        guard attachSucceeds else { return false }
+        attachedPID = pid
+        return true
+    }
+
+    func detach() {
+        if attachedPID != nil {
+            detachCount += 1
+        }
+        attachedPID = nil
+        observed = []
+    }
+
+    func observe(element: any AXElementToken) {
+        guard let element = element as? FakeAXElement else { return }
+        if !observed.contains(where: { $0.isSameElement(as: element) }) {
+            observed.append(element)
+        }
+    }
+
+    func unobserve(element: any AXElementToken) {
+        observed.removeAll { $0.isSameElement(as: element) }
+    }
+
+    func triggerFocusChanged() {
+        onFocusChanged?()
+    }
+
+    func triggerElement(_ element: FakeAXElement, _ notification: String) {
+        onElementNotification?(element, notification)
+    }
+}
+
+final class FakeWorkspace: AXWorkspaceBridge {
+    var trusted = true
+    var frontmost: AXAppIdentity?
+    var activationHandler: ((AXAppIdentity?) -> Void)?
+    var observeActivationCount = 0
+    var stopObservingCount = 0
+
+    var isAccessibilityTrusted: Bool {
+        trusted
+    }
+
+    func frontmostApplication() -> AXAppIdentity? {
+        frontmost
+    }
+
+    func observeActivation(_ handler: @escaping (AXAppIdentity?) -> Void) {
+        observeActivationCount += 1
+        activationHandler = handler
+    }
+
+    func stopObservingActivation() {
+        stopObservingCount += 1
+        activationHandler = nil
+    }
+
+    func activate(_ identity: AXAppIdentity?) {
+        frontmost = identity
+        activationHandler?(identity)
+    }
+}
+
+func makeFakeWatcher(
+    policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() }
+) -> (
+    watcher: AccessibilityWatcher,
+    workspace: FakeWorkspace,
+    ax: FakeAXBridge,
+    observation: FakeAXObservation
+) {
+    let workspace = FakeWorkspace()
+    let ax = FakeAXBridge()
+    let observation = FakeAXObservation()
+    let watcher = AccessibilityWatcher(
+        policyProvider: policyProvider,
+        workspace: workspace,
+        ax: ax,
+        observation: observation
+    )
+    return (watcher, workspace, ax, observation)
+}

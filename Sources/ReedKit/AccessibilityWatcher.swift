@@ -3,6 +3,53 @@ import ApplicationServices
 import Foundation
 import ReedCore
 
+struct AXAppIdentity: Equatable {
+    let pid: pid_t
+    let bundleID: String?
+}
+
+struct AXFieldMetadata: Equatable {
+    let role: String?
+    let subrole: String?
+    let placeholder: String?
+    let title: String?
+    let help: String?
+    let description: String?
+}
+
+protocol AXElementToken: AnyObject {
+    func isSameElement(as other: any AXElementToken) -> Bool
+    var elementHash: Int { get }
+}
+
+protocol AXWorkspaceBridge: AnyObject {
+    var isAccessibilityTrusted: Bool { get }
+    func frontmostApplication() -> AXAppIdentity?
+    func observeActivation(_ handler: @escaping (AXAppIdentity?) -> Void)
+    func stopObservingActivation()
+}
+
+protocol AXBridge: AnyObject {
+    func focusedElement(pid: pid_t) -> (any AXElementToken)?
+    func metadata(of element: any AXElementToken) -> AXFieldMetadata
+    func readValue(of element: any AXElementToken) -> String?
+    func readSelection(of element: any AXElementToken) -> NSRange?
+    func readFrame(of element: any AXElementToken) -> CGRect?
+    func boundsForRange(_ range: NSRange, of element: any AXElementToken) -> CGRect?
+    func setValue(_ value: String, on element: any AXElementToken) -> Bool
+    func setSelectedRange(_ range: NSRange, on element: any AXElementToken) -> Bool
+    func setSelectedText(_ text: String, on element: any AXElementToken) -> Bool
+}
+
+protocol AXObservationBridge: AnyObject {
+    var onFocusChanged: (() -> Void)? { get set }
+    var onElementNotification: ((any AXElementToken, String) -> Void)? { get set }
+    func attach(pid: pid_t) -> Bool
+    func detach()
+    func observe(element: any AXElementToken)
+    func unobserve(element: any AXElementToken)
+}
+
 private func reedAXObserverCallback(
     _ observer: AXObserver,
     _ element: AXUIElement,
@@ -10,351 +57,190 @@ private func reedAXObserverCallback(
     _ refcon: UnsafeMutableRawPointer?
 ) {
     guard let refcon else { return }
-    let watcher = Unmanaged<AccessibilityWatcher>.fromOpaque(refcon).takeUnretainedValue()
-    watcher.handleAXNotification(element: element, notification: notification as String)
+    let observation = Unmanaged<SystemAXObservation>.fromOpaque(refcon).takeUnretainedValue()
+    observation.handle(element: element, notification: notification as String)
 }
 
-/// Event-driven Accessibility watcher. It subscribes only to AX value/selection/focus notifications
-/// and never installs key event taps or records keystrokes.
-public final class AccessibilityWatcher {
-    public var policyProvider: () -> ExclusionPolicy
-    public var onFieldChanged: ((FieldSnapshot) -> Void)?
-    public var onSelectionChanged: ((NSRange) -> Void)?
-    public var onFocusLost: (() -> Void)?
+final class SystemAXElementToken: AXElementToken {
+    let raw: AXUIElement
 
-    public private(set) var isRunning = false
-
-    private var workspaceObserver: NSObjectProtocol?
-    private var observer: AXObserver?
-    private var appElement: AXUIElement?
-    private var focusedElement: AXUIElement?
-    private var observedPID: pid_t = 0
-    private var attachedBundleID: String = ""
-    private var lastValue: String?
-    private var lastSelection: NSRange?
-    private var lastFieldID: String?
-    private var hasActiveField = false
-    private let ownPID = ProcessInfo.processInfo.processIdentifier
-
-    public init(policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() }) {
-        self.policyProvider = policyProvider
+    init(_ raw: AXUIElement) {
+        self.raw = raw
     }
 
-    deinit {
-        detachObserver()
-        if let workspaceObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
-        }
+    func isSameElement(as other: any AXElementToken) -> Bool {
+        guard let other = other as? SystemAXElementToken else { return false }
+        return CFEqual(raw, other.raw)
     }
 
-    public static var isAccessibilityTrusted: Bool {
+    var elementHash: Int {
+        Int(truncatingIfNeeded: CFHash(raw))
+    }
+}
+
+final class SystemWorkspaceBridge: AXWorkspaceBridge {
+    private var observer: NSObjectProtocol?
+
+    var isAccessibilityTrusted: Bool {
         AXIsProcessTrusted()
     }
 
-    public func start() {
-        guard !isRunning else { return }
-        isRunning = true
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+    func frontmostApplication() -> AXAppIdentity? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        return AXAppIdentity(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+    }
+
+    func observeActivation(_ handler: @escaping (AXAppIdentity?) -> Void) {
+        stopObservingActivation()
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
-        ) { [weak self] notification in
+        ) { notification in
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            self?.attach(to: app)
+            handler(
+                app.map { AXAppIdentity(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
+            )
         }
-        attach(to: NSWorkspace.shared.frontmostApplication)
     }
 
-    public func stop() {
-        guard isRunning else { return }
-        isRunning = false
-        if let workspaceObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
-            self.workspaceObserver = nil
+    func stopObservingActivation() {
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            self.observer = nil
         }
-        detachObserver()
-        notifyFocusLostIfNeeded()
     }
 
-    // MARK: - Attaching
+    deinit {
+        stopObservingActivation()
+    }
+}
 
-    private func attach(to app: NSRunningApplication?) {
-        detachObserver()
-        notifyFocusLostIfNeeded()
-
-        guard let app else { return }
-        let pid = app.processIdentifier
-        guard pid != ownPID else { return }
-        let bundleID = app.bundleIdentifier ?? ""
-        guard !policyProvider().isAppExcluded(bundleID) else { return }
-        guard AccessibilityWatcher.isAccessibilityTrusted else { return }
-
+final class SystemAXBridge: AXBridge {
+    func focusedElement(pid: pid_t) -> (any AXElementToken)? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.3)
-        var observer: AXObserver?
-        let createStatus = AXObserverCreate(pid, reedAXObserverCallback, &observer)
-        guard createStatus == .success, let observer else { return }
-
-        self.observedPID = pid
-        self.attachedBundleID = bundleID
-        self.appElement = appElement
-        self.observer = observer
-
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        AXObserverAddNotification(observer, appElement, kAXFocusedUIElementChangedNotification as CFString, refcon)
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        refreshFocusedElement()
+        var focused: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(
+            appElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focused
+        )
+        guard status == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let element = unsafeBitCast(focused, to: AXUIElement.self)
+        return SystemAXElementToken(element)
     }
 
-    private func detachObserver() {
-        if let observer, let appElement {
-            AXObserverRemoveNotification(observer, appElement, kAXFocusedUIElementChangedNotification as CFString)
+    func metadata(of element: any AXElementToken) -> AXFieldMetadata {
+        guard let token = element as? SystemAXElementToken else {
+            return AXFieldMetadata(
+                role: nil,
+                subrole: nil,
+                placeholder: nil,
+                title: nil,
+                help: nil,
+                description: nil
+            )
         }
-        if let observer, let focusedElement {
-            AXObserverRemoveNotification(observer, focusedElement, kAXValueChangedNotification as CFString)
-            AXObserverRemoveNotification(observer, focusedElement, kAXSelectedTextChangedNotification as CFString)
-            AXObserverRemoveNotification(observer, focusedElement, kAXUIElementDestroyedNotification as CFString)
-        }
-        if let observer {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        }
-        observer = nil
-        appElement = nil
-        focusedElement = nil
-        observedPID = 0
-        attachedBundleID = ""
-        lastValue = nil
-        lastSelection = nil
-        lastFieldID = nil
-    }
-
-    private func refreshFocusedElement() {
-        guard isRunning, let appElement else { return }
-        let newElement = copyElementAttribute(appElement, kAXFocusedUIElementAttribute)
-        if let old = focusedElement, let new = newElement, CFEqual(old, new) {
-            return
-        }
-        if let observer, let old = focusedElement {
-            AXObserverRemoveNotification(observer, old, kAXValueChangedNotification as CFString)
-            AXObserverRemoveNotification(observer, old, kAXSelectedTextChangedNotification as CFString)
-            AXObserverRemoveNotification(observer, old, kAXUIElementDestroyedNotification as CFString)
-        }
-        focusedElement = newElement
-        lastValue = nil
-        lastSelection = nil
-        lastFieldID = nil
-
-        guard let newElement, let observer else {
-            notifyFocusLostIfNeeded()
-            return
-        }
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        AXObserverAddNotification(observer, newElement, kAXValueChangedNotification as CFString, refcon)
-        AXObserverAddNotification(observer, newElement, kAXSelectedTextChangedNotification as CFString, refcon)
-        AXObserverAddNotification(observer, newElement, kAXUIElementDestroyedNotification as CFString, refcon)
-
-        guard let snapshot = makeSnapshot(for: newElement) else {
-            notifyFocusLostIfNeeded()
-            return
-        }
-        lastValue = snapshot.text
-        lastSelection = snapshot.selection
-        lastFieldID = snapshot.fieldID
-        hasActiveField = true
-        onFieldChanged?(snapshot)
-    }
-
-    // MARK: - AX notifications
-
-    func handleAXNotification(element: AXUIElement, notification: String) {
-        guard isRunning else { return }
-        if notification == (kAXFocusedUIElementChangedNotification as String) {
-            refreshFocusedElement()
-            return
-        }
-        guard let focused = focusedElement, CFEqual(focused, element) else { return }
-        if notification == (kAXUIElementDestroyedNotification as String) {
-            focusedElement = nil
-            notifyFocusLostIfNeeded()
-            return
-        }
-        if notification == (kAXValueChangedNotification as String) {
-            valueChanged(on: element)
-            return
-        }
-        if notification == (kAXSelectedTextChangedNotification as String) {
-            selectionChanged(on: element)
-        }
-    }
-
-    private func valueChanged(on element: AXUIElement) {
-        guard let snapshot = makeSnapshot(for: element) else {
-            notifyFocusLostIfNeeded()
-            return
-        }
-        let previousValue = lastValue
-        let previousField = lastFieldID
-        if snapshot.fieldID == previousField && snapshot.text == previousValue {
-            if snapshot.selection != lastSelection {
-                lastSelection = snapshot.selection
-            }
-            return
-        }
-        lastValue = snapshot.text
-        lastSelection = snapshot.selection
-        lastFieldID = snapshot.fieldID
-        hasActiveField = true
-        onFieldChanged?(snapshot)
-    }
-
-    private func selectionChanged(on element: AXUIElement) {
-        guard let selection = readSelection(element) else { return }
-        if selection != lastSelection {
-            lastSelection = selection
-            onSelectionChanged?(selection)
-        }
-    }
-
-    private func notifyFocusLostIfNeeded() {
-        guard hasActiveField else { return }
-        hasActiveField = false
-        onFocusLost?()
-    }
-
-    // MARK: - Reading fields
-
-    private func fieldMetadata(_ element: AXUIElement) -> (
-        role: String?,
-        subrole: String?,
-        placeholder: String?,
-        title: String?,
-        help: String?
-    ) {
-        (
-            stringAttribute(element, kAXRoleAttribute as String),
-            stringAttribute(element, kAXSubroleAttribute as String),
-            stringAttribute(element, kAXPlaceholderValueAttribute as String),
-            stringAttribute(element, kAXTitleAttribute as String),
-            stringAttribute(element, kAXHelpAttribute as String)
+        return AXFieldMetadata(
+            role: stringAttribute(token.raw, kAXRoleAttribute as String),
+            subrole: stringAttribute(token.raw, kAXSubroleAttribute as String),
+            placeholder: stringAttribute(token.raw, kAXPlaceholderValueAttribute as String),
+            title: stringAttribute(token.raw, kAXTitleAttribute as String),
+            help: stringAttribute(token.raw, kAXHelpAttribute as String),
+            description: stringAttribute(token.raw, kAXDescriptionAttribute as String)
         )
     }
 
-    private func makeSnapshot(for element: AXUIElement) -> FieldSnapshot? {
-        let metadata = fieldMetadata(element)
-        let policy = policyProvider()
-        guard
-            policy.allowsField(
-                bundleID: attachedBundleID,
-                role: metadata.role,
-                subrole: metadata.subrole,
-                placeholder: metadata.placeholder,
-                title: metadata.title,
-                help: metadata.help
-            )
+    func readValue(of element: any AXElementToken) -> String? {
+        guard let token = element as? SystemAXElementToken else { return nil }
+        return stringAttribute(token.raw, kAXValueAttribute as String)
+    }
+
+    func readSelection(of element: any AXElementToken) -> NSRange? {
+        guard let token = element as? SystemAXElementToken,
+            let value = copyAXValueAttribute(token.raw, kAXSelectedTextRangeAttribute as String)
         else {
             return nil
         }
-        guard let value = readTextValue(element) else { return nil }
-        let length = (value as NSString).length
-        var selection = readSelection(element) ?? NSRange(location: length, length: 0)
-        if selection.location == NSNotFound || selection.location < 0 {
-            selection = NSRange(location: length, length: 0)
-        }
-        let clampedLocation = min(max(0, selection.location), length)
-        let clampedLength = min(max(0, selection.length), length - clampedLocation)
-        selection = NSRange(location: clampedLocation, length: clampedLength)
-
-        let fieldFrame = readFrame(element)
-        let caretRect = readCaretBounds(element, selection: selection, textLength: length)
-        let fieldID = "\(observedPID):\(CFHash(element))"
-        return FieldSnapshot(
-            fieldID: fieldID,
-            appBundleID: attachedBundleID,
-            text: value,
-            selection: selection,
-            fieldFrame: fieldFrame,
-            caretRect: caretRect
-        )
+        var range = CFRange()
+        guard AXValueGetValue(value, .cfRange, &range) else { return nil }
+        return NSRange(location: range.location, length: range.length)
     }
 
-    /// Live snapshot used right before applying a suggestion.
-    public func currentFocusedSnapshot() -> FieldSnapshot? {
-        guard isRunning, let focusedElement else { return nil }
-        guard let app = NSRunningApplication(processIdentifier: observedPID),
-            !policyProvider().isAppExcluded(app.bundleIdentifier ?? attachedBundleID)
+    func readFrame(of element: any AXElementToken) -> CGRect? {
+        guard let token = element as? SystemAXElementToken,
+            let positionValue = copyAXValueAttribute(token.raw, kAXPositionAttribute as String),
+            let sizeValue = copyAXValueAttribute(token.raw, kAXSizeAttribute as String)
         else {
             return nil
         }
-        return makeSnapshot(for: focusedElement)
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(positionValue, .cgPoint, &position),
+            AXValueGetValue(sizeValue, .cgSize, &size)
+        else {
+            return nil
+        }
+        return appKitRect(origin: position, size: size)
     }
 
-    /// Replaces the focused field's text through Accessibility and restores the mapped caret.
-    public func replaceFocusedText(with newText: String, selection: NSRange) -> Bool {
-        guard isRunning, let element = focusedElement else { return false }
-        let metadata = fieldMetadata(element)
-        let policy = policyProvider()
-        guard
-            policy.allowsField(
-                bundleID: attachedBundleID,
-                role: metadata.role,
-                subrole: metadata.subrole,
-                placeholder: metadata.placeholder,
-                title: metadata.title,
-                help: metadata.help
-            )
+    func boundsForRange(_ range: NSRange, of element: any AXElementToken) -> CGRect? {
+        guard let token = element as? SystemAXElementToken,
+            let rangeValue = makeAXRange(range)
+        else {
+            return nil
+        }
+        var result: CFTypeRef?
+        let status = AXUIElementCopyParameterizedAttributeValue(
+            token.raw,
+            kAXBoundsForRangeParameterizedAttribute as CFString,
+            rangeValue,
+            &result
+        )
+        guard status == .success, let result, CFGetTypeID(result) == AXValueGetTypeID() else {
+            return nil
+        }
+        let axValue = unsafeBitCast(result, to: AXValue.self)
+        var rect = CGRect.zero
+        guard AXValueGetValue(axValue, .cgRect, &rect) else { return nil }
+        return appKitRect(origin: rect.origin, size: rect.size)
+    }
+
+    func setValue(_ value: String, on element: any AXElementToken) -> Bool {
+        guard let token = element as? SystemAXElementToken else { return false }
+        return AXUIElementSetAttributeValue(token.raw, kAXValueAttribute as CFString, value as CFString) == .success
+    }
+
+    func setSelectedRange(_ range: NSRange, on element: any AXElementToken) -> Bool {
+        guard let token = element as? SystemAXElementToken,
+            let rangeValue = makeAXRange(range)
         else {
             return false
         }
-
-        let valueStatus = AXUIElementSetAttributeValue(
-            element,
-            kAXValueAttribute as CFString,
-            newText as CFString
-        )
-        if valueStatus == .success {
-            return applySelection(element, selection: selection)
-        }
-
-        // Fallback for custom/web text areas that reject AXValue: replace through selected text.
-        let currentText = readTextValue(element) ?? ""
-        let currentLength = (currentText as NSString).length
-        guard let fullRange = makeAXRange(NSRange(location: 0, length: currentLength)) else { return false }
-        guard AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, fullRange) == .success
-        else {
-            return false
-        }
-        let replaceStatus = AXUIElementSetAttributeValue(
-            element,
-            kAXSelectedTextAttribute as CFString,
-            newText as CFString
-        )
-        guard replaceStatus == .success else { return false }
-        _ = applySelection(element, selection: selection)
-        return true
-    }
-
-    private func applySelection(_ element: AXUIElement, selection: NSRange) -> Bool {
-        guard let rangeValue = makeAXRange(selection) else { return false }
         return AXUIElementSetAttributeValue(
-            element,
+            token.raw,
             kAXSelectedTextRangeAttribute as CFString,
             rangeValue
         ) == .success
     }
 
-    // MARK: - AX helpers
+    func setSelectedText(_ text: String, on element: any AXElementToken) -> Bool {
+        guard let token = element as? SystemAXElementToken else { return false }
+        return AXUIElementSetAttributeValue(
+            token.raw,
+            kAXSelectedTextAttribute as CFString,
+            text as CFString
+        ) == .success
+    }
 
     private func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard status == .success else { return nil }
         return value
-    }
-
-    private func copyElementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let raw = copyAttribute(element, attribute) else { return nil }
-        guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
-        return unsafeBitCast(raw, to: AXUIElement.self)
     }
 
     private func copyAXValueAttribute(_ element: AXUIElement, _ attribute: String) -> AXValue? {
@@ -370,68 +256,714 @@ public final class AccessibilityWatcher {
         return nil
     }
 
-    private func readTextValue(_ element: AXUIElement) -> String? {
-        stringAttribute(element, kAXValueAttribute as String)
-    }
-
-    private func readSelection(_ element: AXUIElement) -> NSRange? {
-        guard let value = copyAXValueAttribute(element, kAXSelectedTextRangeAttribute as String) else {
-            return nil
-        }
-        var range = CFRange()
-        guard AXValueGetValue(value, .cfRange, &range) else { return nil }
-        return NSRange(location: range.location, length: range.length)
-    }
-
-    private func readFrame(_ element: AXUIElement) -> CGRect? {
-        guard let positionValue = copyAXValueAttribute(element, kAXPositionAttribute as String),
-            let sizeValue = copyAXValueAttribute(element, kAXSizeAttribute as String)
-        else {
-            return nil
-        }
-        var position = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(positionValue, .cgPoint, &position),
-            AXValueGetValue(sizeValue, .cgSize, &size)
-        else {
-            return nil
-        }
-        return appKitRect(origin: position, size: size)
-    }
-
-    private func readCaretBounds(_ element: AXUIElement, selection: NSRange, textLength: Int) -> CGRect? {
-        let location = min(max(0, selection.location), max(0, textLength))
-        let length = min(max(0, selection.length), max(1, textLength - location))
-        guard let rangeValue = makeAXRange(NSRange(location: location, length: length)) else {
-            return nil
-        }
-        var result: CFTypeRef?
-        let status = AXUIElementCopyParameterizedAttributeValue(
-            element,
-            kAXBoundsForRangeParameterizedAttribute as CFString,
-            rangeValue,
-            &result
-        )
-        guard status == .success, let raw = result, CFGetTypeID(raw) == AXValueGetTypeID() else {
-            return nil
-        }
-        let axValue = unsafeBitCast(raw, to: AXValue.self)
-        var rect = CGRect.zero
-        guard AXValueGetValue(axValue, .cgRect, &rect) else { return nil }
-        return appKitRect(origin: rect.origin, size: rect.size)
-    }
-
     private func makeAXRange(_ range: NSRange) -> AXValue? {
         var cfRange = CFRange(location: range.location, length: range.length)
         return AXValueCreate(.cfRange, &cfRange)
     }
 
     private func appKitRect(origin: CGPoint, size: CGSize) -> CGRect? {
-        guard size.width.isFinite, size.height.isFinite else { return nil }
+        guard origin.x.isFinite, origin.y.isFinite, size.width.isFinite, size.height.isFinite else { return nil }
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         guard primaryHeight > 0 else { return nil }
         let y = primaryHeight - origin.y - size.height
         return CGRect(x: origin.x, y: y, width: size.width, height: size.height)
+    }
+}
+
+final class SystemAXObservation: AXObservationBridge {
+    var onFocusChanged: (() -> Void)?
+    var onElementNotification: ((any AXElementToken, String) -> Void)?
+
+    private var observer: AXObserver?
+    private var appElement: AXUIElement?
+    private var observedElements: [SystemAXElementToken] = []
+
+    func attach(pid: pid_t) -> Bool {
+        detach()
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var created: AXObserver?
+        let status = AXObserverCreate(pid, reedAXObserverCallback, &created)
+        guard status == .success, let created else { return false }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        AXObserverAddNotification(created, app, kAXFocusedUIElementChangedNotification as CFString, refcon)
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
+        observer = created
+        appElement = app
+        return true
+    }
+
+    func detach() {
+        guard let observer else { return }
+        if let appElement {
+            AXObserverRemoveNotification(observer, appElement, kAXFocusedUIElementChangedNotification as CFString)
+        }
+        for element in observedElements {
+            AXObserverRemoveNotification(observer, element.raw, kAXValueChangedNotification as CFString)
+            AXObserverRemoveNotification(observer, element.raw, kAXSelectedTextChangedNotification as CFString)
+            AXObserverRemoveNotification(observer, element.raw, kAXUIElementDestroyedNotification as CFString)
+        }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        observedElements = []
+        self.observer = nil
+        appElement = nil
+    }
+
+    func observe(element: any AXElementToken) {
+        guard let token = element as? SystemAXElementToken, let observer else { return }
+        if observedElements.contains(where: { $0.isSameElement(as: token) }) { return }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        AXObserverAddNotification(observer, token.raw, kAXValueChangedNotification as CFString, refcon)
+        AXObserverAddNotification(observer, token.raw, kAXSelectedTextChangedNotification as CFString, refcon)
+        AXObserverAddNotification(observer, token.raw, kAXUIElementDestroyedNotification as CFString, refcon)
+        observedElements.append(token)
+    }
+
+    func unobserve(element: any AXElementToken) {
+        guard let observer, let index = observedElements.firstIndex(where: { $0.isSameElement(as: element) }) else {
+            return
+        }
+        let token = observedElements.remove(at: index)
+        AXObserverRemoveNotification(observer, token.raw, kAXValueChangedNotification as CFString)
+        AXObserverRemoveNotification(observer, token.raw, kAXSelectedTextChangedNotification as CFString)
+        AXObserverRemoveNotification(observer, token.raw, kAXUIElementDestroyedNotification as CFString)
+    }
+
+    fileprivate func handle(element: AXUIElement, notification: String) {
+        if notification == (kAXFocusedUIElementChangedNotification as String) {
+            onFocusChanged?()
+            return
+        }
+        onElementNotification?(SystemAXElementToken(element), notification)
+    }
+}
+
+/// Event-driven Accessibility watcher. It subscribes only to AX value/selection/focus notifications
+/// and never installs key event taps or records keystrokes.
+public final class AccessibilityWatcher {
+    public var policyProvider: () -> ExclusionPolicy
+    public var onFieldChanged: ((FieldSnapshot) -> Void)?
+    public var onSelectionChanged: ((NSRange) -> Void)?
+    public var onFocusLost: (() -> Void)?
+
+    public private(set) var isRunning = false
+
+    private let workspace: any AXWorkspaceBridge
+    private let ax: any AXBridge
+    private let observation: any AXObservationBridge
+    private var focusedElement: (any AXElementToken)?
+    private var observedPID: pid_t = 0
+    private var attachedBundleID: String = ""
+    private var lastValue: String?
+    private var lastSelection: NSRange?
+    private var lastFieldID: String?
+    private var activeSentenceRange: NSRange?
+    private var hasActiveField = false
+    private var isApplyingReplacement = false
+    private var pendingReplacementText: String?
+    private var pendingReplacementFieldID: String?
+    private let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    private struct ReplacementPlan {
+        let sentenceRange: NSRange
+        let newSentence: String
+        let selection: NSRange
+    }
+
+    public init(policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() }) {
+        self.policyProvider = policyProvider
+        self.workspace = SystemWorkspaceBridge()
+        self.ax = SystemAXBridge()
+        self.observation = SystemAXObservation()
+        configureObservation()
+    }
+
+    init(
+        policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() },
+        workspace: any AXWorkspaceBridge,
+        ax: any AXBridge,
+        observation: any AXObservationBridge
+    ) {
+        self.policyProvider = policyProvider
+        self.workspace = workspace
+        self.ax = ax
+        self.observation = observation
+        configureObservation()
+    }
+
+    private func configureObservation() {
+        observation.onFocusChanged = { [weak self] in
+            self?.refreshFocusedElement()
+        }
+        observation.onElementNotification = { [weak self] element, notification in
+            self?.handleAXNotification(element: element, notification: notification)
+        }
+    }
+
+    deinit {
+        observation.detach()
+        workspace.stopObservingActivation()
+    }
+
+    public static var isAccessibilityTrusted: Bool {
+        AXIsProcessTrusted()
+    }
+
+    public func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        workspace.observeActivation { [weak self] app in
+            self?.attach(to: app)
+        }
+        attach(to: workspace.frontmostApplication())
+    }
+
+    public func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        workspace.stopObservingActivation()
+        detachObserver()
+        notifyFocusLostIfNeeded()
+    }
+
+    // MARK: - Attaching
+
+    private func attach(to app: AXAppIdentity?) {
+        detachObserver()
+        notifyFocusLostIfNeeded()
+
+        guard let app, app.pid > 0, app.pid != ownPID else { return }
+        guard let bundleID = app.bundleID, !bundleID.isEmpty else { return }
+        guard !policyProvider().isAppExcluded(bundleID) else { return }
+        guard workspace.isAccessibilityTrusted else { return }
+        guard observation.attach(pid: app.pid) else { return }
+
+        observedPID = app.pid
+        attachedBundleID = bundleID
+        refreshFocusedElement()
+    }
+
+    private func detachObserver() {
+        observation.detach()
+        focusedElement = nil
+        observedPID = 0
+        attachedBundleID = ""
+        lastValue = nil
+        lastSelection = nil
+        lastFieldID = nil
+        activeSentenceRange = nil
+        pendingReplacementText = nil
+        pendingReplacementFieldID = nil
+        isApplyingReplacement = false
+    }
+
+    private func clearFocusedField() {
+        if let focusedElement {
+            observation.unobserve(element: focusedElement)
+        }
+        focusedElement = nil
+        lastValue = nil
+        lastSelection = nil
+        lastFieldID = nil
+        activeSentenceRange = nil
+        pendingReplacementText = nil
+        pendingReplacementFieldID = nil
+        notifyFocusLostIfNeeded()
+    }
+
+    private func refreshFocusedElement() {
+        guard isRunning, observedPID != 0, isCurrentFrontmostAllowed() else {
+            clearFocusedField()
+            return
+        }
+        guard let newElement = ax.focusedElement(pid: observedPID) else {
+            clearFocusedField()
+            return
+        }
+        if let old = focusedElement, old.isSameElement(as: newElement) {
+            return
+        }
+        if let old = focusedElement {
+            observation.unobserve(element: old)
+        }
+        lastValue = nil
+        lastSelection = nil
+        lastFieldID = nil
+        activeSentenceRange = nil
+
+        guard allowedPolicy(for: newElement) != nil else {
+            focusedElement = nil
+            notifyFocusLostIfNeeded()
+            return
+        }
+        focusedElement = newElement
+        observation.observe(element: newElement)
+        guard let snapshot = makeAllowedSnapshot(for: newElement) else {
+            observation.unobserve(element: newElement)
+            focusedElement = nil
+            notifyFocusLostIfNeeded()
+            return
+        }
+        lastValue = snapshot.text
+        lastSelection = snapshot.selection
+        lastFieldID = snapshot.fieldID
+        hasActiveField = true
+        activeSentenceRange = nil
+    }
+
+    // MARK: - AX notifications
+
+    func handleAXNotification(element: AXUIElement, notification: String) {
+        handleAXNotification(element: SystemAXElementToken(element), notification: notification)
+    }
+
+    func handleAXNotification(element: any AXElementToken, notification: String) {
+        guard isRunning else { return }
+        if notification == (kAXFocusedUIElementChangedNotification as String) {
+            refreshFocusedElement()
+            return
+        }
+        guard let focusedElement, focusedElement.isSameElement(as: element) else { return }
+        guard isCurrentFrontmostAllowed() else {
+            clearFocusedField()
+            return
+        }
+        if notification == (kAXUIElementDestroyedNotification as String) {
+            clearFocusedField()
+            return
+        }
+        if notification == (kAXValueChangedNotification as String) {
+            valueChanged(on: focusedElement)
+            return
+        }
+        if notification == (kAXSelectedTextChangedNotification as String) {
+            selectionChanged(on: focusedElement)
+        }
+    }
+
+    private func valueChanged(on element: any AXElementToken) {
+        guard isCurrentFrontmostAllowed() else {
+            clearFocusedField()
+            return
+        }
+        guard let snapshot = makeAllowedSnapshot(for: element) else {
+            clearFocusedField()
+            return
+        }
+        if isApplyingReplacement
+            || (pendingReplacementText == snapshot.text && pendingReplacementFieldID == snapshot.fieldID)
+        {
+            lastValue = snapshot.text
+            lastSelection = snapshot.selection
+            lastFieldID = snapshot.fieldID
+            hasActiveField = true
+            return
+        }
+        if let lastValue, snapshot.fieldID == lastFieldID, snapshot.text == lastValue {
+            if snapshot.selection != lastSelection {
+                lastSelection = snapshot.selection
+                activeSentenceRange = nil
+                onSelectionChanged?(snapshot.selection)
+            }
+            return
+        }
+
+        let previousText = lastValue
+        let changedRange = previousText.map { SentenceSegmenter.changedRange(from: $0, to: snapshot.text) }
+        let excerpt = SentenceSegmenter.excerpt(
+            in: snapshot.text,
+            around: snapshot.selection,
+            changedRange: changedRange,
+            previousText: previousText
+        )
+        lastValue = snapshot.text
+        lastSelection = snapshot.selection
+        lastFieldID = snapshot.fieldID
+        activeSentenceRange = excerpt.range
+        hasActiveField = true
+        onFieldChanged?(snapshot.withSentenceRange(excerpt.range))
+    }
+
+    private func selectionChanged(on element: any AXElementToken) {
+        guard isCurrentFrontmostAllowed() else {
+            clearFocusedField()
+            return
+        }
+        guard allowedPolicy(for: element) != nil else {
+            clearFocusedField()
+            return
+        }
+        guard !isApplyingReplacement else { return }
+        guard let raw = ax.readSelection(of: element), raw.location != NSNotFound, raw.location >= 0, raw.length >= 0
+        else {
+            return
+        }
+        let length = (lastValue as NSString?)?.length ?? 0
+        let location = min(raw.location, length)
+        let selection = NSRange(location: location, length: min(raw.length, length - location))
+        if selection != lastSelection {
+            lastSelection = selection
+            activeSentenceRange = nil
+            onSelectionChanged?(selection)
+        }
+    }
+
+    private func notifyFocusLostIfNeeded() {
+        guard hasActiveField else { return }
+        hasActiveField = false
+        onFocusLost?()
+    }
+
+    // MARK: - Reading fields
+
+    private func allowedPolicy(for element: any AXElementToken) -> ExclusionPolicy? {
+        let policy = policyProvider()
+        guard !attachedBundleID.isEmpty, !policy.isAppExcluded(attachedBundleID) else { return nil }
+        let metadata = ax.metadata(of: element)
+        guard
+            policy.allowsField(
+                bundleID: attachedBundleID,
+                role: metadata.role,
+                subrole: metadata.subrole,
+                placeholder: metadata.placeholder,
+                title: metadata.title,
+                help: metadata.help,
+                description: metadata.description
+            )
+        else {
+            return nil
+        }
+        return policy
+    }
+
+    private func isCurrentFrontmostAllowed() -> Bool {
+        guard workspace.isAccessibilityTrusted else { return false }
+        guard let front = workspace.frontmostApplication(),
+            front.pid == observedPID,
+            let bundle = front.bundleID,
+            !bundle.isEmpty,
+            bundle == attachedBundleID
+        else {
+            return false
+        }
+        return !policyProvider().isAppExcluded(bundle)
+    }
+
+    private func makeAllowedSnapshot(for element: any AXElementToken) -> FieldSnapshot? {
+        guard allowedPolicy(for: element) != nil else { return nil }
+        guard let value = ax.readValue(of: element) else { return nil }
+        let length = (value as NSString).length
+        var selection = ax.readSelection(of: element) ?? NSRange(location: length, length: 0)
+        if selection.location == NSNotFound || selection.location < 0 {
+            selection = NSRange(location: length, length: 0)
+        }
+        let clampedLocation = min(max(0, selection.location), length)
+        let clampedLength = min(max(0, selection.length), length - clampedLocation)
+        selection = NSRange(location: clampedLocation, length: clampedLength)
+        let fieldFrame = ax.readFrame(of: element)
+        let caretRect = readCaretBounds(element, selection: selection, textLength: length)
+        let fieldID = "\(observedPID):\(element.elementHash)"
+        return FieldSnapshot(
+            fieldID: fieldID,
+            appBundleID: attachedBundleID,
+            text: value,
+            selection: selection,
+            fieldFrame: fieldFrame,
+            caretRect: caretRect
+        )
+    }
+
+    private func readCaretBounds(
+        _ element: any AXElementToken,
+        selection: NSRange,
+        textLength: Int
+    ) -> CGRect? {
+        guard textLength > 0 else { return nil }
+        let location = min(max(0, selection.location), textLength)
+        let length = min(max(0, selection.length), textLength - location)
+        var candidates = [NSRange(location: location, length: length)]
+        if length == 0 {
+            if location < textLength {
+                candidates.append(NSRange(location: location, length: 1))
+            }
+            if location > 0 {
+                candidates.append(NSRange(location: location - 1, length: 1))
+            }
+        }
+        for candidate in candidates {
+            if let rect = ax.boundsForRange(candidate, of: element), isValidRect(rect) {
+                return rect
+            }
+        }
+        return nil
+    }
+
+    /// Live snapshot used right before applying a suggestion.
+    public func currentFocusedSnapshot() -> FieldSnapshot? {
+        guard isRunning, observedPID != 0, isCurrentFrontmostAllowed(), let focusedElement else { return nil }
+        guard let fresh = ax.focusedElement(pid: observedPID), fresh.isSameElement(as: focusedElement) else {
+            return nil
+        }
+        guard let liveFieldID = lastFieldID, let snapshot = makeAllowedSnapshot(for: fresh) else { return nil }
+        guard snapshot.fieldID == liveFieldID else { return nil }
+        return snapshot.withSentenceRange(activeSentenceRange)
+    }
+
+    // MARK: - Replacing fields
+
+    /// Replaces text only after re-acquiring the frontmost app, focused element, policy, content and selection.
+    public func replaceFocusedText(_ replacement: TextReplacement) -> Bool {
+        guard isRunning, observedPID != 0, isCurrentFrontmostAllowed(), workspace.isAccessibilityTrusted else {
+            return false
+        }
+        guard replacement.appBundleID == attachedBundleID, let focusedElement else { return false }
+        guard let fresh = ax.focusedElement(pid: observedPID), fresh.isSameElement(as: focusedElement) else {
+            return false
+        }
+        guard let liveFieldID = lastFieldID, let live = makeAllowedSnapshot(for: fresh) else { return false }
+        guard live.fieldID == liveFieldID,
+            live.fieldID == replacement.fieldID,
+            live.text == replacement.expectedText,
+            live.selection == replacement.expectedSelection,
+            live.appBundleID == replacement.appBundleID
+        else {
+            return false
+        }
+        guard let plan = makeReplacementPlan(replacement) else { return false }
+
+        isApplyingReplacement = true
+        pendingReplacementText = replacement.newText
+        pendingReplacementFieldID = live.fieldID
+        defer {
+            isApplyingReplacement = false
+            pendingReplacementText = nil
+            pendingReplacementFieldID = nil
+        }
+
+        if ax.setValue(replacement.newText, on: fresh) {
+            let selectionOK = ax.setSelectedRange(replacement.selection, on: fresh)
+            let readBack = ax.readValue(of: fresh)
+            let valueOK = readBack == nil || readBack == replacement.newText
+            if selectionOK && valueOK {
+                commitBaseline(text: replacement.newText, selection: replacement.selection, fieldID: live.fieldID)
+                return true
+            }
+            refreshBaselineWithoutEmit(element: fresh)
+            return false
+        }
+
+        // Safe fallback: replace only the verified target sentence, never the whole field.
+        if ax.setSelectedRange(plan.sentenceRange, on: fresh),
+            let selected = ax.readSelection(of: fresh),
+            selected == plan.sentenceRange,
+            ax.setSelectedText(plan.newSentence, on: fresh)
+        {
+            let selectionOK = ax.setSelectedRange(plan.selection, on: fresh)
+            let readBack = ax.readValue(of: fresh)
+            let valueOK = readBack == nil || readBack == replacement.newText
+            if selectionOK && valueOK {
+                commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+                return true
+            }
+        }
+        _ = ax.setSelectedRange(replacement.expectedSelection, on: fresh)
+        refreshBaselineWithoutEmit(element: fresh)
+        return false
+    }
+
+    /// Replaces the focused field when the expected text and selection are the last observed ones.
+    public func replaceFocusedText(with newText: String, selection: NSRange) -> Bool {
+        guard isRunning, observedPID != 0, let expectedText = lastValue,
+            let expectedSelection = lastSelection, let fieldID = lastFieldID
+        else {
+            return false
+        }
+        let oldChanged = SentenceSegmenter.changedRangeInOriginal(from: expectedText, to: newText)
+        let excerpt = SentenceSegmenter.excerpt(
+            in: expectedText,
+            around: expectedSelection,
+            changedRange: oldChanged
+        )
+        let replacement = TextReplacement(
+            fieldID: fieldID,
+            appBundleID: attachedBundleID,
+            expectedText: expectedText,
+            expectedSelection: expectedSelection,
+            expectedSentence: excerpt.text,
+            sentenceRange: excerpt.range,
+            newText: newText,
+            selection: selection
+        )
+        return replaceFocusedText(replacement)
+    }
+
+    private func makeReplacementPlan(_ replacement: TextReplacement) -> ReplacementPlan? {
+        let expected = replacement.expectedText as NSString
+        let new = replacement.newText as NSString
+        let sentenceRange: NSRange
+        if let provided = replacement.sentenceRange {
+            guard isValidRange(provided, in: expected.length) else { return nil }
+            sentenceRange = provided
+        } else {
+            let changed = SentenceSegmenter.changedRangeInOriginal(
+                from: replacement.expectedText,
+                to: replacement.newText
+            )
+            sentenceRange = SentenceSegmenter.sentenceRange(
+                in: replacement.expectedText,
+                around: changed,
+                changedRange: changed
+            )
+        }
+        let oldSentence = expected.substring(with: sentenceRange)
+        if let expectedSentence = replacement.expectedSentence, oldSentence != expectedSentence {
+            return nil
+        }
+        let prefixLength = sentenceRange.location
+        let suffixLength = expected.length - sentenceRange.location - sentenceRange.length
+        guard new.length >= prefixLength + suffixLength else { return nil }
+        let prefix = expected.substring(to: prefixLength)
+        let suffix = expected.substring(from: expected.length - suffixLength)
+        guard new.substring(to: prefixLength) == prefix else { return nil }
+        guard new.substring(from: new.length - suffixLength) == suffix else { return nil }
+        let newSentenceLength = new.length - prefixLength - suffixLength
+        let newSentence = new.substring(
+            with: NSRange(location: sentenceRange.location, length: newSentenceLength)
+        )
+        guard isValidRange(replacement.selection, in: new.length) else { return nil }
+        return ReplacementPlan(
+            sentenceRange: sentenceRange,
+            newSentence: newSentence,
+            selection: replacement.selection
+        )
+    }
+
+    private func commitBaseline(text: String, selection: NSRange, fieldID: String) {
+        lastValue = text
+        lastSelection = selection
+        lastFieldID = fieldID
+        activeSentenceRange = nil
+        hasActiveField = true
+    }
+
+    private func refreshBaselineWithoutEmit(element: any AXElementToken) {
+        guard let snapshot = makeAllowedSnapshot(for: element) else { return }
+        lastValue = snapshot.text
+        lastSelection = snapshot.selection
+        lastFieldID = snapshot.fieldID
+        activeSentenceRange = nil
+        hasActiveField = true
+    }
+
+    // MARK: - Bounds for suggestion-relative changes
+
+    func boundsForSentenceRelativeRange(_ range: NSRange) -> [CGRect] {
+        guard isRunning, observedPID != 0, isCurrentFrontmostAllowed(), workspace.isAccessibilityTrusted else {
+            return []
+        }
+        guard let focusedElement else { return [] }
+        guard let fresh = ax.focusedElement(pid: observedPID), fresh.isSameElement(as: focusedElement) else {
+            return []
+        }
+        guard allowedPolicy(for: fresh) != nil else { return [] }
+        guard let fullText = lastValue, let sentenceRange = activeSentenceRange, let fieldID = lastFieldID else {
+            return []
+        }
+        let fullNS = fullText as NSString
+        guard isValidRange(sentenceRange, in: fullNS.length) else { return [] }
+        guard "\(observedPID):\(fresh.elementHash)" == fieldID else { return [] }
+        guard let liveValue = ax.readValue(of: fresh), liveValue == fullText else { return [] }
+        if let lastSelection, let liveSelection = ax.readSelection(of: fresh), liveSelection != lastSelection {
+            return []
+        }
+        guard range.location != NSNotFound, range.location >= 0, range.length >= 0,
+            range.location <= sentenceRange.length,
+            range.length <= sentenceRange.length - range.location
+        else {
+            return []
+        }
+        let absoluteRange = NSRange(location: sentenceRange.location + range.location, length: range.length)
+        return queryBounds(for: absoluteRange, fullText: fullText, element: fresh)
+    }
+
+    private func queryBounds(
+        for range: NSRange,
+        fullText: String,
+        element: any AXElementToken
+    ) -> [CGRect] {
+        let fullNS = fullText as NSString
+        guard isValidRange(range, in: fullNS.length) else { return [] }
+        if range.length == 0 {
+            var candidates = [range]
+            let location = range.location
+            if location < fullNS.length {
+                let unit = fullNS.character(at: location)
+                let whitespace = unit == 32 || unit == 9 || unit == 10 || unit == 13
+                if !whitespace {
+                    candidates.append(NSRange(location: location, length: 1))
+                } else if location > 0 {
+                    candidates.append(NSRange(location: location - 1, length: 1))
+                }
+            } else if location > 0 {
+                candidates.append(NSRange(location: location - 1, length: 1))
+            }
+            for candidate in candidates {
+                if let rect = ax.boundsForRange(candidate, of: element), isValidRect(rect) {
+                    return [rect]
+                }
+            }
+            return []
+        }
+        let segments = lineSegments(for: range, in: fullNS)
+        var rects: [CGRect] = []
+        for segment in segments {
+            if let rect = ax.boundsForRange(segment, of: element), isValidRect(rect) {
+                rects.append(rect)
+            }
+        }
+        if rects.isEmpty, let rect = ax.boundsForRange(range, of: element), isValidRect(rect) {
+            rects = [rect]
+        }
+        return rects
+    }
+
+    private func lineSegments(for range: NSRange, in ns: NSString) -> [NSRange] {
+        let end = range.location + range.length
+        var segments: [NSRange] = []
+        var start = range.location
+        var index = range.location
+        while index < end {
+            let unit = ns.character(at: index)
+            if unit == 10 || unit == 13 {
+                if index > start {
+                    segments.append(NSRange(location: start, length: index - start))
+                }
+                if unit == 13 && index + 1 < end && ns.character(at: index + 1) == 10 {
+                    index += 1
+                }
+                start = index + 1
+            }
+            index += 1
+        }
+        if end > start {
+            segments.append(NSRange(location: start, length: end - start))
+        }
+        return segments.isEmpty ? [range] : segments
+    }
+
+    private func isValidRange(_ range: NSRange, in length: Int) -> Bool {
+        guard range.location != NSNotFound, range.location >= 0, range.length >= 0 else { return false }
+        return range.location <= length && range.length <= length - range.location
+    }
+
+    private func isValidRect(_ rect: CGRect) -> Bool {
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+            rect.size.width.isFinite, rect.size.height.isFinite,
+            rect.size.width >= 0, rect.size.height >= 0
+        else {
+            return false
+        }
+        return rect.size.width > 0 || rect.size.height > 0
     }
 }
 
@@ -450,5 +982,15 @@ public final class AXTextSurface: TextEditingSurface {
     @discardableResult
     public func replaceText(with newText: String, selection: NSRange) -> Bool {
         watcher.replaceFocusedText(with: newText, selection: selection)
+    }
+
+    @discardableResult
+    public func replaceText(_ replacement: TextReplacement) -> Bool {
+        watcher.replaceFocusedText(replacement)
+    }
+
+    /// Returns AppKit screen rects for a UTF-16 range relative to the active suggestion's sentence.
+    public func boundsForChange(_ range: NSRange) -> [CGRect] {
+        watcher.boundsForSentenceRelativeRange(range)
     }
 }
