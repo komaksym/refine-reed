@@ -8,6 +8,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     public var onOpenCoaching: () -> Void = {}
     public var onOpenSettings: () -> Void = {}
     public var onGenerateCoaching: () -> Void = {}
+    public var onMenuWillOpen: () -> Void = {}
     public var statusProvider: () -> String = { "Watching" }
     public var needsAttentionProvider: () -> Bool = { false }
 
@@ -36,6 +37,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     public func menuWillOpen(_ menu: NSMenu) {
+        onMenuWillOpen()
         refresh()
     }
 

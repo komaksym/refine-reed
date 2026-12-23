@@ -418,6 +418,11 @@ public final class AccessibilityWatcher {
         attach(to: workspace.frontmostApplication())
     }
 
+    public func retryAttachment() {
+        guard isRunning, workspace.isAccessibilityTrusted else { return }
+        attach(to: workspace.frontmostApplication())
+    }
+
     public func stop() {
         guard isRunning else { return }
         isRunning = false
@@ -433,9 +438,9 @@ public final class AccessibilityWatcher {
         notifyFocusLostIfNeeded()
 
         guard let app, app.pid > 0, app.pid != ownPID else { return }
+        guard workspace.isAccessibilityTrusted else { return }
         guard let bundleID = app.bundleID, !bundleID.isEmpty else { return }
         guard !policyProvider().isAppExcluded(bundleID) else { return }
-        guard workspace.isAccessibilityTrusted else { return }
         guard observation.attach(pid: app.pid) else { return }
 
         observedPID = app.pid

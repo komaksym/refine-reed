@@ -145,37 +145,116 @@ done
 record "snapshots:$SNAPSHOT_NOTES"
 
 section "7/7 Idle memory evidence"
-if ! "$ROOT/.build/release/RefineReed" --idle-probe "$ART/idle-rss.json" 2 > "$ART/idle-probe.log" 2>&1; then
-    cat "$ART/idle-probe.log" | tee -a "$LOG" || true
-    if [ -f "$ART/idle-rss.json" ]; then cat "$ART/idle-rss.json" | tee -a "$LOG"; fi
-    record "idle RSS: FAILED (memory probe returned nonzero)"
-    exit 1
-fi
+IDLE_HOME="$ART/idle-isolation/home"
+IDLE_TMP="$ART/idle-isolation/tmp"
+rm -rf "$ART/idle-isolation"
+mkdir -p "$IDLE_HOME" "$IDLE_TMP"
+IDLE_OUT="$ART/idle-rss.json"
+rm -f "$IDLE_OUT" "$ART/idle-probe.log" "$ART/idle-gate-errors.log"
+IDLE_STATUS=0
+HOME="$IDLE_HOME" CFFIXED_USER_HOME="$IDLE_HOME" TMPDIR="$IDLE_TMP" \
+    "$APP/Contents/MacOS/RefineReed" --idle-probe "$IDLE_OUT" > "$ART/idle-probe.log" 2>&1 || IDLE_STATUS=$?
 cat "$ART/idle-probe.log" >> "$LOG" || true
-require_file "$ART/idle-rss.json"
-IDLE_SUMMARY="$(python3 - "$ART/idle-rss.json" <<'PY'
+if [ -f "$IDLE_OUT" ]; then cat "$IDLE_OUT" >> "$LOG"; fi
+
+IDLE_EVAL="$(python3 - "$IDLE_OUT" "$IDLE_STATUS" 2> "$ART/idle-gate-errors.log" <<'PY'
 import json
+import os
 import sys
 
-with open(sys.argv[1], "r", encoding="utf-8") as handle:
-    data = json.load(handle)
+limit_mb = 50.0
+limit_bytes = int(limit_mb * 1_048_576)
+path = sys.argv[1]
+exit_status = int(sys.argv[2])
+errors = []
+if not os.path.exists(path):
+    errors.append("idle probe did not write JSON (exit {})".format(exit_status))
+    data = {}
+else:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception as error:
+        errors.append("idle probe JSON invalid: {}".format(error))
+        data = {}
+
+resident_bytes = int(data.get("resident_size_bytes", 0) or 0)
+footprint_bytes = int(data.get("phys_footprint_bytes", 0) or 0)
+resident_mb = resident_bytes / 1_048_576.0
+footprint_mb = footprint_bytes / 1_048_576.0
+reported_resident = data.get("resident_size_mb")
+gate_metric = str(data.get("gate_metric", ""))
+reported_passed = data.get("passed")
+expected_passed = 0 < resident_bytes < limit_bytes and 0 < footprint_bytes
+if "resident_size" not in gate_metric:
+    errors.append("gate_metric does not name resident_size: {!r}".format(gate_metric))
+if "footprint" in gate_metric.lower():
+    errors.append("gate_metric still names footprint: {!r}".format(gate_metric))
+if float(data.get("limit_mb", 0) or 0) != limit_mb:
+    errors.append("limit_mb is not 50: {!r}".format(data.get("limit_mb")))
+if not isinstance(reported_resident, (int, float)) or abs(float(reported_resident) - resident_mb) > 0.02:
+    errors.append("resident_size_mb does not match resident_size_bytes")
+if reported_passed is not expected_passed:
+    errors.append("passed={!r} disagrees with resident_size bytes".format(reported_passed))
+if data.get("watcher_started") is not True or data.get("watcher_running") is not True:
+    errors.append("probe did not start the real watcher")
+if data.get("status_item_created") is not True:
+    errors.append("status item was not created")
+if data.get("window_created") is not False:
+    errors.append("idle probe created a window")
+if data.get("ax_attachment_isolated") is not True:
+    errors.append("probe did not isolate AX attachment")
+if "accessibility_trusted" not in data:
+    errors.append("probe did not record accessibility trust")
+if errors:
+    gate_state = "invalid"
+elif expected_passed and exit_status == 0:
+    gate_state = "pass"
+else:
+    gate_state = "fail"
 print(
-    "idle memory: phys_footprint {:.2f} MB (<50 MB gate) | resident RSS {:.2f} MB "
-    "(includes shared macOS frameworks) | status_item={} | window_created={} | passed={}".format(
-        data["phys_footprint_mb"],
-        data["resident_size_mb"],
-        str(data["status_item_created"]).lower(),
-        str(data["window_created"]).lower(),
-        str(data["passed"]).lower(),
+    "idle memory: resident_size {:.2f} MB (gate <50 MB) | phys_footprint {:.2f} MB "
+    "(observed only) | watcher_started={} | status_item={} | window_created={} | passed={} | "
+    "accessibility_trusted={} | ax_attachment_isolated={} | probe_exit={}".format(
+        resident_mb,
+        footprint_mb,
+        str(data.get("watcher_started", False)).lower(),
+        str(data.get("status_item_created", False)).lower(),
+        str(data.get("window_created", False)).lower(),
+        str(data.get("passed", False)).lower(),
+        str(data.get("accessibility_trusted", False)).lower(),
+        str(data.get("ax_attachment_isolated", False)).lower(),
+        exit_status,
     )
 )
+for error in errors:
+    print("idle gate validation error: " + error, file=sys.stderr)
+print("IDLE_GATE=" + gate_state)
 PY
-)"
-record "$IDLE_SUMMARY"
+)" || true
+if [ -s "$ART/idle-gate-errors.log" ]; then cat "$ART/idle-gate-errors.log" | tee -a "$LOG"; fi
+IDLE_SUMMARY="$(printf '%s\n' "$IDLE_EVAL" | sed -n '1p')"
+IDLE_GATE="$(printf '%s\n' "$IDLE_EVAL" | sed -n 's/^IDLE_GATE=//p' | tail -1)"
+if [ -z "$IDLE_GATE" ]; then IDLE_GATE="invalid"; fi
+record "${IDLE_SUMMARY:-idle memory: FAILED (no probe output)}"
+if [ "$IDLE_GATE" != "pass" ]; then
+    case "$IDLE_GATE" in
+        fail) record "idle RSS gate: FAILED (resident_size >= 50 MB or probe returned nonzero)" ;;
+        invalid) record "idle RSS gate: FAILED (probe evidence invalid or incomplete)" ;;
+        *) record "idle RSS gate: FAILED ($IDLE_GATE)" ;;
+    esac
+fi
 
 section "Summary"
+VERIFY_RESULT="PASS"
+if [ "$IDLE_GATE" != "pass" ]; then
+    VERIFY_RESULT="FAIL"
+fi
 {
-    echo "verify: PASS"
+    echo "verify: $VERIFY_RESULT"
+    if [ "$IDLE_GATE" != "pass" ]; then
+        echo "verify_failure: idle RSS resident_size gate ($IDLE_GATE)"
+    fi
     echo "timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "commit: $(git rev-parse HEAD)"
     echo "branch: $(git branch --show-current)"
@@ -184,3 +263,6 @@ section "Summary"
 cat "$ART/summary-final.txt" | tee -a "$LOG"
 say ""
 say "Logs and artifacts: $ART"
+if [ "$VERIFY_RESULT" != "PASS" ]; then
+    exit 1
+fi

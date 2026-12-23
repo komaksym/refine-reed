@@ -11,18 +11,24 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var configStore: ConfigStore!
     private var secretStore: SecretStore!
     private var historyStore: HistoryStore!
-    private var coordinator: SuggestionCoordinator!
-    private var model: AppModel!
+    private var coachingService: CoachingService!
+    private var coordinator: SuggestionCoordinator?
+    private var model: AppModel?
     private var surface: AXTextSurface!
     private var watcher: AccessibilityWatcher!
-    private var cardController: SuggestionCardController!
-    private var overlayController: UnderlineOverlayController!
-    private var keyMonitor: SuggestionKeyMonitor!
+    private var cardController: SuggestionCardController?
+    private var overlayController: UnderlineOverlayController?
+    private var keyMonitor: SuggestionKeyMonitor?
     private var statusController: StatusBarController!
     private var windowController: ReedWindowController?
     private var coachingTimer: Timer?
     private var permissionTimer: Timer?
     private var didStartWatcher = false
+    private var accessibilityTrusted = false
+    private var watcherPhase: WatcherPhase = .idle
+    private var statusAPIKeyPresent: Bool?
+    private var pendingScheduledReportID: Int64?
+    private var hasPendingScheduledMessage = false
 
     public init(
         probeMode: Bool = false,
@@ -38,27 +44,11 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         configureApplication()
-
+        startWatcher()
+        runCoachingTick()
+        scheduleTimers()
         if probeMode {
             scheduleProbe()
-        } else {
-            startWatcherIfTrusted()
-            runCoachingTick()
-            let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    self?.runCoachingTick()
-                }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            coachingTimer = timer
-
-            let permission = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    self?.pollAccessibilityPermission()
-                }
-            }
-            RunLoop.main.add(permission, forMode: .common)
-            permissionTimer = permission
         }
     }
 
@@ -77,86 +67,71 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    private func scheduleTimers() {
+        let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.runCoachingTick()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        coachingTimer = timer
+
+        let permission = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.pollAccessibilityPermission()
+            }
+        }
+        RunLoop.main.add(permission, forMode: .common)
+        permissionTimer = permission
+    }
+
     private func configureApplication() {
         do {
             historyStore = try HistoryStore(url: HistoryStore.defaultURL())
         } catch {
             historyStore = try? HistoryStore(path: ":memory:")
         }
+        coachingService = CoachingService(store: historyStore)
         configStore = UserDefaultsConfigStore()
         secretStore = KeychainSecretStore()
+        accessibilityTrusted = AccessibilityWatcher.isAccessibilityTrusted
 
         watcher = AccessibilityWatcher(policyProvider: { [weak self] in
-            let ids = self?.configStore.load().excludedBundleIDs ?? ExclusionPolicy.defaultExcludedBundleIDs
-            return ExclusionPolicy(excludedBundleIDs: ids)
+            guard let self else { return ExclusionPolicy() }
+            if self.probeMode {
+                // The idle probe must never read a real frontmost app's field text.
+                return ExclusionPolicy(excludedBundleIDs: ["*"])
+            }
+            let ids = self.configStore.load().excludedBundleIDs
+            return ExclusionPolicy(excludedBundleIDs: ids.isEmpty ? ExclusionPolicy.defaultExcludedBundleIDs : ids)
         })
         surface = AXTextSurface(watcher: watcher)
 
-        let client = OpenRouterClient(transport: URLSessionTransport())
-        let configStore = self.configStore!
-        let secretStore = self.secretStore!
-        coordinator = SuggestionCoordinator(
-            client: client,
-            configProvider: { configStore.load() },
-            apiKeyProvider: { try secretStore.readAPIKey() },
-            surface: surface,
-            history: historyStore,
-            now: Date.init,
-            debounceNanoseconds: 650_000_000
-        )
-
-        model = AppModel(
-            historyStore: historyStore,
-            configStore: configStore,
-            secretStore: secretStore,
-            coordinator: coordinator,
-            launchAtLoginController: SystemLaunchAtLoginController(),
-            calendar: .current,
-            now: Date.init,
-            accessibilityProvider: { AccessibilityWatcher.isAccessibilityTrusted }
-        )
-
-        coordinator.onStateChange = { [weak self] phase in
-            self?.handlePhaseChange(phase)
+        watcher.onFieldChanged = { [weak self] snapshot in
+            self?.ensureModel().coordinator.fieldChanged(snapshot)
         }
-        coordinator.onSuggestionApplied = { [weak self] _ in
-            guard let self else { return }
-            self.model.refreshInsights()
-            if self.model.section == .coaching {
-                self.model.refreshCoaching()
-            }
+        watcher.onSelectionChanged = { [weak self] range in
+            self?.ensureModel().coordinator.selectionChanged(range)
+        }
+        watcher.onFocusLost = { [weak self] in
+            self?.coordinator?.focusLost()
         }
 
         cardController = SuggestionCardController()
-        cardController.onOpenSettings = { [weak self] in
+        cardController?.onOpenSettings = { [weak self] in
             guard let self else { return }
-            self.coordinator.dismissError()
+            self.coordinator?.dismissError()
             self.showWindow(section: .settings)
         }
         overlayController = UnderlineOverlayController()
 
-        keyMonitor = SuggestionKeyMonitor(
-            phaseProvider: { [weak self] in self?.coordinator.phase ?? .idle },
-            canApplyProvider: { [weak self] in self?.coordinator.canApply ?? false },
-            actionHandler: { [weak self] action in
-                self?.handleKeyAction(action)
-            }
-        )
-        cardController.onVisibilityChange = { [weak self] _ in
+        cardController?.onVisibilityChange = { [weak self] _ in
             self?.syncKeyMonitor()
         }
-
-        watcher.onFieldChanged = { [weak self] snapshot in
-            self?.coordinator.fieldChanged(snapshot)
-        }
-        watcher.onSelectionChanged = { [weak self] range in
-            self?.coordinator.selectionChanged(range)
-        }
-        watcher.onFocusLost = { [weak self] in
-            self?.coordinator.focusLost()
-        }
-
         statusController = StatusBarController()
+        statusController.onMenuWillOpen = { [weak self] in
+            self?.refreshStatusForMenuOpen()
+        }
         statusController.onOpenInsights = { [weak self] in
             self?.showWindow(section: .insights)
         }
@@ -168,73 +143,149 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         }
         statusController.onGenerateCoaching = { [weak self] in
             guard let self else { return }
-            self.model.generateCoachingNow()
+            let model = self.ensureModel()
+            model.generateCoachingNow()
             self.statusController.refresh()
             self.showWindow(section: .coaching)
         }
         statusController.statusProvider = { [weak self] in
-            self?.model.statusText ?? "Watching"
+            self?.statusText ?? "Watching"
         }
         statusController.needsAttentionProvider = { [weak self] in
-            self?.model.needsAttention ?? false
+            self?.needsAttention ?? false
         }
         statusController.refresh()
     }
 
-    private func startWatcherIfTrusted() {
-        guard !didStartWatcher, AccessibilityWatcher.isAccessibilityTrusted else { return }
-        didStartWatcher = true
-        model.refreshAccessibilityStatus()
+    @discardableResult
+    private func ensureModel() -> AppModel {
+        if let model {
+            return model
+        }
+        let client = OpenRouterClient(transport: URLSessionTransport())
+        let configStore = self.configStore!
+        let secretStore = self.secretStore!
+        let coordinator = SuggestionCoordinator(
+            client: client,
+            configProvider: { configStore.load() },
+            apiKeyProvider: { try secretStore.readAPIKey() },
+            surface: surface,
+            history: historyStore,
+            now: Date.init,
+            debounceNanoseconds: 650_000_000
+        )
+        self.coordinator = coordinator
+        coordinator.onStateChange = { [weak self] phase in
+            self?.handlePhaseChange(phase)
+        }
+        coordinator.onSuggestionApplied = { [weak self] _ in
+            guard let self, let model = self.model else { return }
+            model.refreshInsights()
+            if model.section == .coaching {
+                model.refreshCoaching()
+            }
+        }
+
+        let model = AppModel(
+            historyStore: historyStore,
+            configStore: configStore,
+            secretStore: secretStore,
+            coordinator: coordinator,
+            launchAtLoginController: SystemLaunchAtLoginController(),
+            calendar: .current,
+            now: Date.init,
+            accessibilityProvider: { AccessibilityWatcher.isAccessibilityTrusted }
+        )
+        self.model = model
+        accessibilityTrusted = model.accessibilityTrusted
+        statusAPIKeyPresent = model.hasAPIKey
+        watcherPhase = coordinator.phase
+        if hasPendingScheduledMessage {
+            model.coachingMessage = "Your Sunday coaching report is ready."
+            model.coachingMessageIsError = false
+            if let id = pendingScheduledReportID {
+                model.selectedReportID = id
+            }
+            pendingScheduledReportID = nil
+            hasPendingScheduledMessage = false
+        }
+        return model
+    }
+
+    private func startWatcher() {
+        guard !didStartWatcher else { return }
         watcher.start()
-        statusController.refresh()
+        didStartWatcher = watcher.isRunning
+        accessibilityTrusted = AccessibilityWatcher.isAccessibilityTrusted
+        statusController?.refresh()
     }
 
     private func pollAccessibilityPermission() {
         let trusted = AccessibilityWatcher.isAccessibilityTrusted
-        if trusted != model.accessibilityTrusted {
-            model.refreshAccessibilityStatus()
-            statusController.refresh()
-        }
-        if trusted && !didStartWatcher {
-            startWatcherIfTrusted()
+        if trusted != accessibilityTrusted {
+            accessibilityTrusted = trusted
+            model?.refreshAccessibilityStatus()
+            if trusted {
+                if didStartWatcher {
+                    watcher.retryAttachment()
+                } else {
+                    startWatcher()
+                }
+            }
+            statusController?.refresh()
         }
     }
 
     private func runCoachingTick() {
-        if model.scheduledCoachingTick() {
-            statusController.refresh()
+        if let model {
+            if model.scheduledCoachingTick() {
+                statusController?.refresh()
+            }
+            return
+        }
+        do {
+            guard let report = try coachingService.generateScheduledIfDue(now: Date(), calendar: .current) else {
+                return
+            }
+            pendingScheduledReportID = report.id
+            hasPendingScheduledMessage = true
+            statusController?.refresh()
+        } catch {
+            // No window model exists yet; the next tick or window open retries scheduled work.
         }
     }
 
     private func handlePhaseChange(_ phase: WatcherPhase) {
-        model.setWatcherPhase(phase)
-        statusController.refresh()
+        watcherPhase = phase
+        model?.setWatcherPhase(phase)
+        statusController?.refresh()
 
+        guard let coordinator else { return }
         let snapshot = coordinator.activeSnapshot
         let fallbackAnchor = snapshot?.caretRect ?? snapshot?.fieldFrame
         switch phase {
         case .suggesting(let suggestion):
             let spans = affectedSpans(for: suggestion)
             let affectedAnchor = UnderlineOverlayGeometry.affectedBounds(of: spans)
-            cardController.update(
+            cardController?.update(
                 phase: phase,
                 coordinator: coordinator,
                 anchor: affectedAnchor ?? fallbackAnchor,
                 revealOnHover: affectedAnchor != nil
             )
             if spans.isEmpty {
-                overlayController.hide()
+                overlayController?.hide()
             } else {
-                overlayController.show(spans: spans) { [weak self] in
-                    self?.cardController.reveal()
+                overlayController?.show(spans: spans) { [weak self] in
+                    self?.cardController?.reveal()
                 }
             }
         case .error:
-            overlayController.hide()
-            cardController.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
+            overlayController?.hide()
+            cardController?.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
         case .idle, .debouncing, .checking:
-            overlayController.hide()
-            cardController.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
+            overlayController?.hide()
+            cardController?.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
         }
         syncKeyMonitor()
     }
@@ -259,28 +310,46 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncKeyMonitor() {
-        guard let keyMonitor, let cardController, let coordinator else { return }
+        guard let coordinator else {
+            keyMonitor?.stop()
+            return
+        }
         let active = SuggestionKeyScope.isActive(
-            cardVisible: cardController.isVisible,
+            cardVisible: cardController?.isVisible ?? false,
             phase: coordinator.phase,
             canApply: coordinator.canApply
         )
         if active {
-            keyMonitor.start()
+            ensureKeyMonitor().start()
         } else {
-            keyMonitor.stop()
+            keyMonitor?.stop()
         }
+    }
+
+    private func ensureKeyMonitor() -> SuggestionKeyMonitor {
+        if let keyMonitor {
+            return keyMonitor
+        }
+        let monitor = SuggestionKeyMonitor(
+            phaseProvider: { [weak self] in self?.watcherPhase ?? .idle },
+            canApplyProvider: { [weak self] in self?.coordinator?.canApply ?? false },
+            actionHandler: { [weak self] action in
+                self?.handleKeyAction(action)
+            }
+        )
+        keyMonitor = monitor
+        return monitor
     }
 
     private func handleKeyAction(_ action: SuggestionKeyAction) {
         switch action {
         case .apply:
-            coordinator.acceptSuggestion()
+            coordinator?.acceptSuggestion()
         case .dismiss:
-            if case .error = coordinator.phase {
+            if let coordinator, case .error = coordinator.phase {
                 coordinator.dismissError()
             } else {
-                coordinator.dismiss()
+                coordinator?.dismiss()
             }
         case .ignore:
             break
@@ -288,10 +357,68 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showWindow(section: AppSection) {
+        let model = ensureModel()
         if windowController == nil {
             windowController = ReedWindowController(model: model)
         }
         windowController?.show(section: section)
+    }
+
+    private var statusText: String {
+        if let model {
+            return model.statusText
+        }
+        if !accessibilityTrusted {
+            return "Accessibility needed"
+        }
+        switch watcherPhase {
+        case .idle:
+            guard let hasKey = statusAPIKeyPresent else { return "Watching" }
+            return hasKey ? "Watching · Idle" : "Watching · Key needed"
+        case .debouncing:
+            return "Watching · Typing"
+        case .checking:
+            return "Watching · Checking"
+        case .suggesting:
+            return "Suggestion ready"
+        case .error(let error):
+            if case .missingAPIKey = error { return "Watching · Key needed" }
+            return "Check failed"
+        }
+    }
+
+    private var needsAttention: Bool {
+        if let model {
+            return model.needsAttention
+        }
+        if !accessibilityTrusted || statusAPIKeyPresent == false {
+            return true
+        }
+        if case .error = watcherPhase {
+            return true
+        }
+        return false
+    }
+
+    private func refreshStatusForMenuOpen() {
+        let trusted = AccessibilityWatcher.isAccessibilityTrusted
+        if trusted != accessibilityTrusted {
+            accessibilityTrusted = trusted
+            if trusted {
+                if didStartWatcher {
+                    watcher.retryAttachment()
+                } else {
+                    startWatcher()
+                }
+            }
+        }
+        if let model {
+            model.refreshAccessibilityStatus()
+            model.refreshAPIKeyStatus()
+            statusAPIKeyPresent = model.hasAPIKey
+        } else {
+            statusAPIKeyPresent = (try? secretStore.readAPIKey()) != nil
+        }
     }
 
     // MARK: - Idle memory probe
@@ -301,26 +428,18 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         let delay = max(0.25, probeSeconds)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { exit(1) }
-            let metrics = ReedMemoryMetrics.sample()
-            let limitMB = 50.0
-            let passed = metrics.physFootprintMB < limitMB
-            let payload: [String: Any] = [
-                "pid": Int(ProcessInfo.processInfo.processIdentifier),
-                "idle_seconds": delay,
-                "gate_metric": "phys_footprint < 50 MB (Activity Monitor memory)",
-                "limit_mb": limitMB,
-                "phys_footprint_bytes": metrics.physFootprintBytes,
-                "phys_footprint_mb": (metrics.physFootprintMB * 100).rounded() / 100,
-                "resident_size_bytes": metrics.residentSizeBytes,
-                "resident_size_mb": (metrics.residentSizeMB * 100).rounded() / 100,
-                "resident_note": "resident_size / RSS includes shared macOS frameworks mapped into the process",
-                "status_item_created": self.statusController != nil,
-                "window_created": self.windowController != nil,
-                "watcher_started": self.didStartWatcher,
-                "passed": passed,
-            ]
-            writeProbe(payload, to: path)
-            exit(passed ? 0 : 1)
+            let report = IdleProbeReport(
+                metrics: ReedMemoryMetrics.sample(),
+                idleSeconds: delay,
+                statusItemCreated: self.statusController != nil,
+                windowCreated: self.windowController != nil,
+                watcherStarted: self.didStartWatcher,
+                watcherRunning: self.watcher?.isRunning ?? false,
+                accessibilityTrusted: AccessibilityWatcher.isAccessibilityTrusted,
+                axAttachmentIsolated: self.probeMode
+            )
+            self.writeProbe(report.payload(), to: path)
+            exit(report.passed ? 0 : 1)
         }
     }
 

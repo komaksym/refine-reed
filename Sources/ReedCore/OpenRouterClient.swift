@@ -4,11 +4,19 @@ public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
-public struct URLSessionTransport: HTTPTransport {
-    private let session: URLSession
+public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
+    private let timeout: TimeInterval
+    private let lock = NSLock()
+    private var session: URLSession?
 
-    public init(session: URLSession = URLSessionTransport.makeSession()) {
+    public init(session: URLSession) {
+        self.timeout = 20
         self.session = session
+    }
+
+    public init(timeout: TimeInterval = 20) {
+        self.timeout = timeout
+        self.session = nil
     }
 
     public static func makeSession(timeout: TimeInterval = 20) -> URLSession {
@@ -23,8 +31,19 @@ public struct URLSessionTransport: HTTPTransport {
         return URLSession(configuration: configuration)
     }
 
+    private func currentSession() -> URLSession {
+        lock.lock()
+        defer { lock.unlock() }
+        if let session {
+            return session
+        }
+        let created = Self.makeSession(timeout: timeout)
+        session = created
+        return created
+    }
+
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await currentSession().data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw WatcherError.invalidResponse("OpenRouter returned a non-HTTP response.")
         }
