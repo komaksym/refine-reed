@@ -34,24 +34,53 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                ReedMark(size: 28)
-                VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                ReedMark(size: 26)
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Refine Reed")
-                        .font(ReedTheme.Fonts.display(18, weight: .semibold))
+                        .font(ReedTheme.Fonts.display(17, weight: .semibold))
                         .foregroundStyle(ReedTheme.ink)
                     Text("Neutral Polish, always on")
                         .font(ReedTheme.Fonts.body(10.5))
                         .foregroundStyle(ReedTheme.secondaryInk)
+                        .lineLimit(1)
                 }
             }
-            .padding(.top, 44)
+            .padding(.top, 40)
             .padding(.horizontal, 16)
 
-            Spacer().frame(height: 26)
+            Spacer().frame(height: 24)
 
-            VStack(spacing: 4) {
-                ForEach(AppSection.allCases) { section in
+            VStack(alignment: .leading, spacing: 20) {
+                sidebarGroup("Workspace", sections: [.insights, .coaching])
+                sidebarGroup("Preferences", sections: [.settings])
+            }
+            .padding(.horizontal, 10)
+
+            Spacer(minLength: 16)
+
+            sidebarFooter
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
+        }
+        .frame(width: 220)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(ReedTheme.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(ReedTheme.border.opacity(0.75))
+                .frame(width: 1)
+        }
+    }
+
+    private func sidebarGroup(_ title: String, sections: [AppSection]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(ReedTheme.Fonts.label(11.5, weight: .medium))
+                .foregroundStyle(ReedTheme.tertiaryInk)
+                .padding(.horizontal, 10)
+            VStack(spacing: 3) {
+                ForEach(sections) { section in
                     SidebarButton(
                         section: section,
                         selected: model.section == section
@@ -60,60 +89,49 @@ struct SidebarView: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
+        }
+    }
 
-            Spacer(minLength: 16)
-
-            VStack(alignment: .leading, spacing: 9) {
-                if !model.accessibilityTrusted {
-                    Button {
-                        model.openSection(.settings)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(ReedTheme.butter)
-                            Text("Accessibility permission needed")
-                                .font(ReedTheme.Fonts.label(11, weight: .medium))
-                                .foregroundStyle(ReedTheme.ink)
-                                .lineLimit(1)
-                        }
-                        .contentShape(Rectangle())
+    private var sidebarFooter: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if !model.accessibilityTrusted {
+                Button {
+                    model.openSection(.settings)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(ReedTheme.butter)
+                        Text("Accessibility permission needed")
+                            .font(ReedTheme.Fonts.label(11, weight: .medium))
+                            .foregroundStyle(ReedTheme.ink)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
                 }
-                HStack(spacing: 6) {
-                    StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent)
-                    Text(model.statusText)
-                        .font(ReedTheme.Fonts.label(11.5, weight: .medium))
-                        .foregroundStyle(ReedTheme.ink)
-                        .lineLimit(1)
-                }
-                Text("History stays on this Mac")
-                    .font(ReedTheme.Fonts.body(10.5))
-                    .foregroundStyle(ReedTheme.tertiaryInk)
+                .buttonStyle(.plain)
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(ReedTheme.panel.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(ReedTheme.border.opacity(0.9), lineWidth: 0.8)
-            )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 14)
+            HStack(spacing: 7) {
+                StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent)
+                Text(model.statusText)
+                    .font(ReedTheme.Fonts.label(11.5, weight: .medium))
+                    .foregroundStyle(ReedTheme.ink)
+                    .lineLimit(1)
+            }
+            Text("History stays on this Mac")
+                .font(ReedTheme.Fonts.body(10.5))
+                .foregroundStyle(ReedTheme.secondaryInk)
         }
-        .frame(width: 220)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(ReedTheme.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(ReedTheme.border.opacity(0.9))
-                .frame(width: 1)
-        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ReedTheme.panel.opacity(0.7))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(ReedTheme.border.opacity(0.85), lineWidth: 0.8)
+        )
     }
 }
 
@@ -124,23 +142,23 @@ struct SidebarButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
                 Image(systemName: section.symbolName)
-                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? ReedTheme.accent : ReedTheme.secondaryInk)
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                     .frame(width: 18)
                 Text(section.title)
-                    .font(ReedTheme.Fonts.body(13.5, weight: selected ? .semibold : .regular))
+                    .font(ReedTheme.Fonts.body(13.5, weight: selected ? .medium : .regular))
                     .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(height: 38)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected ? ReedTheme.accentWash : Color.clear)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? ReedTheme.sidebarSelection : Color.clear)
             )
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
