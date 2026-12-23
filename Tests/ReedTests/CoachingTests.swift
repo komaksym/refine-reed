@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+@testable import ReedCore
+
+@Suite("Coaching reports and Sunday schedule")
+struct CoachingTests {
+    private let calendar = fixedCalendar()
+
+    private func correction(
+        _ original: String,
+        _ suggestion: String,
+        category: MistakeCategory,
+        at timestamp: Date
+    ) -> AcceptedCorrection {
+        AcceptedCorrection(
+            id: 1,
+            timestamp: timestamp,
+            original: original,
+            suggestion: suggestion,
+            explanation: "x",
+            category: category,
+            edits: TextDiff.edits(original: original, suggestion: suggestion)
+        )
+    }
+
+    @Test("Weekly report summarizes last 7 days, recurring categories and tips")
+    func weeklyReport() {
+        let now = makeDate(2026, 12, 23, 12)
+        let corrections = [
+            correction("Wczoraj poszłem do sklepu.", "Wczoraj poszedłem do sklepu.", category: .inflection, at: makeDate(2026, 12, 21, 10)),
+            correction("Wczoraj poszłem do sklepu.", "Wczoraj poszedłem do sklepu.", category: .inflection, at: makeDate(2026, 12, 22, 10)),
+            correction("Zrób review tego", "Zrób przegląd tego", category: .loanword, at: makeDate(2026, 12, 22, 12)),
+            correction("Stare zdanie", "Stare zdanie.", category: .punctuation, at: makeDate(2026, 12, 10, 10)),
+        ]
+
+        let report = CoachingReportGenerator.generate(
+            corrections: corrections,
+            generatedAt: now,
+            trigger: .onDemand,
+            calendar: calendar
+        )
+        #expect(report.trigger == .onDemand)
+        #expect(report.totalAccepted == 3)
+        #expect(report.periodEnd == now)
+        #expect(report.periodStart == makeDate(2026, 12, 16, 12))
+        #expect(report.categoryCounts.first?.category == .inflection)
+        #expect(report.count(for: .inflection) == 2)
+        #expect(report.count(for: .loanword) == 1)
+        #expect(report.count(for: .punctuation) == 0)
+        #expect(report.recurringEdits.count == 1)
+        #expect(report.recurringEdits.first?.count == 2)
+        #expect(report.summary.contains("You accepted 3 Polish corrections"))
+        #expect(report.summary.contains("Inflection (2)"))
+        #expect(report.summary.contains("recurred 2 times"))
+        #expect(report.tips.count == 2)
+        #expect(report.tips[0].category == .inflection)
+        #expect(report.tips[0].text.contains("Match case"))
+        #expect(report.tips[0].text.contains("recurred"))
+        #expect(report.tips[1].category == .loanword)
+        #expect(report.tips[1].text.contains("Replace English"))
+    }
+
+    @Test("Empty week produces a direction-filled report")
+    func emptyReport() {
+        let now = makeDate(2026, 12, 23, 12)
+        let report = CoachingReportGenerator.generate(
+            corrections: [],
+            generatedAt: now,
+            trigger: .scheduled,
+            calendar: calendar
+        )
+        #expect(report.totalAccepted == 0)
+        #expect(report.categoryCounts.isEmpty)
+        #expect(report.recurringEdits.isEmpty)
+        #expect(report.summary.contains("No accepted corrections"))
+        #expect(report.tips.count == 1)
+        #expect(report.tips[0].text.contains("Reread"))
+    }
+
+    @Test("Sunday 19:00 local occurrence is computed before and after the boundary")
+    func sundayBoundary() {
+        // 2026-12-20 is a Sunday.
+        let saturday = makeDate(2026, 12, 19, 23, 59)
+        let sundayBefore = makeDate(2026, 12, 20, 18, 59)
+        let sundayAt = makeDate(2026, 12, 20, 19, 0)
+        let sundayAfter = makeDate(2026, 12, 20, 19, 1)
+        let wednesday = makeDate(2026, 12, 23, 12, 0)
+
+        #expect(CoachingSchedule.latestOccurrence(onOrBefore: saturday, calendar: calendar) == makeDate(2026, 12, 13, 19, 0))
+        #expect(CoachingSchedule.nextOccurrence(after: saturday, calendar: calendar) == makeDate(2026, 12, 20, 19, 0))
+
+        #expect(CoachingSchedule.latestOccurrence(onOrBefore: sundayBefore, calendar: calendar) == makeDate(2026, 12, 13, 19, 0))
+        #expect(CoachingSchedule.nextOccurrence(after: sundayBefore, calendar: calendar) == makeDate(2026, 12, 20, 19, 0))
+
+        #expect(CoachingSchedule.latestOccurrence(onOrBefore: sundayAt, calendar: calendar) == sundayAt)
+        #expect(CoachingSchedule.nextOccurrence(after: sundayAt, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
+
+        #expect(CoachingSchedule.latestOccurrence(onOrBefore: sundayAfter, calendar: calendar) == sundayAt)
+        #expect(CoachingSchedule.nextOccurrence(after: sundayAfter, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
+
+        #expect(CoachingSchedule.latestOccurrence(onOrBefore: wednesday, calendar: calendar) == sundayAt)
+        #expect(CoachingSchedule.nextOccurrence(after: wednesday, calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
+    }
+
+    @Test("Sunday schedule keeps wall-clock 19:00 across DST changes")
+    func dstChanges() {
+        let springBefore = makeDate(2026, 3, 22, 19, 0) // CET
+        let springAfter = CoachingSchedule.nextOccurrence(after: springBefore, calendar: calendar)
+        #expect(calendar.component(.hour, from: springAfter) == 19)
+        #expect(calendar.component(.day, from: springAfter) == 29)
+        #expect(Int(springAfter.timeIntervalSince(springBefore)) == 7 * 86_400 - 3_600)
+
+        let fallBefore = makeDate(2026, 10, 18, 19, 0) // CEST
+        let fallAfter = CoachingSchedule.nextOccurrence(after: fallBefore, calendar: calendar)
+        #expect(calendar.component(.hour, from: fallAfter) == 19)
+        #expect(calendar.component(.day, from: fallAfter) == 25)
+        #expect(Int(fallAfter.timeIntervalSince(fallBefore)) == 7 * 86_400 + 3_600)
+
+        #expect(CoachingSchedule.latestOccurrence(onOrBefore: fallAfter, calendar: calendar) == fallAfter)
+    }
+
+    @Test("Service generates on-demand and one scheduled report per Sunday slot")
+    func serviceScheduling() throws {
+        let store = try HistoryStore(path: ":memory:")
+        let service = CoachingService(store: store)
+        let now = makeDate(2026, 12, 23, 12)
+        try store.recordAccepted(
+            original: "Wczoraj poszłem do sklepu.",
+            suggestion: "Wczoraj poszedłem do sklepu.",
+            explanation: "x",
+            category: .inflection,
+            edits: TextDiff.edits(original: "Wczoraj poszłem do sklepu.", suggestion: "Wczoraj poszedłem do sklepu."),
+            appBundleID: "com.example.Writer",
+            at: makeDate(2026, 12, 22, 10)
+        )
+
+        let scheduled = try #require(try service.generateScheduledIfDue(now: now, calendar: calendar))
+        #expect(scheduled.trigger == .scheduled)
+        #expect(scheduled.totalAccepted == 1)
+        #expect(try service.generateScheduledIfDue(now: makeDate(2026, 12, 23, 13), calendar: calendar) == nil)
+
+        let onDemand = try service.generateNow(now: makeDate(2026, 12, 24, 9), calendar: calendar)
+        #expect(onDemand.trigger == .onDemand)
+        #expect(onDemand.totalAccepted == 1)
+        #expect(try service.generateScheduledIfDue(now: makeDate(2026, 12, 24, 10), calendar: calendar) == nil)
+
+        let nextWeek = try #require(
+            try service.generateScheduledIfDue(now: makeDate(2026, 12, 27, 19, 5), calendar: calendar)
+        )
+        #expect(nextWeek.trigger == .scheduled)
+        #expect(nextWeek.totalAccepted == 1)
+        #expect(try service.generateScheduledIfDue(now: makeDate(2026, 12, 27, 19, 6), calendar: calendar) == nil)
+
+        let reports = try service.reports()
+        #expect(reports.count == 3)
+        #expect(service.nextScheduledDate(after: makeDate(2026, 12, 23, 12), calendar: calendar) == makeDate(2026, 12, 27, 19, 0))
+    }
+}
