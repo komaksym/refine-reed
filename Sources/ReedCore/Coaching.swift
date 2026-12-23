@@ -375,7 +375,7 @@ public struct CoachingService {
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> WeeklyCoachingReport {
-        let corrections = try store.fetchCorrections(range: .allTime, now: now, calendar: calendar)
+        let corrections = try store.fetchCorrections(range: .last7Days, now: now, calendar: calendar)
         let report = CoachingReportGenerator.generate(
             corrections: corrections,
             generatedAt: now,
@@ -394,7 +394,7 @@ public struct CoachingService {
         if let last = try store.latestReportDate(trigger: .scheduled), last >= occurrence {
             return nil
         }
-        let corrections = try store.fetchCorrections(range: .allTime, now: now, calendar: calendar)
+        let corrections = try store.fetchCorrections(range: .last7Days, now: now, calendar: calendar)
         let report = CoachingReportGenerator.generate(
             corrections: corrections,
             generatedAt: now,

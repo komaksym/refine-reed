@@ -285,4 +285,43 @@ struct CoachingTests {
             service.nextScheduledDate(after: makeDate(2026, 12, 23, 12), calendar: calendar)
                 == makeDate(2026, 12, 27, 19, 0))
     }
+
+    @Test("Weekly coaching services bound corrections to the seven-day window")
+    func serviceWindowBoundary() throws {
+        let store = try HistoryStore(path: ":memory:")
+        let service = CoachingService(store: store)
+        let now = makeDate(2026, 12, 23, 12)
+        func record(_ original: String, _ suggestion: String, category: MistakeCategory, at timestamp: Date) throws {
+            try store.recordAccepted(
+                original: original,
+                suggestion: suggestion,
+                explanation: "x",
+                category: category,
+                edits: TextDiff.edits(original: original, suggestion: suggestion),
+                at: timestamp
+            )
+        }
+        try record("Stare zdanie", "Stare zdanie.", category: .punctuation, at: makeDate(2026, 12, 16, 23, 59))
+        try record("Pierwszy dzien", "Pierwszy dzień.", category: .spelling, at: makeDate(2026, 12, 17, 0, 0))
+        try record("Ostatnie zdanie", "Ostatnie zdanie.", category: .style, at: makeDate(2026, 12, 23, 12, 0))
+        try record("Przyszle zdanie", "Przyszłe zdanie.", category: .loanword, at: makeDate(2026, 12, 23, 12, 1))
+
+        let onDemand = try service.generateNow(now: now, calendar: calendar)
+        #expect(onDemand.periodStart == makeDate(2026, 12, 17, 0, 0))
+        #expect(onDemand.periodEnd == now)
+        #expect(onDemand.totalAccepted == 2)
+        #expect(onDemand.count(for: .spelling) == 1)
+        #expect(onDemand.count(for: .style) == 1)
+        #expect(onDemand.count(for: .punctuation) == 0)
+        #expect(onDemand.count(for: .loanword) == 0)
+
+        let scheduled = try #require(try service.generateScheduledIfDue(now: now, calendar: calendar))
+        #expect(scheduled.periodStart == makeDate(2026, 12, 17, 0, 0))
+        #expect(scheduled.periodEnd == now)
+        #expect(scheduled.totalAccepted == 2)
+        #expect(scheduled.count(for: .spelling) == 1)
+        #expect(scheduled.count(for: .style) == 1)
+        #expect(scheduled.count(for: .punctuation) == 0)
+        #expect(scheduled.count(for: .loanword) == 0)
+    }
 }
