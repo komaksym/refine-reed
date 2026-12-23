@@ -388,6 +388,61 @@ struct AXPrivacyReplacementTests {
         element.value = edited + " Zmiana"
         #expect(surface.boundsForChange(relative).isEmpty)
     }
+
+    @Test("Switching focus between editable fields notifies focus loss once and before reading the new field")
+    func focusChangeNotifiesFocusLost() {
+        let (watcher, workspace, ax, observation) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 5151, bundleID: "com.apple.TextEdit")
+        let first = FakeAXElement(id: "first", value: "Pierwsze zdanie.")
+        let second = FakeAXElement(id: "second", value: "Drugie zdanie.")
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = first
+        var focusLosses = 0
+        var secondValueReadsAtFocusLoss: Int?
+        watcher.onFocusLost = {
+            focusLosses += 1
+            if focusLosses == 1 {
+                secondValueReadsAtFocusLoss = second.valueReadCount
+            }
+        }
+        watcher.start()
+        #expect(focusLosses == 0)
+
+        observation.triggerFocusChanged()
+        #expect(focusLosses == 0)
+
+        ax.focusedByPID[app.pid] = second
+        observation.triggerFocusChanged()
+        #expect(focusLosses == 1)
+        #expect(secondValueReadsAtFocusLoss == 0)
+
+        observation.triggerFocusChanged()
+        #expect(focusLosses == 1)
+
+        let sensitive = FakeAXElement(
+            id: "new-password",
+            metadata: AXFieldMetadata(
+                role: "AXTextField",
+                subrole: "AXSecureTextField",
+                placeholder: nil,
+                title: nil,
+                help: nil,
+                description: nil
+            ),
+            value: "sekret"
+        )
+        ax.focusedByPID[app.pid] = sensitive
+        observation.triggerFocusChanged()
+        #expect(focusLosses == 2)
+        #expect(sensitive.valueReadCount == 0)
+
+        let terminal = AXAppIdentity(pid: 6161, bundleID: "com.apple.Terminal")
+        let terminalField = FakeAXElement(id: "terminal-field", value: "haslo")
+        ax.focusedByPID[terminal.pid] = terminalField
+        workspace.activate(terminal)
+        #expect(focusLosses == 2)
+        #expect(terminalField.valueReadCount == 0)
+    }
 }
 
 @Suite("Watcher and coordinator integration")

@@ -1,7 +1,8 @@
 import AppKit
+import Carbon
 import ReedCore
 
-public enum SuggestionKeyAction: Equatable, Sendable {
+public enum SuggestionKeyAction: Equatable, Hashable, Sendable {
     case apply
     case dismiss
     case ignore
@@ -34,99 +35,287 @@ public enum SuggestionKeyRouter {
     }
 }
 
+struct SuggestionHotKeyID: Equatable, Hashable, Sendable {
+    let signature: UInt32
+    let id: UInt32
+}
+
+struct SuggestionHotKey: Equatable, Sendable {
+    static let signature: UInt32 = 0x5246_4B54
+    static let tab = SuggestionHotKey(
+        keyCode: 48,
+        modifiers: 0,
+        id: SuggestionHotKeyID(signature: signature, id: 1)
+    )
+    static let escape = SuggestionHotKey(
+        keyCode: 53,
+        modifiers: 0,
+        id: SuggestionHotKeyID(signature: signature, id: 2)
+    )
+
+    let keyCode: UInt32
+    let modifiers: UInt32
+    let id: SuggestionHotKeyID
+}
+
 /// Scopes keyboard handling to a visible card with an actionable suggestion.
 public enum SuggestionKeyScope {
-    public static func isActive(cardVisible: Bool, phase: WatcherPhase, canApply: Bool) -> Bool {
-        guard cardVisible else { return false }
+    public static func actions(
+        cardVisible: Bool,
+        phase: WatcherPhase,
+        canApply: Bool
+    ) -> Set<SuggestionKeyAction> {
+        guard cardVisible else { return [] }
         switch phase {
         case .suggesting:
-            return true
+            return canApply ? [.apply, .dismiss] : [.dismiss]
         case .error:
-            return true
+            return [.dismiss]
         case .idle, .debouncing, .checking:
-            return false
+            return []
         }
+    }
+
+    public static func isActive(cardVisible: Bool, phase: WatcherPhase, canApply: Bool) -> Bool {
+        !actions(cardVisible: cardVisible, phase: phase, canApply: canApply).isEmpty
     }
 }
 
-/// Local event monitor scoped to an active suggestion.
-/// It installs only a suppressible local monitor while active. When local monitoring is unavailable
-/// (for example while another app owns keyboard focus), the card remains click-only.
-/// It stores nothing, inspects no characters, and only handles plain Tab/Esc.
+@MainActor
+protocol SuggestionHotKeyDriver: AnyObject {
+    func installHandler(_ handler: @escaping (SuggestionHotKeyID) -> Bool) -> Bool
+    func register(_ hotKey: SuggestionHotKey) -> AnyObject?
+    func unregister(_ token: AnyObject)
+    func removeHandler()
+}
+
+private final class CarbonHotKeyToken {
+    let reference: EventHotKeyRef
+
+    init(_ reference: EventHotKeyRef) {
+        self.reference = reference
+    }
+}
+
+private func reedSuggestionHotKeyHandler(
+    _ callRef: EventHandlerCallRef?,
+    _ event: EventRef?,
+    _ userData: UnsafeMutableRawPointer?
+) -> OSStatus {
+    guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+    var hotKeyID = EventHotKeyID()
+    let status = GetEventParameter(
+        event,
+        EventParamName(kEventParamDirectObject),
+        EventParamType(typeEventHotKeyID),
+        nil,
+        MemoryLayout<EventHotKeyID>.size,
+        nil,
+        &hotKeyID
+    )
+    guard status == noErr else { return OSStatus(eventNotHandledErr) }
+    let driver = Unmanaged<CarbonSuggestionHotKeyDriver>.fromOpaque(userData).takeUnretainedValue()
+    let id = SuggestionHotKeyID(signature: hotKeyID.signature, id: hotKeyID.id)
+    return MainActor.assumeIsolated {
+        driver.handle(id) ? noErr : OSStatus(eventNotHandledErr)
+    }
+}
+
+@MainActor
+private final class CarbonSuggestionHotKeyDriver: SuggestionHotKeyDriver {
+    private var handlerRef: EventHandlerRef?
+    private var handler: ((SuggestionHotKeyID) -> Bool)?
+
+    func installHandler(_ handler: @escaping (SuggestionHotKeyID) -> Bool) -> Bool {
+        guard handlerRef == nil else { return false }
+        self.handler = handler
+        var eventSpec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        var ref: EventHandlerRef?
+        let status = InstallEventHandler(
+            GetApplicationEventTarget(),
+            reedSuggestionHotKeyHandler,
+            1,
+            &eventSpec,
+            Unmanaged.passUnretained(self).toOpaque(),
+            &ref
+        )
+        guard status == noErr, let ref else {
+            self.handler = nil
+            return false
+        }
+        handlerRef = ref
+        return true
+    }
+
+    func register(_ hotKey: SuggestionHotKey) -> AnyObject? {
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            hotKey.keyCode,
+            hotKey.modifiers,
+            EventHotKeyID(signature: hotKey.id.signature, id: hotKey.id.id),
+            GetApplicationEventTarget(),
+            OptionBits(kEventHotKeyExclusive),
+            &ref
+        )
+        guard status == noErr, let ref else { return nil }
+        return CarbonHotKeyToken(ref)
+    }
+
+    func unregister(_ token: AnyObject) {
+        guard let token = token as? CarbonHotKeyToken else { return }
+        _ = UnregisterEventHotKey(token.reference)
+    }
+
+    func removeHandler() {
+        guard let handlerRef else { return }
+        _ = RemoveEventHandler(handlerRef)
+        self.handlerRef = nil
+        handler = nil
+    }
+
+    func handle(_ id: SuggestionHotKeyID) -> Bool {
+        handler?(id) ?? false
+    }
+}
+
+/// Registers exclusive plain Tab and Esc hotkeys only while the card is visible and actionable.
+/// Any unavailable handler or registration rolls back to clickable card controls.
 @MainActor
 public final class SuggestionKeyMonitor {
-    public typealias LocalMonitorInstaller = (@escaping (NSEvent) -> NSEvent?) -> Any?
-    public typealias LocalMonitorRemover = (Any) -> Void
+    private static let registrationOrder: [SuggestionKeyAction] = [.apply, .dismiss]
 
     private let phaseProvider: () -> WatcherPhase
     private let canApplyProvider: () -> Bool
     private let actionHandler: (SuggestionKeyAction) -> Void
-    private let installLocalMonitor: LocalMonitorInstaller
-    private let removeLocalMonitor: LocalMonitorRemover
-    private var localMonitorToken: Any?
+    private let driver: any SuggestionHotKeyDriver
+    private var tokens: [SuggestionKeyAction: AnyObject] = [:]
+    private var handlerInstalled = false
     public private(set) var isMonitoring = false
 
     public init(
         phaseProvider: @escaping () -> WatcherPhase,
         canApplyProvider: @escaping () -> Bool = { true },
-        actionHandler: @escaping (SuggestionKeyAction) -> Void,
-        installLocalMonitor: @escaping LocalMonitorInstaller = { handler in
-            NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: handler)
-        },
-        removeLocalMonitor: @escaping LocalMonitorRemover = { token in
-            NSEvent.removeMonitor(token)
-        }
+        actionHandler: @escaping (SuggestionKeyAction) -> Void
     ) {
         self.phaseProvider = phaseProvider
         self.canApplyProvider = canApplyProvider
         self.actionHandler = actionHandler
-        self.installLocalMonitor = installLocalMonitor
-        self.removeLocalMonitor = removeLocalMonitor
+        self.driver = CarbonSuggestionHotKeyDriver()
+    }
+
+    init(
+        phaseProvider: @escaping () -> WatcherPhase,
+        canApplyProvider: @escaping () -> Bool = { true },
+        actionHandler: @escaping (SuggestionKeyAction) -> Void,
+        driver: any SuggestionHotKeyDriver
+    ) {
+        self.phaseProvider = phaseProvider
+        self.canApplyProvider = canApplyProvider
+        self.actionHandler = actionHandler
+        self.driver = driver
     }
 
     public func start() {
-        guard !isMonitoring else { return }
-        guard hasActionableScope() else { return }
-        let token = installLocalMonitor { [weak self] event in
-            guard let self else { return event }
-            return self.handleLocalEvent(event)
-        }
-        guard let token else {
-            isMonitoring = false
+        let desired = desiredActions()
+        guard !desired.isEmpty else {
+            stop()
             return
         }
-        localMonitorToken = token
-        isMonitoring = true
+        if isMonitoring, Set(tokens.keys) == desired { return }
+
+        if !handlerInstalled {
+            let installed = driver.installHandler { [weak self] id in
+                self?.handleHotKey(id) ?? false
+            }
+            guard installed else {
+                stop()
+                return
+            }
+            handlerInstalled = true
+        }
+
+        for action in Set(tokens.keys).subtracting(desired) {
+            if let token = tokens.removeValue(forKey: action) {
+                driver.unregister(token)
+            }
+        }
+
+        for action in Self.registrationOrder where desired.contains(action) && tokens[action] == nil {
+            guard let hotKey = Self.hotKey(for: action), let token = driver.register(hotKey) else {
+                stop()
+                return
+            }
+            tokens[action] = token
+        }
+        isMonitoring = !tokens.isEmpty
     }
 
     public func stop() {
-        if let localMonitorToken {
-            removeLocalMonitor(localMonitorToken)
+        for action in Self.registrationOrder {
+            if let token = tokens.removeValue(forKey: action) {
+                driver.unregister(token)
+            }
         }
-        localMonitorToken = nil
+        tokens.removeAll()
+        if handlerInstalled {
+            driver.removeHandler()
+            handlerInstalled = false
+        }
         isMonitoring = false
     }
 
-    private func hasActionableScope() -> Bool {
-        switch phaseProvider() {
-        case .suggesting:
-            return true
-        case .error:
-            return true
-        case .idle, .debouncing, .checking:
-            return false
-        }
-    }
-
-    func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
-        let action = SuggestionKeyRouter.action(
-            keyCode: event.keyCode,
-            modifiers: event.modifierFlags,
+    private func desiredActions() -> Set<SuggestionKeyAction> {
+        SuggestionKeyScope.actions(
+            cardVisible: true,
             phase: phaseProvider(),
             canApply: canApplyProvider()
         )
-        guard action != .ignore else { return event }
-        actionHandler(action)
+    }
+
+    private func handleHotKey(_ id: SuggestionHotKeyID) -> Bool {
+        guard isMonitoring, let action = Self.action(for: id), tokens[action] != nil else { return false }
+        let keyCode: UInt16
+        switch action {
+        case .apply:
+            keyCode = SuggestionKeyRouter.tabKeyCode
+        case .dismiss:
+            keyCode = SuggestionKeyRouter.escapeKeyCode
+        case .ignore:
+            return false
+        }
+        let routed = SuggestionKeyRouter.action(
+            keyCode: keyCode,
+            modifiers: [],
+            phase: phaseProvider(),
+            canApply: canApplyProvider()
+        )
+        guard routed == action else {
+            start()
+            return true
+        }
+        let handler = actionHandler
+        stop()
+        handler(routed)
+        return true
+    }
+
+    private static func hotKey(for action: SuggestionKeyAction) -> SuggestionHotKey? {
+        switch action {
+        case .apply:
+            return .tab
+        case .dismiss:
+            return .escape
+        case .ignore:
+            return nil
+        }
+    }
+
+    private static func action(for id: SuggestionHotKeyID) -> SuggestionKeyAction? {
+        if id == SuggestionHotKey.tab.id { return .apply }
+        if id == SuggestionHotKey.escape.id { return .dismiss }
         return nil
     }
 }

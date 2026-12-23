@@ -23,6 +23,7 @@ let package = Package(
             dependencies: ["ReedCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("Carbon"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("ServiceManagement"),
             ]
