@@ -477,11 +477,17 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.minSize = NSSize(width: 0, height: 0)
-        textView.maxSize = NSSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textView.maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
         textView.textContainerInset = NSSize(width: 0, height: 0)
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 0, height: .greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(
+            width: 0,
+            height: CGFloat.greatestFiniteMagnitude
+        )
         textView.font = font
         textView.textColor = ReedTheme.inkNS
         textView.string = text
@@ -504,7 +510,10 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
             textView.setFrameSize(NSSize(width: width, height: max(100, textView.frame.height)))
         }
         if abs((textView.textContainer?.containerSize.width ?? 0) - width) > 0.5 {
-            textView.textContainer?.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+            textView.textContainer?.containerSize = NSSize(
+                width: width,
+                height: CGFloat.greatestFiniteMagnitude
+            )
         }
     }
 
