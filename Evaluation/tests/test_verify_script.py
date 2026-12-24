@@ -66,7 +66,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>RefineReed</string>
 <key>CFBundleIdentifier</key><string>local.refine-reed.test</string>
-<key>LSUIElement</key><true/>
+<key>LSUIElement</key><false/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 PLIST
@@ -162,6 +162,9 @@ for image in insights.png coaching.png settings.png insights-light.png card.png 
 done
 """,
             )
+            write_executable(root / "bin" / "lsappinfo", """#!/bin/bash
+echo 'type="Foreground"'
+""")
             env = os.environ.copy()
             env.update(
                 {
@@ -175,6 +178,8 @@ done
                     "FAKE_OPEN_PID_FILE": str(root / "fake-open.pid"),
                     "REED_VERIFY_OPEN_BIN": str(root / "bin" / "open"),
                     "REED_VERIFY_PGREP_BIN": str(root / "bin" / "pgrep"),
+                    "REED_VERIFY_LSAPPINFO_BIN": str(root / "bin" / "lsappinfo"),
+                    "GITHUB_ACTIONS": "false",
                 }
             )
             result = subprocess.run(
@@ -212,6 +217,7 @@ done
         self.assertIn("card-dark.png=1600x1470", summary)
         self.assertIn("card-long.png=1600x1470", summary)
         self.assertIn("launch window: pid=", summary)
+        self.assertIn("launch activation: ApplicationType=Foreground", summary)
         self.assertIn("width=800 height=735", summary)
         self.assertIn("reopen window: same_pid=", summary)
         self.assertIn("Temporary verification probe", log)

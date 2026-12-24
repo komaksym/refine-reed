@@ -131,6 +131,7 @@ public struct SettingsView: View {
                         model.saveAPIKey()
                     }
                     .buttonStyle(ReedPrimaryButtonStyle())
+                    .disabled(model.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if model.hasAPIKey {
                         Button("Remove") {
                             model.removeAPIKey()

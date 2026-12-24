@@ -101,8 +101,17 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        guard ReedAppPresentation.installsMainMenu(isProbe: probeMode) else { return }
+        NSApp.setActivationPolicy(ReedAppPresentation.activationPolicy(isProbe: probeMode))
+        ReedMainMenu.install(on: NSApp, settingsTarget: self)
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(ReedAppPresentation.activationPolicy(isProbe: probeMode))
+        if ReedAppPresentation.installsMainMenu(isProbe: probeMode), NSApp.mainMenu == nil {
+            ReedMainMenu.install(on: NSApp, settingsTarget: self)
+        }
         configureApplication()
         applyFirstRunLaunchAtLoginDefaultIfNeeded()
         startWatcher()
@@ -132,6 +141,11 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidBecomeActive(_ notification: Notification) {
         guard !probeMode else { return }
         trustMonitor?.refresh()
+    }
+
+    @objc public func showSettings(_ sender: Any?) {
+        guard !probeMode else { return }
+        showWindow(section: .settings)
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
