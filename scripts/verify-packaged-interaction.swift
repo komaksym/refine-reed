@@ -425,6 +425,14 @@ private func showsBlankKeyStatus(_ ui: SettingsUI) -> Bool {
     return hasBlankLabel && ui.texts.isDisjoint(with: savedLabels)
 }
 
+private func looksMasked(_ value: String, expectedLength: Int) -> Bool {
+    guard value.count == expectedLength else { return false }
+    return value.unicodeScalars.allSatisfy { scalar in
+        !CharacterSet.alphanumerics.contains(scalar)
+            && !CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
+}
+
 private func postMouseClick(at point: CGPoint) {
     let source = CGEventSource(stateID: .hidSystemState)
     if let move = CGEvent(
@@ -740,19 +748,23 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                 message: "CGEvent Command-V did not enable Save key in the SecureField"
             )
         }
-        let maskedCharacters: Set<Character> = ["•", "●", "·", "*"]
-        var representation = "hidden"
-        var observedLength = -1
         if pastedValue == marker {
             representation = "exact"
             observedLength = pastedValue.count
-        } else if !pastedValue.isEmpty && pastedValue.allSatisfy({ maskedCharacters.contains($0) }) {
+        } else if looksMasked(pastedValue, expectedLength: marker.count) {
             representation = "masked"
             observedLength = pastedValue.count
         } else if !pastedValue.isEmpty {
+            let hasAlphanumeric = pastedValue.unicodeScalars.contains(where: {
+                CharacterSet.alphanumerics.contains($0)
+            })
+            let hasWhitespace = pastedValue.unicodeScalars.contains(where: {
+                CharacterSet.whitespacesAndNewlines.contains($0)
+            })
             throw VerificationFailure(
                 message: "SecureField value after Command-V did not match the synthetic paste "
-                    + "(length \(pastedValue.count), expected \(marker.count))"
+                    + "(length \(pastedValue.count), expected \(marker.count), "
+                    + "alphanumeric=\(hasAlphanumeric), whitespace=\(hasWhitespace))"
             )
         } else if let characterCount = axInt(afterPasteUI.field, "AXNumberOfCharacters") {
             guard characterCount == marker.count else {

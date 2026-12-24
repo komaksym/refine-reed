@@ -67,8 +67,10 @@ class PackagedInteractionVerificationTest(unittest.TestCase):
             "showsBlankKeyStatus(initialUI)",
             "showsBlankKeyStatus(afterPasteUI)",
             "showsBlankKeyStatus(afterClearUI)",
+            "looksMasked(pastedValue, expectedLength: marker.count)",
             '"No API key saved"',
             "axTextCandidates",
+            "probeEditPasteMenuItem",
         ):
             self.assertIn(token, source)
         self.assertNotIn("REED_PASTE_PROBE_EXPECTED", source)
