@@ -15,16 +15,6 @@ private func runRefineReed() {
         exit(0)
     }
 
-    if let probeIndex = arguments.firstIndex(of: "--paste-probe") {
-        let outputPath = arguments.count > probeIndex + 1 ? arguments[probeIndex + 1] : "paste-probe.json"
-        let app = NSApplication.shared
-        app.setActivationPolicy(ReedAppPresentation.activationPolicy(isProbe: false))
-        let delegate = ReedPasteProbeDelegate(outputPath: outputPath)
-        app.delegate = delegate
-        app.run()
-        exit(0)
-    }
-
     let app = NSApplication.shared
     app.setActivationPolicy(ReedAppPresentation.activationPolicy(isProbe: false))
     let delegate = ReedAppDelegate()

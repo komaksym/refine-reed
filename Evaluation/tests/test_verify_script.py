@@ -221,6 +221,8 @@ echo 'type="Foreground"'
         self.assertIn("launch activation: ApplicationType=Foreground", summary)
         self.assertIn("width=800 height=735", summary)
         self.assertIn("reopen window: same_pid=", summary)
+        self.assertIn("reopen activation: ApplicationType=Foreground", summary)
+        self.assertIn("hosted packaged paste: NOT RUN", summary)
         self.assertIn("Temporary verification probe", log)
 
         test_runs = [line for line in invocations if line.startswith("test ")]
