@@ -26,6 +26,37 @@ public enum SuggestionUnderlineBuilder {
     }
 }
 
+public enum LaunchPresentation {
+    public static func needsSetup(accessibilityTrusted: Bool, hasAPIKey: Bool) -> Bool {
+        !accessibilityTrusted || !hasAPIKey
+    }
+
+    public static func initialSection(accessibilityTrusted: Bool, hasAPIKey: Bool) -> AppSection {
+        needsSetup(accessibilityTrusted: accessibilityTrusted, hasAPIKey: hasAPIKey) ? .settings : .insights
+    }
+
+    public static func reopenSection(
+        accessibilityTrusted: Bool,
+        hasAPIKey: Bool,
+        currentSection: AppSection
+    ) -> AppSection {
+        needsSetup(accessibilityTrusted: accessibilityTrusted, hasAPIKey: hasAPIKey)
+            ? .settings
+            : currentSection
+    }
+
+    public static func shouldPromptForAccessibility(
+        accessibilityTrusted: Bool,
+        environment: [String: String]
+    ) -> Bool {
+        !accessibilityTrusted && environment["REED_SKIP_AX_PROMPT"] != "1"
+    }
+
+    public static func shouldRegisterLoginItem(isProbe: Bool, environment: [String: String]) -> Bool {
+        !isProbe && environment["REED_SKIP_LOGIN_ITEM"] != "1"
+    }
+}
+
 @MainActor
 public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private let probeMode: Bool
@@ -75,7 +106,22 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         scheduleTimers()
         if probeMode {
             scheduleProbe()
+        } else {
+            presentLaunchWindow()
         }
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !probeMode else { return false }
+        let model = ensureModel()
+        showWindow(
+            section: LaunchPresentation.reopenSection(
+                accessibilityTrusted: AccessibilityWatcher.isAccessibilityTrusted,
+                hasAPIKey: model.hasAPIKey,
+                currentSection: model.section
+            )
+        )
+        return false
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -183,8 +229,33 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         statusController.refresh()
     }
 
+    private func presentLaunchWindow() {
+        let model = ensureModel()
+        let environment = ProcessInfo.processInfo.environment
+        let trusted = AccessibilityWatcher.isAccessibilityTrusted
+        showWindow(
+            section: LaunchPresentation.initialSection(
+                accessibilityTrusted: trusted,
+                hasAPIKey: model.hasAPIKey
+            )
+        )
+        if LaunchPresentation.shouldPromptForAccessibility(
+            accessibilityTrusted: trusted,
+            environment: environment
+        ) {
+            model.requestAccessibilityPermission()
+        }
+    }
+
     private func applyFirstRunLaunchAtLoginDefaultIfNeeded() {
-        guard !probeMode, let store = configStore else { return }
+        guard
+            !probeMode,
+            LaunchPresentation.shouldRegisterLoginItem(
+                isProbe: probeMode,
+                environment: ProcessInfo.processInfo.environment
+            ),
+            let store = configStore
+        else { return }
         let enroller = LaunchAtLoginFirstRunEnroller(
             configStore: store,
             controller: SystemLaunchAtLoginController()

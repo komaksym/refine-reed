@@ -41,7 +41,7 @@ say "pwd: $(pwd)"
 say "commit: $(git rev-parse HEAD)"
 say "branch: $(git branch --show-current)"
 
-section "1/7 Lint"
+section "1/8 Lint"
 if ! scripts/lint.sh > "$ART/lint.log" 2>&1; then
     cat "$ART/lint.log" | tee -a "$LOG"
     record "lint: FAILED"
@@ -50,7 +50,7 @@ fi
 cat "$ART/lint.log" >> "$LOG"
 record "lint: passed (swift-format, policy, privacy, no Xcode project, script syntax)"
 
-section "2/7 Typecheck and build"
+section "2/8 Typecheck and build"
 if ! swift build --build-tests "${TEST_FLAGS[@]}" > "$ART/typecheck.log" 2>&1; then
     cat "$ART/typecheck.log" | tee -a "$LOG"
     record "typecheck: FAILED"
@@ -59,7 +59,7 @@ fi
 cat "$ART/typecheck.log" >> "$LOG"
 record "typecheck: passed (swift build --build-tests, warnings as errors)"
 
-section "3/7 Swift tests (all compiled suites)"
+section "3/8 Swift tests (all compiled suites)"
 TESTS_LOG="$ART/tests.log"
 if ! swift test --skip-build > "$TESTS_LOG" 2>&1; then
     cat "$TESTS_LOG" | tee -a "$LOG"
@@ -89,14 +89,14 @@ check_suite_passed() {
     record "$label: $evidence"
 }
 
-section "4/7 Mock HTTP OpenRouter contract"
+section "4/8 Mock HTTP OpenRouter contract"
 check_suite_passed "mock HTTP" "OpenRouter over mock HTTP"
 
-section "5/7 Native NSTextView end-to-end"
+section "5/8 Native NSTextView end-to-end"
 check_suite_passed "native NSTextView E2E" "NSTextView native E2E"
 record "external AX: NOT RUN in verify.sh (run scripts/verify-ax.sh on a pre-trusted macOS host)"
 
-section "6/7 Package and snapshots"
+section "6/8 Package and snapshots"
 if ! scripts/package.sh > "$ART/package.log" 2>&1; then
     cat "$ART/package.log" | tee -a "$LOG"
     record "package: FAILED"
@@ -140,7 +140,158 @@ for image in insights.png coaching.png settings.png insights-light.png card.png 
 done
 record "snapshots:$SNAPSHOT_NOTES"
 
-section "7/7 Idle memory evidence"
+section "7/8 LaunchServices window check"
+LAUNCH_DIR="$ART/launch-window"
+LAUNCH_HOME="$LAUNCH_DIR/home"
+LAUNCH_TMP="$LAUNCH_DIR/tmp"
+LAUNCH_STDOUT="$LAUNCH_DIR/app.stdout.log"
+LAUNCH_STDERR="$LAUNCH_DIR/app.stderr.log"
+OPEN_BIN="${REED_VERIFY_OPEN_BIN:-/usr/bin/open}"
+PGREP_BIN="${REED_VERIFY_PGREP_BIN:-/usr/bin/pgrep}"
+WINDOW_PROBE="$ROOT/scripts/window-probe.py"
+LAUNCH_PID=""
+require_file "$WINDOW_PROBE"
+PRE_PIDS="$("$PGREP_BIN" -x RefineReed 2>/dev/null || true)"
+rm -rf "$LAUNCH_DIR"
+mkdir -p "$LAUNCH_HOME" "$LAUNCH_TMP"
+
+new_refine_pids() {
+    local pids
+    local pid
+    pids="$("$PGREP_BIN" -x RefineReed 2>/dev/null || true)"
+    if [ -z "$pids" ]; then
+        return 0
+    fi
+    while IFS= read -r pid; do
+        if [ -z "$pid" ]; then
+            continue
+        fi
+        case " ${PRE_PIDS:-} " in
+            *" $pid "*) continue ;;
+        esac
+        printf '%s\n' "$pid"
+    done <<< "$pids"
+}
+
+cleanup_launch() {
+    local pid
+    local pids
+    local extra
+    local alive
+    pids="${LAUNCH_PID:-}"
+    extra="$(new_refine_pids 2>/dev/null || true)"
+    if [ -n "$extra" ]; then
+        pids="$(printf '%s\n%s\n' "$pids" "$extra" | sed '/^$/d' | sort -u)"
+    fi
+    if [ -z "$pids" ]; then
+        return 0
+    fi
+    while IFS= read -r pid; do
+        if [ -n "$pid" ]; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done <<< "$pids"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        alive=0
+        while IFS= read -r pid; do
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                alive=1
+            fi
+        done <<< "$pids"
+        if [ "$alive" -eq 0 ]; then
+            break
+        fi
+        sleep 0.1
+    done
+    while IFS= read -r pid; do
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill -9 "$pid" 2>/dev/null || true
+        fi
+    done <<< "$pids"
+}
+trap cleanup_launch EXIT
+
+if ! HOME="$LAUNCH_HOME" CFFIXED_USER_HOME="$LAUNCH_HOME" TMPDIR="$LAUNCH_TMP" \
+    REED_SKIP_AX_PROMPT=1 REED_SKIP_LOGIN_ITEM=1 \
+    "$OPEN_BIN" -n \
+    --env "HOME=$LAUNCH_HOME" \
+    --env "CFFIXED_USER_HOME=$LAUNCH_HOME" \
+    --env "TMPDIR=$LAUNCH_TMP" \
+    --env "REED_SKIP_AX_PROMPT=1" \
+    --env "REED_SKIP_LOGIN_ITEM=1" \
+    --stdout "$LAUNCH_STDOUT" \
+    --stderr "$LAUNCH_STDERR" \
+    "$APP" > "$LAUNCH_DIR/open-launch.log" 2>&1; then
+    cat "$LAUNCH_DIR/open-launch.log" | tee -a "$LOG"
+    record "launch window: FAILED (LaunchServices open -n failed)"
+    exit 1
+fi
+cat "$LAUNCH_DIR/open-launch.log" >> "$LOG"
+
+for ((attempt = 0; attempt < 50; attempt++)); do
+    LAUNCH_PID="$(new_refine_pids | sed -n '1p')"
+    if [ -n "$LAUNCH_PID" ]; then
+        break
+    fi
+    sleep 0.1
+done
+if [ -z "$LAUNCH_PID" ]; then
+    cat "$LAUNCH_STDOUT" "$LAUNCH_STDERR" >> "$LOG" 2>/dev/null || true
+    record "launch window: FAILED (no new RefineReed process within 5 seconds)"
+    exit 1
+fi
+
+LAUNCH_WINDOW=""
+for ((attempt = 0; attempt < 50; attempt++)); do
+    if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+        break
+    fi
+    if LAUNCH_WINDOW="$(python3 "$WINDOW_PROBE" "$LAUNCH_PID" --min-width 700 --min-height 500 2>> "$LAUNCH_DIR/window-probe.log")"; then
+        break
+    fi
+    LAUNCH_WINDOW=""
+    sleep 0.1
+done
+if [ -z "$LAUNCH_WINDOW" ]; then
+    cat "$LAUNCH_STDOUT" "$LAUNCH_STDERR" "$LAUNCH_DIR/window-probe.log" >> "$LOG" 2>/dev/null || true
+    record "launch window: FAILED (pid $LAUNCH_PID had no on-screen layer-0 window >= 700x500 within 5 seconds)"
+    exit 1
+fi
+record "launch window: $LAUNCH_WINDOW"
+
+if ! "$OPEN_BIN" "$APP" > "$LAUNCH_DIR/open-reopen.log" 2>&1; then
+    cat "$LAUNCH_DIR/open-reopen.log" | tee -a "$LOG"
+    record "reopen window: FAILED (LaunchServices open failed)"
+    exit 1
+fi
+cat "$LAUNCH_DIR/open-reopen.log" >> "$LOG"
+
+REOPEN_WINDOW=""
+for ((attempt = 0; attempt < 50; attempt++)); do
+    if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+        break
+    fi
+    if REOPEN_WINDOW="$(python3 "$WINDOW_PROBE" "$LAUNCH_PID" --min-width 700 --min-height 500 2>> "$LAUNCH_DIR/window-probe.log")"; then
+        break
+    fi
+    REOPEN_WINDOW=""
+    sleep 0.1
+done
+REOPEN_NEW_PIDS="$(new_refine_pids | tr '\n' ' ' | sed 's/ $//')"
+REOPEN_ALIVE="false"
+if kill -0 "$LAUNCH_PID" 2>/dev/null; then
+    REOPEN_ALIVE="true"
+fi
+if [ -z "$REOPEN_WINDOW" ] || [ "$REOPEN_ALIVE" != "true" ] || [ "$REOPEN_NEW_PIDS" != "$LAUNCH_PID" ]; then
+    cat "$LAUNCH_STDOUT" "$LAUNCH_STDERR" "$LAUNCH_DIR/window-probe.log" >> "$LOG" 2>/dev/null || true
+    record "reopen window: FAILED (same_pid=$LAUNCH_PID alive=$REOPEN_ALIVE new_pids='$REOPEN_NEW_PIDS' window='$REOPEN_WINDOW')"
+    exit 1
+fi
+record "reopen window: same_pid=$LAUNCH_PID alive=true $REOPEN_WINDOW"
+cleanup_launch
+trap - EXIT
+
+section "8/8 Idle memory evidence"
 IDLE_HOME="$ART/idle-isolation/home"
 IDLE_TMP="$ART/idle-isolation/tmp"
 rm -rf "$ART/idle-isolation"

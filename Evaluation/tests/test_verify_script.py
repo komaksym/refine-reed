@@ -17,7 +17,14 @@ def write_executable(path, body):
 
 
 class VerifyScriptTest(unittest.TestCase):
-    def run_verify(self, test_output, test_status=0, skip_snapshot=None):
+    def run_verify(
+        self,
+        test_output,
+        test_status=0,
+        skip_snapshot=None,
+        window_probe_fail=None,
+        open_fail=None,
+    ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "scripts").mkdir()
@@ -25,7 +32,21 @@ class VerifyScriptTest(unittest.TestCase):
             verify_copy = root / "scripts" / "verify.sh"
             verify_copy.write_text(VERIFY_SH.read_text(encoding="utf-8"), encoding="utf-8")
             verify_copy.chmod(0o755)
+            write_executable(
+                root / "scripts" / "window-probe.py",
+                """#!/usr/bin/env python3
+import os
+import sys
 
+pid = sys.argv[1]
+if os.environ.get("FAKE_WINDOW_PROBE_FAIL"):
+    print("no on-screen layer-0 window for pid " + pid, file=sys.stderr)
+    sys.exit(1)
+print(
+    f"pid={pid} layer=0 on_screen=true window_id=42 x=560 y=172 width=800 height=735"
+)
+""",
+            )
             write_executable(root / "scripts" / "lint.sh", "#!/usr/bin/env bash\nexit 0\n")
             write_executable(
                 root / "scripts" / "package.sh",
@@ -92,6 +113,41 @@ fi
 printf '  pixelWidth: 1600\\n  pixelHeight: 1470\\n'
 """,
             )
+            write_executable(
+                root / "bin" / "open",
+                """#!/usr/bin/env bash
+set -euo pipefail
+mode="${FAKE_OPEN_FAIL:-}"
+if [ "${1:-}" = "-n" ]; then
+    if [ "$mode" = "launch" ]; then
+        echo "fake open launch failed" >&2
+        exit 1
+    fi
+    /bin/sleep 30 &
+    printf '%s\\n' "$!" > "$FAKE_OPEN_PID_FILE"
+else
+    if [ "$mode" = "reopen" ]; then
+        echo "fake open reopen failed" >&2
+        exit 1
+    fi
+fi
+exit 0
+""",
+            )
+            write_executable(
+                root / "bin" / "pgrep",
+                """#!/usr/bin/env bash
+set -euo pipefail
+if [ -s "$FAKE_OPEN_PID_FILE" ]; then
+    pid="$(cat "$FAKE_OPEN_PID_FILE")"
+    if kill -0 "$pid" 2>/dev/null; then
+        printf '%s\\n' "$pid"
+        exit 0
+    fi
+fi
+exit 1
+""",
+            )
 
             snapshots = root / ".build" / "release" / "ReedSnapshots"
             snapshots.parent.mkdir(parents=True)
@@ -114,6 +170,11 @@ done
                     "FAKE_TEST_OUTPUT": str(fixture),
                     "FAKE_TEST_STATUS": str(test_status),
                     "FAKE_SKIP_SNAPSHOT": skip_snapshot or "",
+                    "FAKE_WINDOW_PROBE_FAIL": window_probe_fail or "",
+                    "FAKE_OPEN_FAIL": open_fail or "",
+                    "FAKE_OPEN_PID_FILE": str(root / "fake-open.pid"),
+                    "REED_VERIFY_OPEN_BIN": str(root / "bin" / "open"),
+                    "REED_VERIFY_PGREP_BIN": str(root / "bin" / "pgrep"),
                 }
             )
             result = subprocess.run(
@@ -150,6 +211,9 @@ done
         )
         self.assertIn("card-dark.png=1600x1470", summary)
         self.assertIn("card-long.png=1600x1470", summary)
+        self.assertIn("launch window: pid=", summary)
+        self.assertIn("width=800 height=735", summary)
+        self.assertIn("reopen window: same_pid=", summary)
         self.assertIn("Temporary verification probe", log)
 
         test_runs = [line for line in invocations if line.startswith("test ")]
@@ -225,6 +289,31 @@ done
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MISSING expected artifact:", log)
         self.assertIn("card-long.png", log)
+
+    def test_missing_launch_window_fails_verification(self):
+        output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
+        result, summary, log, _ = self.run_verify(output, window_probe_fail="1")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("launch window: FAILED (pid", summary)
+        self.assertIn("no on-screen layer-0 window >= 700x500", summary)
+        self.assertIn("no on-screen layer-0 window for pid", log)
+
+    def test_launch_open_failure_fails_verification(self):
+        output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
+        result, summary, log, _ = self.run_verify(output, open_fail="launch")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("launch window: FAILED (LaunchServices open -n failed)", summary)
+        self.assertIn("fake open launch failed", log)
+
+    def test_reopen_failure_fails_verification(self):
+        output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
+        result, summary, log, _ = self.run_verify(output, open_fail="reopen")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reopen window: FAILED (LaunchServices open failed)", summary)
+        self.assertIn("fake open reopen failed", log)
 
 
 if __name__ == "__main__":
