@@ -181,6 +181,8 @@ public struct ReedSearchField: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .foregroundStyle(ReedTheme.ink)
+                .accessibilityLabel(placeholder)
+                .accessibilityIdentifier("insights.searchField")
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -191,6 +193,7 @@ public struct ReedSearchField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("insights.clearSearchButton")
             }
         }
         .padding(.horizontal, 10)

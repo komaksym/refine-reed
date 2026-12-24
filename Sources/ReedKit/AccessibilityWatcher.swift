@@ -82,7 +82,7 @@ final class SystemWorkspaceBridge: AXWorkspaceBridge {
     private var observer: NSObjectProtocol?
 
     var isAccessibilityTrusted: Bool {
-        AXIsProcessTrusted()
+        AccessibilityWatcher.isAccessibilityTrusted
     }
 
     func frontmostApplication() -> AXAppIdentity? {
@@ -406,7 +406,12 @@ public final class AccessibilityWatcher {
     }
 
     public static var isAccessibilityTrusted: Bool {
-        AXIsProcessTrusted()
+        guard
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: ProcessInfo.processInfo.environment
+            )
+        else { return false }
+        return AXIsProcessTrusted()
     }
 
     public func start() {

@@ -40,6 +40,15 @@ public final class ReedWindowController: NSWindowController, NSWindowDelegate {
 
     public func show(section: AppSection) {
         model.openSection(section)
+        presentWindow()
+    }
+
+    func showInitial(section: AppSection) {
+        model.resetNavigation(to: section)
+        presentWindow()
+    }
+
+    private func presentWindow() {
         guard let window else { return }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

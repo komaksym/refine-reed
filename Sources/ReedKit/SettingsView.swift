@@ -67,17 +67,20 @@ public struct SettingsView: View {
                         .frame(height: 32)
                         .reedInputWell(cornerRadius: 7)
                         .accessibilityLabel("OpenRouter API key")
+                        .accessibilityIdentifier("settings.apiKeyField")
                         .onSubmit { model.saveAPIKey() }
                     Button(model.hasAPIKey ? "Replace key" : "Save key") {
                         model.saveAPIKey()
                     }
                     .buttonStyle(ReedPrimaryButtonStyle())
                     .disabled(model.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("settings.saveKeyButton")
                     if model.hasAPIKey {
                         Button("Remove") {
                             model.removeAPIKey()
                         }
                         .buttonStyle(ReedDestructiveButtonStyle())
+                        .accessibilityIdentifier("settings.removeKeyButton")
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -87,6 +90,7 @@ public struct SettingsView: View {
                             .font(ReedTheme.Fonts.helper)
                             .foregroundStyle(model.keyMessageIsError ? ReedTheme.removed : ReedTheme.accent)
                             .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("settings.keyMessage")
                     }
                     Spacer(minLength: 0)
                 }
@@ -122,6 +126,7 @@ public struct SettingsView: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.hasAPIKey ? "API key saved in Keychain" : "No API key saved")
+        .accessibilityIdentifier("settings.keyStatusBadge")
     }
 
     private var permissionPanel: some View {
@@ -137,6 +142,7 @@ public struct SettingsView: View {
                         Text(permission.title)
                             .font(ReedTheme.Fonts.rowTitleMedium)
                             .foregroundStyle(ReedTheme.ink)
+                            .accessibilityIdentifier("settings.accessibilityTitle")
                         Text(permission.detail)
                             .font(ReedTheme.Fonts.helper)
                             .foregroundStyle(ReedTheme.secondaryInk)
@@ -151,17 +157,20 @@ public struct SettingsView: View {
                                 model.requestAccessibilityPermission()
                             }
                             .buttonStyle(ReedPrimaryButtonStyle())
+                            .accessibilityIdentifier("settings.requestAccessButton")
                         }
                         if permission.showsSystemSettingsAction {
                             Button("System Settings") {
                                 model.openAccessibilitySettings()
                             }
                             .buttonStyle(ReedSecondaryButtonStyle())
+                            .accessibilityIdentifier("settings.systemSettingsButton")
                         }
                         Button("Re-check") {
-                            model.refreshAccessibilityStatus()
+                            model.recheckAccessibilityStatus()
                         }
                         .buttonStyle(ReedSecondaryButtonStyle())
+                        .accessibilityIdentifier("settings.recheckAccessibilityButton")
                         Spacer(minLength: 0)
                     }
                     if let recoveryHint = permission.recoveryHint {
@@ -170,7 +179,16 @@ public struct SettingsView: View {
                             .foregroundStyle(ReedTheme.secondaryInk)
                             .lineSpacing(1.5)
                             .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("settings.recoveryHint")
                     }
+                }
+                if let feedback = model.accessibilityCheckFeedback {
+                    Text(feedback)
+                        .font(ReedTheme.Fonts.helper)
+                        .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.ink)
+                        .lineSpacing(1.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.accessibilityFeedback")
                 }
             }
             .padding(.horizontal, 16)
@@ -198,6 +216,7 @@ public struct SettingsView: View {
                 .frame(height: 32)
                 .reedInputWell(cornerRadius: 7)
                 .accessibilityLabel("OpenRouter model ID")
+                .accessibilityIdentifier("settings.modelIDField")
                 if model.config.normalizedModelID.isEmpty {
                     Text("Model ID cannot be empty. Checks fail locally until you enter one.")
                         .font(ReedTheme.Fonts.helper)
@@ -230,7 +249,8 @@ public struct SettingsView: View {
                             set: { model.updatePromptOverride($0) }
                         ),
                         font: .systemFont(ofSize: 13.5),
-                        accessibilityLabel: "Prompt override"
+                        accessibilityLabel: "Prompt override",
+                        accessibilityIdentifier: "settings.promptOverrideEditor"
                     )
                     .padding(9)
                     .frame(minHeight: 96, maxHeight: 140)
@@ -248,6 +268,7 @@ public struct SettingsView: View {
                     Text(promptStatusLabel)
                         .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
+                        .accessibilityIdentifier("settings.promptStatus")
                     Spacer(minLength: 8)
                     Button("Reset to built-in") {
                         model.resetPromptOverride()
@@ -255,6 +276,14 @@ public struct SettingsView: View {
                     .buttonStyle(ReedSecondaryButtonStyle())
                     .disabled(model.config.promptOverride.isEmpty)
                     .opacity(model.config.promptOverride.isEmpty ? 0.45 : 1)
+                    .accessibilityIdentifier("settings.resetPromptButton")
+                }
+                if let message = model.promptOverrideMessage {
+                    Text(message)
+                        .font(ReedTheme.Fonts.helper)
+                        .foregroundStyle(ReedTheme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.promptFeedback")
                 }
             }
             .padding(.horizontal, 16)
@@ -288,12 +317,14 @@ public struct SettingsView: View {
                     .toggleStyle(.switch)
                     .tint(ReedTheme.accent)
                     .accessibilityLabel("Open Refine Reed at login")
+                    .accessibilityIdentifier("settings.launchAtLoginToggle")
                 }
                 if let message = model.launchAtLoginMessage {
                     Text(message)
                         .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(model.launchAtLoginMessageIsError ? ReedTheme.butter : ReedTheme.accent)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.launchAtLoginMessage")
                 }
             }
             .padding(.horizontal, 16)
@@ -317,7 +348,8 @@ public struct SettingsView: View {
                             set: { model.updateExcludedBundleIDs(text: $0) }
                         ),
                         font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-                        accessibilityLabel: "Excluded app bundle identifiers"
+                        accessibilityLabel: "Excluded app bundle identifiers",
+                        accessibilityIdentifier: "settings.exclusionEditor"
                     )
                     .padding(9)
                     .frame(minHeight: 100, maxHeight: 170)
@@ -335,11 +367,20 @@ public struct SettingsView: View {
                     Text("\(model.config.excludedBundleIDs.count) entries")
                         .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
+                        .accessibilityIdentifier("settings.exclusionCount")
                     Spacer()
                     Button("Reset defaults") {
                         model.resetExcludedBundleIDs()
                     }
                     .buttonStyle(ReedSecondaryButtonStyle())
+                    .accessibilityIdentifier("settings.resetExclusionsButton")
+                }
+                if let message = model.exclusionMessage {
+                    Text(message)
+                        .font(ReedTheme.Fonts.helper)
+                        .foregroundStyle(ReedTheme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.exclusionFeedback")
                 }
             }
             .padding(.horizontal, 16)
@@ -397,6 +438,7 @@ public struct SettingsView: View {
                         localState.showDeleteConfirmation = true
                     }
                     .buttonStyle(ReedDestructiveButtonStyle())
+                    .accessibilityIdentifier("settings.deleteHistoryButton")
                 }
                 .padding(.vertical, 10)
                 if let message = model.historyMessage {
@@ -404,6 +446,7 @@ public struct SettingsView: View {
                         .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .padding(.bottom, 4)
+                        .accessibilityIdentifier("settings.historyMessage")
                 }
             }
             .padding(.horizontal, 16)
@@ -417,7 +460,9 @@ public struct SettingsView: View {
             Button("Delete history and reports", role: .destructive) {
                 model.clearHistory()
             }
+            .accessibilityIdentifier("settings.confirmDeleteHistoryButton")
             Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("settings.cancelDeleteHistoryButton")
         } message: {
             Text(
                 "Accepted corrections and coaching reports will be removed from this Mac. Settings and API key stay."
@@ -451,6 +496,7 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
     @Binding var text: String
     let font: NSFont
     let accessibilityLabel: String
+    let accessibilityIdentifier: String?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -492,6 +538,7 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
         textView.textColor = ReedTheme.inkNS
         textView.string = text
         textView.setAccessibilityLabel(accessibilityLabel)
+        textView.setAccessibilityIdentifier(accessibilityIdentifier)
         scrollView.documentView = textView
         return scrollView
     }
@@ -505,6 +552,7 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
         textView.font = font
         textView.textColor = ReedTheme.inkNS
         textView.setAccessibilityLabel(accessibilityLabel)
+        textView.setAccessibilityIdentifier(accessibilityIdentifier)
         let width = max(1, scrollView.contentSize.width)
         if abs(textView.frame.width - width) > 0.5 {
             textView.setFrameSize(NSSize(width: width, height: max(100, textView.frame.height)))

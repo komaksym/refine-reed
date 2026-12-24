@@ -40,6 +40,10 @@ class InstalledAppWorkflowTest(unittest.TestCase):
             'bash scripts/verify-installed.sh "downloaded-artifact/dist/Refine Reed.zip"',
             job,
         )
+        self.assertIn(
+            'python3 scripts/verify-packaged-interaction.py --app "installed-verification/Refine Reed.app"',
+            job,
+        )
         self.assertNotIn("scripts/package.sh", job)
         self.assertNotIn("swift ", job)
         self.assertNotIn("secrets.", job)

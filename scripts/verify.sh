@@ -329,7 +329,7 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-h
         record "hosted packaged paste: FAILED"
         exit 1
     fi
-    cat "$PACKAGED_INTERACTION_LOG" >> "$LOG"
+    cat "$PACKAGED_INTERACTION_LOG" | tee -a "$LOG"
     record "hosted packaged paste: $(grep -E '^interaction: ' "$PACKAGED_INTERACTION_LOG" | tail -1 | sed 's/^interaction: //')"
 else
     record "hosted packaged paste: NOT RUN (requires ephemeral hosted VM; local clipboard untouched)"

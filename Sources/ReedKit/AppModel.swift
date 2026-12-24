@@ -74,9 +74,14 @@ public final class AppModel: ObservableObject {
     @Published public var launchAtLoginMessage: String?
     @Published public var launchAtLoginMessageIsError: Bool = false
     @Published public var accessibilityTrusted: Bool = false
+    @Published public var accessibilityCheckFeedback: String?
     @Published public var watcherPhase: WatcherPhase = .idle
     @Published public var now: Date
     @Published public var historyMessage: String?
+    @Published public var promptOverrideMessage: String?
+    @Published public var exclusionMessage: String?
+    @Published public private(set) var backStack: [AppSection] = []
+    @Published public private(set) var forwardStack: [AppSection] = []
 
     public init(
         historyStore: HistoryStore,
@@ -193,11 +198,56 @@ public final class AppModel: ObservableObject {
         watcherPhase = phase
     }
 
+    public var canGoBack: Bool { !backStack.isEmpty }
+
+    public var canGoForward: Bool { !forwardStack.isEmpty }
+
     public func openSection(_ section: AppSection) {
-        if self.section == .settings && section != .settings {
+        navigate(to: section, recordingHistory: true)
+    }
+
+    @discardableResult
+    public func goBack() -> Bool {
+        guard let previous = backStack.popLast() else { return false }
+        forwardStack.append(section)
+        applySection(previous)
+        return true
+    }
+
+    @discardableResult
+    public func goForward() -> Bool {
+        guard let next = forwardStack.popLast() else { return false }
+        backStack.append(section)
+        applySection(next)
+        return true
+    }
+
+    func resetNavigation(to section: AppSection) {
+        backStack.removeAll()
+        forwardStack.removeAll()
+        applySection(section)
+    }
+
+    private func navigate(to newSection: AppSection, recordingHistory: Bool) {
+        guard newSection != section else {
+            refreshCurrentSection()
+            return
+        }
+        if recordingHistory {
+            backStack.append(section)
+            if backStack.count > 50 {
+                backStack.removeFirst(backStack.count - 50)
+            }
+            forwardStack.removeAll()
+        }
+        applySection(newSection)
+    }
+
+    private func applySection(_ newSection: AppSection) {
+        if section == .settings && newSection != .settings {
             apiKeyDraft = ""
         }
-        self.section = section
+        section = newSection
         refreshCurrentSection()
     }
 
@@ -313,12 +363,14 @@ public final class AppModel: ObservableObject {
 
     public func updatePromptOverride(_ value: String) {
         config.promptOverride = value
+        promptOverrideMessage = nil
         persistConfig()
     }
 
     public func resetPromptOverride() {
         config.promptOverride = ""
         persistConfig()
+        promptOverrideMessage = "Custom prompt cleared. Using the built-in prompt."
     }
 
     public func updateExcludedBundleIDs(text: String) {
@@ -328,6 +380,7 @@ public final class AppModel: ObservableObject {
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
+        exclusionMessage = nil
         config.excludedBundleIDs = items
         persistConfig()
     }
@@ -335,6 +388,7 @@ public final class AppModel: ObservableObject {
     public func resetExcludedBundleIDs() {
         config.excludedBundleIDs = ExclusionPolicy.defaultExcludedBundleIDs
         persistConfig()
+        exclusionMessage = "Default exclusions restored."
     }
 
     public func excludedBundleIDsText() -> String {
@@ -429,8 +483,38 @@ public final class AppModel: ObservableObject {
         applyAccessibilityStatus(accessibilityProvider())
     }
 
+    public func recheckAccessibilityStatus() {
+        let trusted = accessibilityProvider()
+        applyAccessibilityStatus(trusted)
+        if trusted {
+            accessibilityCheckFeedback = "Accessibility granted."
+        } else {
+            let checkedAt = accessibilityCheckTimeLabel()
+            accessibilityCheckFeedback =
+                "Still not granted by macOS (checked \(checkedAt)). Quit and reopen Refine Reed, "
+                + "or run: tccutil reset Accessibility com.refinereed.app"
+        }
+    }
+
     func applyAccessibilityStatus(_ newValue: Bool) {
+        let wasTrusted = accessibilityTrusted
         if newValue != accessibilityTrusted { accessibilityTrusted = newValue }
+        if newValue {
+            if accessibilityCheckFeedback != nil, accessibilityCheckFeedback != "Accessibility granted." {
+                accessibilityCheckFeedback = "Accessibility granted."
+            }
+        } else if wasTrusted {
+            accessibilityCheckFeedback = nil
+        }
+    }
+
+    private func accessibilityCheckTimeLabel() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: nowProvider())
     }
 
     public func requestAccessibilityPermission() {

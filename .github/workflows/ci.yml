@@ -170,3 +170,9 @@ jobs:
             exit 1
           fi
           bash scripts/verify-installed.sh "downloaded-artifact/dist/Refine Reed.zip"
+
+      - name: Verify installed app all-buttons and states
+        run: |
+          mkdir -p installed-verification
+          /usr/bin/ditto -x -k "downloaded-artifact/dist/Refine Reed.zip" installed-verification
+          python3 scripts/verify-packaged-interaction.py --app "installed-verification/Refine Reed.app"

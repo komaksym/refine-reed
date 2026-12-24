@@ -77,4 +77,52 @@ struct LaunchPresentationTests {
             )
         )
     }
+
+    @Test("Packaged verifier can force untrusted state only in hosted CI")
+    func forcedUntrustedTestGate() {
+        let hosted = [
+            "REED_FORCE_UNTRUSTED_FOR_TEST": "1",
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "github-hosted",
+        ]
+        #expect(LaunchPresentation.isForcedUntrustedForTest(environment: hosted))
+        #expect(
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: ["REED_FORCE_UNTRUSTED_FOR_TEST": "1"]
+            )
+        )
+        #expect(
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: ["REED_FORCE_UNTRUSTED_FOR_TEST": "1", "GITHUB_ACTIONS": "true"]
+            )
+        )
+        #expect(
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: ["REED_FORCE_UNTRUSTED_FOR_TEST": "1", "RUNNER_ENVIRONMENT": "github-hosted"]
+            )
+        )
+        #expect(
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: ["GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"]
+            )
+        )
+        #expect(
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: [
+                    "REED_FORCE_UNTRUSTED_FOR_TEST": "0",
+                    "GITHUB_ACTIONS": "true",
+                    "RUNNER_ENVIRONMENT": "github-hosted",
+                ]
+            )
+        )
+        #expect(
+            !LaunchPresentation.isForcedUntrustedForTest(
+                environment: [
+                    "REED_FORCE_UNTRUSTED_FOR_TEST": "1",
+                    "GITHUB_ACTIONS": "true",
+                    "RUNNER_ENVIRONMENT": "self-hosted",
+                ]
+            )
+        )
+    }
 }

@@ -1,8 +1,13 @@
 // Hosted-only external macOS Accessibility + CGEvent verification of the
-// packaged Refine Reed app. The verifier launches the packaged app, drives the
-// real Settings SwiftUI SecureField with CGEvent Command-V, proves the Save key
-// button becomes enabled and disabled again after Command-A + Delete, and never
-// presses Return, clicks Save, or prints the synthetic paste text.
+// packaged Refine Reed app. The verifier launches the packaged app in a hosted
+// CI forced-untrusted state, drives the real Settings SecureField with CGEvent
+// Command-V, proves Save key becomes enabled and disabled again after
+// Command-A + Delete, clicks Re-check and checks visible timestamped feedback,
+// edits and resets the prompt override, exercises every Insights range and
+// search clear, generates coaching reports, selects archive rows, drives
+// titlebar Back/Forward history, and opens then cancels the delete-history
+// dialog. It never presses Return, clicks Save, or prints the synthetic paste
+// text.
 
 import ApplicationServices
 import CoreGraphics
@@ -517,6 +522,567 @@ private func focusSecureField(_ app: AXUIElement, ui: SettingsUI) -> String {
     return "not_focused"
 }
 
+private func axIdentifier(_ element: AXUIElement) -> String {
+    axString(element, "AXIdentifier") ?? ""
+}
+
+private func findElement(
+    in app: AXUIElement,
+    identifier: String? = nil,
+    role: String? = nil,
+    label: String? = nil
+) -> AXUIElement? {
+    var found: AXUIElement?
+    for window in axWindows(app) {
+        walkAX(window) { element, elementRole in
+            guard found == nil else { return }
+            if let role, elementRole != role { return }
+            if let identifier, axIdentifier(element) != identifier { return }
+            if let label, axLabel(element) != label { return }
+            found = element
+        }
+        if found != nil { break }
+    }
+    return found
+}
+
+private func waitForElement(
+    in app: AXUIElement,
+    identifier: String,
+    role: String? = nil,
+    timeout: TimeInterval = 5
+) -> AXUIElement? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if let element = findElement(in: app, identifier: identifier, role: role) {
+            return element
+        }
+        if Date() >= deadline { return nil }
+        usleep(100_000)
+    }
+}
+
+private func textByID(in app: AXUIElement, identifier: String) -> String? {
+    for window in axWindows(app) {
+        var values: [String] = []
+        walkAX(window) { element, _ in
+            guard axIdentifier(element) == identifier else { return }
+            for attribute in ["AXValue", "AXTitle", "AXDescription"] {
+                if let value = axString(element, attribute), !value.isEmpty {
+                    values.append(value)
+                    return
+                }
+            }
+        }
+        if let first = values.first { return first }
+    }
+    return nil
+}
+
+private func axValueById(in app: AXUIElement, identifier: String) -> String? {
+    for window in axWindows(app) {
+        var value: String?
+        walkAX(window) { element, _ in
+            guard value == nil, axIdentifier(element) == identifier else { return }
+            if let string = axString(element, "AXValue") {
+                value = string
+            }
+        }
+        if let value { return value }
+    }
+    return nil
+}
+
+private func allVisibleText(in app: AXUIElement) -> [String] {
+    var values: [String] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            guard role == "AXStaticText" || role == "AXButton" || role == "AXPopUpButton" else {
+                return
+            }
+            values.append(contentsOf: axTextCandidates(element))
+        }
+    }
+    return values
+}
+
+private func waitFor(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if condition() { return true }
+        if Date() >= deadline { return false }
+        usleep(100_000)
+    }
+}
+
+private func waitForText(
+    in app: AXUIElement,
+    identifier: String,
+    timeout: TimeInterval = 5,
+    where predicate: (String) -> Bool
+) -> String? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if let value = textByID(in: app, identifier: identifier), predicate(value) {
+            return value
+        }
+        if Date() >= deadline { return nil }
+        usleep(100_000)
+    }
+}
+
+private func waitForVisibleText(
+    in app: AXUIElement,
+    containing needle: String,
+    timeout: TimeInterval = 5
+) -> Bool {
+    waitFor(timeout: timeout) {
+        allVisibleText(in: app).contains { $0.contains(needle) }
+    }
+}
+
+private func waitForSection(in app: AXUIElement, expected: String, timeout: TimeInterval = 5) -> Bool {
+    waitForText(in: app, identifier: "titlebar.sectionTitle", timeout: timeout) {
+        $0 == expected
+    } != nil
+}
+
+private func findButton(
+    in app: AXUIElement,
+    identifier: String,
+    fallbackLabel: String? = nil
+) -> AXUIElement? {
+    if let button = findElement(in: app, identifier: identifier, role: "AXButton") {
+        return button
+    }
+    if let fallbackLabel {
+        return findElement(in: app, role: "AXButton", label: fallbackLabel)
+    }
+    return nil
+}
+
+private func waitForButton(
+    in app: AXUIElement,
+    identifier: String,
+    fallbackLabel: String? = nil,
+    timeout: TimeInterval = 5
+) -> AXUIElement? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if let button = findButton(in: app, identifier: identifier, fallbackLabel: fallbackLabel) {
+            return button
+        }
+        if Date() >= deadline { return nil }
+        usleep(100_000)
+    }
+}
+
+private func buttonEnabled(in app: AXUIElement, identifier: String) -> Bool? {
+    guard let button = findButton(in: app, identifier: identifier) else { return nil }
+    return axBool(button, "AXEnabled")
+}
+
+private func buttonDiagnostics(in app: AXUIElement) -> String {
+    var items: [String] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            guard role == "AXButton" else { return }
+            let identifier = axIdentifier(element)
+            let label = axLabel(element)
+            let enabled = axBool(element, "AXEnabled") == true ? "1" : "0"
+            if identifier.isEmpty {
+                items.append("label=\(label)[enabled=\(enabled)]")
+            } else {
+                items.append("\(identifier)[enabled=\(enabled),label=\(label)]")
+            }
+        }
+    }
+    return items.prefix(40).joined(separator: "; ")
+}
+
+private func clickButton(
+    in app: AXUIElement,
+    window: AXUIElement,
+    identifier: String,
+    fallbackLabel: String? = nil,
+    timeout: TimeInterval = 5
+) throws -> String {
+    guard
+        let button = waitForButton(
+            in: app,
+            identifier: identifier,
+            fallbackLabel: fallbackLabel,
+            timeout: timeout
+        )
+    else {
+        throw VerificationFailure(
+            message: "button \(identifier) was not found; buttons=[\(buttonDiagnostics(in: app))]"
+        )
+    }
+    guard axBool(button, "AXEnabled") != false else {
+        throw VerificationFailure(message: "button \(identifier) was disabled")
+    }
+    let label = axLabel(button)
+    var status = AXUIElementPerformAction(button, "AXPress" as CFString)
+    if status != .success {
+        _ = scrollElementIntoView(app, window: window, element: button)
+        usleep(150_000)
+        if let refreshed = findButton(in: app, identifier: identifier, fallbackLabel: fallbackLabel) {
+            status = AXUIElementPerformAction(refreshed, "AXPress" as CFString)
+        }
+    }
+    guard status == .success else {
+        throw VerificationFailure(
+            message: "AXPress failed for button \(identifier) (AXError=\(status)); "
+                + "buttons=[\(buttonDiagnostics(in: app))]"
+        )
+    }
+    usleep(120_000)
+    return label
+}
+
+private func cancelDeleteDialog(
+    in app: AXUIElement,
+    identifier: String,
+    fallbackLabel: String
+) throws -> String {
+    guard
+        let button = waitForButton(
+            in: app,
+            identifier: identifier,
+            fallbackLabel: fallbackLabel,
+            timeout: 5
+        )
+    else {
+        throw VerificationFailure(
+            message: "button \(identifier) was not found; buttons=[\(buttonDiagnostics(in: app))]"
+        )
+    }
+    guard axBool(button, "AXEnabled") != false else {
+        throw VerificationFailure(message: "button \(identifier) was disabled")
+    }
+    let label = axLabel(button)
+    let pressStatus = AXUIElementPerformAction(button, "AXPress" as CFString)
+    if waitFor(timeout: 2, { !deleteDialogState(in: app).present }) {
+        return label
+    }
+    if let center = fieldCenter(button) {
+        _ = setAXBool(app, "AXFrontmost", true)
+        usleep(80_000)
+        postMouseClick(at: center)
+        if waitFor(timeout: 2, { !deleteDialogState(in: app).present }) {
+            return label
+        }
+    }
+    throw VerificationFailure(
+        message: "Cancel button AXPress returned \(pressStatus) and the dialog remained visible; "
+            + "buttons=[\(buttonDiagnostics(in: app))]"
+    )
+}
+
+private func postMouseMove(at point: CGPoint) {
+    let source = CGEventSource(stateID: .hidSystemState)
+    if let move = CGEvent(
+        mouseEventSource: source,
+        mouseType: .mouseMoved,
+        mouseCursorPosition: point,
+        mouseButton: .left
+    ) {
+        move.post(tap: .cghidEventTap)
+    }
+}
+
+private func postScrollWheel(at point: CGPoint, wheel1: Int32) {
+    postMouseMove(at: point)
+    usleep(20_000)
+    let source = CGEventSource(stateID: .hidSystemState)
+    if let event = CGEvent(
+        scrollWheelEvent2Source: source,
+        units: .pixel,
+        wheelCount: 1,
+        wheel1: wheel1,
+        wheel2: 0,
+        wheel3: 0
+    ) {
+        event.post(tap: .cghidEventTap)
+    }
+}
+
+private func windowVisibleContentRect(_ window: AXUIElement) -> CGRect? {
+    guard let position = axPoint(window, "AXPosition"),
+        let size = axSize(window, "AXSize"),
+        size.width > 100,
+        size.height > 120
+    else { return nil }
+    return CGRect(
+        x: position.x + 8,
+        y: position.y + 84,
+        width: size.width - 16,
+        height: size.height - 104
+    )
+}
+
+private func elementFrame(_ element: AXUIElement) -> CGRect? {
+    guard let position = axPoint(element, "AXPosition"),
+        let size = axSize(element, "AXSize"),
+        size.width > 1,
+        size.height > 1
+    else { return nil }
+    return CGRect(origin: position, size: size)
+}
+
+private func scrollElementIntoView(
+    _ app: AXUIElement,
+    window: AXUIElement,
+    element: AXUIElement
+) -> Bool {
+    guard let content = windowVisibleContentRect(window), let initial = elementFrame(element) else {
+        return false
+    }
+    if content.contains(CGPoint(x: initial.midX, y: initial.midY)) { return true }
+    let target = CGPoint(x: content.midX, y: content.midY)
+    _ = setAXBool(app, "AXFrontmost", true)
+    _ = AXUIElementPerformAction(window, "AXRaise" as CFString)
+    postMouseMove(at: target)
+    usleep(80_000)
+    let wantsToMoveUp = initial.midY > content.midY
+    var wheel: Int32 = wantsToMoveUp ? -220 : 220
+    var priorMidY = initial.midY
+    var reversed = false
+    for _ in 0..<16 {
+        if let current = elementFrame(element),
+            content.contains(CGPoint(x: current.midX, y: current.midY))
+        {
+            return true
+        }
+        postScrollWheel(at: target, wheel1: wheel)
+        usleep(160_000)
+        guard let current = elementFrame(element) else { return false }
+        let movedUp = current.midY < priorMidY - 0.5
+        let movedDown = current.midY > priorMidY + 0.5
+        if (wantsToMoveUp && movedDown) || (!wantsToMoveUp && movedUp) || (!movedUp && !movedDown) {
+            if reversed { break }
+            wheel = -wheel
+            reversed = true
+        }
+        priorMidY = current.midY
+    }
+    if let current = elementFrame(element) {
+        return content.contains(CGPoint(x: current.midX, y: current.midY))
+    }
+    return false
+}
+
+private func focusControl(
+    _ app: AXUIElement,
+    window: AXUIElement,
+    identifier: String,
+    role: String? = nil
+) -> String {
+    guard let initial = findElement(in: app, identifier: identifier, role: role) else {
+        return "not_found"
+    }
+    _ = setAXBool(app, "AXFrontmost", true)
+    _ = AXUIElementPerformAction(window, "AXRaise" as CFString)
+    usleep(150_000)
+    if isFieldFocused(app, field: initial) { return "already_focused" }
+    if setAXBool(initial, "AXFocused", true) {
+        usleep(200_000)
+        if let focused = findElement(in: app, identifier: identifier, role: role),
+            isFieldFocused(app, field: focused)
+        {
+            return "ax_focused_attribute"
+        }
+    }
+    let scrolled = scrollElementIntoView(app, window: window, element: initial)
+    var current = findElement(in: app, identifier: identifier, role: role) ?? initial
+    if scrolled, let center = fieldCenter(current) {
+        postMouseClick(at: center)
+        usleep(250_000)
+        if let focused = findElement(in: app, identifier: identifier, role: role),
+            isFieldFocused(app, field: focused)
+        {
+            return "cg_event_click"
+        }
+    }
+    current = findElement(in: app, identifier: identifier, role: role) ?? current
+    _ = setAXBool(current, "AXFocused", true)
+    usleep(180_000)
+    if let focused = findElement(in: app, identifier: identifier, role: role),
+        isFieldFocused(app, field: focused)
+    {
+        return "ax_focused_attribute_retry"
+    }
+    return "not_focused"
+}
+
+private func pasteText(
+    _ text: String,
+    into identifier: String,
+    role: String? = nil,
+    app: AXUIElement,
+    window: AXUIElement,
+    state: LaunchState
+) throws -> String {
+    state.wrotePasteboard = true
+    try copyToPasteboard(text)
+    let focusMethod = focusControl(app, window: window, identifier: identifier, role: role)
+    guard focusMethod != "not_focused", focusMethod != "not_found" else {
+        throw VerificationFailure(
+            message: "could not focus \(identifier) for Command-V (focus=\(focusMethod))"
+        )
+    }
+    postKey(0x09, flags: .maskCommand)
+    usleep(180_000)
+    return focusMethod
+}
+
+private func findMainWindow(in app: AXUIElement, fallback: AXUIElement) -> AXUIElement {
+    for window in axWindows(app) {
+        var hasSectionTitle = false
+        walkAX(window) { element, _ in
+            if axIdentifier(element) == "titlebar.sectionTitle" {
+                hasSectionTitle = true
+            }
+        }
+        if hasSectionTitle { return window }
+    }
+    return fallback
+}
+
+private func archiveRows(in app: AXUIElement) -> [(id: Int64, element: AXUIElement)] {
+    let prefix = "coaching.archiveRow."
+    var rows: [(id: Int64, element: AXUIElement)] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            guard role == "AXButton" else { return }
+            let identifier = axIdentifier(element)
+            guard identifier.hasPrefix(prefix) else { return }
+            let suffix = String(identifier.dropFirst(prefix.count))
+            guard let id = Int64(suffix) else { return }
+            rows.append((id: id, element: element))
+        }
+    }
+    return rows.sorted { $0.id < $1.id }
+}
+
+private func waitForArchiveRows(
+    in app: AXUIElement,
+    count: Int,
+    timeout: TimeInterval = 6
+) -> [(id: Int64, element: AXUIElement)]? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        let rows = archiveRows(in: app)
+        if rows.count == count { return rows }
+        if Date() >= deadline { return nil }
+        usleep(100_000)
+    }
+}
+
+private func waitForArchiveRowsAtLeast(
+    in app: AXUIElement,
+    count: Int,
+    timeout: TimeInterval = 6
+) -> [(id: Int64, element: AXUIElement)]? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        let rows = archiveRows(in: app)
+        if rows.count >= count { return rows }
+        if Date() >= deadline { return nil }
+        usleep(100_000)
+    }
+}
+
+private func archiveRowSelected(_ element: AXUIElement) -> Bool {
+    let value = axString(element, "AXValue") ?? ""
+    if value == "Selected" { return true }
+    if value == "Not selected" { return false }
+    return axLabel(element).hasSuffix(", Selected")
+}
+
+private func archiveRowWaitForSelection(
+    in app: AXUIElement,
+    rowID: Int64,
+    selected: Bool,
+    timeout: TimeInterval = 5
+) -> Bool {
+    let identifier = "coaching.archiveRow.\(rowID)"
+    return waitFor(timeout: timeout) {
+        guard let row = findElement(in: app, identifier: identifier, role: "AXButton") else {
+            return false
+        }
+        return archiveRowSelected(row) == selected
+    }
+}
+
+private func deleteDialogState(in app: AXUIElement) -> (
+    present: Bool,
+    cancel: AXUIElement?,
+    confirm: AXUIElement?,
+    title: String?
+) {
+    var cancelButton: AXUIElement?
+    var confirmButton: AXUIElement?
+    var dialogTitle: String?
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            if role == "AXButton" {
+                let identifier = axIdentifier(element)
+                let label = axLabel(element)
+                if identifier == "settings.cancelDeleteHistoryButton" || label == "Cancel" {
+                    if cancelButton == nil { cancelButton = element }
+                }
+                if identifier == "settings.confirmDeleteHistoryButton"
+                    || (label == "Delete history and reports" && !label.hasSuffix("…"))
+                {
+                    if confirmButton == nil { confirmButton = element }
+                }
+            } else if role == "AXStaticText" {
+                for candidate in axTextCandidates(element) {
+                    if candidate.contains("Delete all local history?")
+                        || candidate.contains("Accepted corrections and coaching reports")
+                    {
+                        if dialogTitle == nil { dialogTitle = candidate }
+                    }
+                }
+            }
+        }
+    }
+    return (
+        present: cancelButton != nil && confirmButton != nil,
+        cancel: cancelButton,
+        confirm: confirmButton,
+        title: dialogTitle
+    )
+}
+
+private func isASCIIDigit(_ character: Character) -> Bool {
+    character >= "0" && character <= "9"
+}
+
+private func clockTimestamp(in text: String) -> String? {
+    guard let marker = text.range(of: "(checked ") else { return nil }
+    let remainder = text[marker.upperBound...]
+    guard remainder.count >= 9 else { return nil }
+    let characters = Array(remainder.prefix(9))
+    guard isASCIIDigit(characters[0]), isASCIIDigit(characters[1]), characters[2] == ":",
+        isASCIIDigit(characters[3]), isASCIIDigit(characters[4]), characters[5] == ":",
+        isASCIIDigit(characters[6]), isASCIIDigit(characters[7]), characters[8] == ")"
+    else { return nil }
+    return String(characters.prefix(8))
+}
+
+private final class InteractionEventLog {
+    private(set) var lines: [String] = []
+
+    func record(_ message: String) {
+        lines.append(message)
+        print("interaction: \(message)")
+        fflush(stdout)
+    }
+}
+
 private func writeJSON(_ object: [String: Any], to url: URL) throws {
     let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
     try data.write(to: url, options: .atomic)
@@ -580,7 +1146,10 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
     let stderrURL = artifacts.appendingPathComponent("activation.stderr.log")
     let evidenceURL = artifacts.appendingPathComponent("evidence.json")
     let state = LaunchState()
+    let events = InteractionEventLog()
     let marker = "refinereed-synthetic-\(getpid())-\(UInt64(Date().timeIntervalSince1970 * 1_000_000_000))"
+    let promptText = "Prefer short sentences."
+    let searchQuery = "review"
     defer { state.cleanup() }
 
     var evidence: [String: Any] = [
@@ -588,6 +1157,8 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         "passed": false,
         "synthetic_paste_chars": marker.count,
     ]
+    var reportsGeneratedByClicks = 0
+    var reportTotalAfterGenerate = 0
 
     do {
         let launchEnvironment: [String: String] = [
@@ -596,6 +1167,9 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
             "TMPDIR": tmp.path,
             "REED_SKIP_AX_PROMPT": "1",
             "REED_SKIP_LOGIN_ITEM": "1",
+            "REED_FORCE_UNTRUSTED_FOR_TEST": "1",
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "github-hosted",
         ]
         var mergedEnvironment = ProcessInfo.processInfo.environment
         for (key, value) in launchEnvironment { mergedEnvironment[key] = value }
@@ -608,6 +1182,9 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                 "--env", "TMPDIR=\(tmp.path)",
                 "--env", "REED_SKIP_AX_PROMPT=1",
                 "--env", "REED_SKIP_LOGIN_ITEM=1",
+                "--env", "REED_FORCE_UNTRUSTED_FOR_TEST=1",
+                "--env", "GITHUB_ACTIONS=true",
+                "--env", "RUNNER_ENVIRONMENT=github-hosted",
                 "--stdout", stdoutURL.path,
                 "--stderr", stderrURL.path,
                 app.path,
@@ -655,6 +1232,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                 message: "Settings view with the OpenRouter API key SecureField and Save key button did not appear"
             )
         }
+        let mainWindow = findMainWindow(in: axApp, fallback: initialUI.window)
         let secureRole = initialUI.fieldRole
         let secureSubrole = initialUI.fieldSubrole
         guard secureRole == "AXSecureTextField" || secureSubrole == "AXSecureTextField" else {
@@ -678,6 +1256,69 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         guard axBool(initialUI.button, "AXEnabled") == false else {
             throw VerificationFailure(message: "Save key button was not disabled while the key field was blank")
         }
+
+        guard textByID(in: axApp, identifier: "titlebar.sectionTitle") == "Settings" else {
+            throw VerificationFailure(message: "initial titlebar section was not Settings")
+        }
+        guard textByID(in: axApp, identifier: "settings.accessibilityTitle") == "Accessibility access needed" else {
+            throw VerificationFailure(message: "initial Accessibility panel did not show the untrusted state")
+        }
+        guard
+            let recoveryHint = textByID(in: axApp, identifier: "settings.recoveryHint"),
+            recoveryHint.contains("−"),
+            recoveryHint.contains("tccutil reset Accessibility com.refinereed.app")
+        else {
+            throw VerificationFailure(message: "Accessibility recovery hint did not include the − and tccutil recovery")
+        }
+        guard textByID(in: axApp, identifier: "settings.accessibilityFeedback") == nil else {
+            throw VerificationFailure(message: "Accessibility feedback was already visible before clicking Re-check")
+        }
+        guard
+            let recheckButton = findElement(
+                in: axApp,
+                identifier: "settings.recheckAccessibilityButton",
+                role: "AXButton"
+            ),
+            axBool(recheckButton, "AXEnabled") == true,
+            axLabel(recheckButton).contains("Re-check")
+        else {
+            throw VerificationFailure(
+                message: "Re-check button was missing or disabled in the untrusted Accessibility panel; "
+                    + "buttons=[\(buttonDiagnostics(in: axApp))]"
+            )
+        }
+        let recheckLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "settings.recheckAccessibilityButton",
+            fallbackLabel: "Re-check"
+        )
+        guard
+            let recheckFeedback = waitForText(
+                in: axApp,
+                identifier: "settings.accessibilityFeedback",
+                timeout: 5,
+                where: {
+                    $0.hasPrefix("Still not granted by macOS (checked ")
+                        && $0.contains("tccutil reset Accessibility com.refinereed.app")
+                }
+            )
+        else {
+            throw VerificationFailure(
+                message: "Re-check click did not show timestamped untrusted feedback; "
+                    + "feedback=\(textByID(in: axApp, identifier: "settings.accessibilityFeedback") ?? "<missing>")"
+            )
+        }
+        guard let checkedAt = clockTimestamp(in: recheckFeedback) else {
+            throw VerificationFailure(message: "Re-check feedback did not contain an HH:mm:ss timestamp")
+        }
+        evidence["accessibility_recheck_feedback"] = recheckFeedback
+        evidence["accessibility_recheck_timestamp"] = checkedAt
+        events.record(
+            "button=settings.recheck label=\"\(recheckLabel)\" state=untrusted->feedback-visible "
+                + "checkedAt=\(checkedAt) result=pass"
+        )
+
         _ = setAXBool(axApp, "AXFrontmost", true)
         usleep(150_000)
         let pasteProbe = probeEditPasteMenuItem(axApp)
@@ -699,6 +1340,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         evidence["save_button_title"] = initialUI.buttonTitle
         evidence["save_enabled_initial"] = false
         evidence["field_initial_empty"] = true
+        events.record("button=settings.saveKey state=disabled-blank key_saved=false result=pass")
 
         let focusMethod = focusSecureField(axApp, ui: initialUI)
         guard focusMethod != "not_focused" else {
@@ -804,6 +1446,10 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         evidence["field_after_paste_verified"] = true
         evidence["save_enabled_after_paste"] = true
         evidence["no_key_saved_after_paste"] = true
+        events.record(
+            "button=settings.saveKey state=disabled->enabled-after-paste "
+                + "pasted_chars=\(marker.count) field_value=\(representation) key_saved=false result=pass"
+        )
 
         if !isFieldFocused(axApp, field: afterPasteUI.field) {
             if let center = fieldCenter(afterPasteUI.field) {
@@ -844,6 +1490,571 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         evidence["save_enabled_after_clear"] = false
         evidence["no_key_saved_after_clear"] = true
         evidence["field_after_clear_length"] = 0
+        events.record(
+            "button=settings.saveKey state=enabled->disabled-after-clear key_saved=false result=pass"
+        )
+
+        // Prompt override: disabled reset -> Command-V edits -> reset restores built-in with feedback.
+        guard
+            let resetPrompt = findButton(in: axApp, identifier: "settings.resetPromptButton"),
+            axBool(resetPrompt, "AXEnabled") == false
+        else {
+            throw VerificationFailure(message: "Reset to built-in was not disabled while the prompt override was empty")
+        }
+        guard textByID(in: axApp, identifier: "settings.promptStatus") == "Using built-in prompt" else {
+            throw VerificationFailure(message: "Prompt override status did not start as Using built-in prompt")
+        }
+        guard (axValueById(in: axApp, identifier: "settings.promptOverrideEditor") ?? "").isEmpty else {
+            throw VerificationFailure(message: "Prompt override editor was not empty on first launch")
+        }
+        events.record(
+            "button=settings.resetPrompt state=disabled-blank status=\"Using built-in prompt\" result=pass"
+        )
+        let promptFocus = try pasteText(
+            promptText,
+            into: "settings.promptOverrideEditor",
+            app: axApp,
+            window: mainWindow,
+            state: state
+        )
+        let promptEdited = waitFor(timeout: 5) {
+            let value = axValueById(in: axApp, identifier: "settings.promptOverrideEditor") ?? ""
+            let status = textByID(in: axApp, identifier: "settings.promptStatus") ?? ""
+            let enabled = buttonEnabled(in: axApp, identifier: "settings.resetPromptButton")
+            return value == promptText && status == "Custom prompt saved" && enabled == true
+        }
+        guard promptEdited else {
+            let currentValue = axValueById(in: axApp, identifier: "settings.promptOverrideEditor") ?? ""
+            let currentStatus = textByID(in: axApp, identifier: "settings.promptStatus") ?? "<missing>"
+            let currentEnabled = buttonEnabled(in: axApp, identifier: "settings.resetPromptButton")
+            throw VerificationFailure(
+                message: "Command-V did not edit the prompt override (focus=\(promptFocus), "
+                    + "value_chars=\(currentValue.count), expected_chars=\(promptText.count), "
+                    + "reset_enabled=\(String(describing: currentEnabled)), status=\(currentStatus))"
+            )
+        }
+        events.record(
+            "button=settings.resetPrompt state=disabled->enabled after_edit status=\"Custom prompt saved\" "
+                + "editor_chars=\(promptText.count) result=pass"
+        )
+        let resetPromptLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "settings.resetPromptButton",
+            fallbackLabel: "Reset to built-in"
+        )
+        let promptReset = waitFor(timeout: 5) {
+            let value = axValueById(in: axApp, identifier: "settings.promptOverrideEditor") ?? ""
+            let status = textByID(in: axApp, identifier: "settings.promptStatus") ?? ""
+            let enabled = buttonEnabled(in: axApp, identifier: "settings.resetPromptButton")
+            let feedback = textByID(in: axApp, identifier: "settings.promptFeedback") ?? ""
+            let expectedFeedback = "Custom prompt cleared. Using the built-in prompt."
+            let feedbackVisible =
+                feedback == expectedFeedback || allVisibleText(in: axApp).contains(expectedFeedback)
+            return value.isEmpty && status == "Using built-in prompt" && enabled == false && feedbackVisible
+        }
+        guard promptReset else {
+            let currentValue = axValueById(in: axApp, identifier: "settings.promptOverrideEditor") ?? ""
+            let currentStatus = textByID(in: axApp, identifier: "settings.promptStatus") ?? "<missing>"
+            let currentFeedback = textByID(in: axApp, identifier: "settings.promptFeedback") ?? "<missing>"
+            throw VerificationFailure(
+                message: "Reset to built-in did not clear the prompt and show feedback "
+                    + "(value_chars=\(currentValue.count), status=\(currentStatus), feedback=\(currentFeedback))"
+            )
+        }
+        evidence["prompt_override_reset_feedback"] = "Custom prompt cleared. Using the built-in prompt."
+        events.record(
+            "button=settings.resetPrompt label=\"\(resetPromptLabel)\" action=clicked state=enabled->disabled "
+                + "status=\"Using built-in prompt\" feedback=\"Custom prompt cleared. Using the built-in prompt.\" "
+                + "result=pass"
+        )
+
+        // Sidebar -> Insights, all three time ranges, then search clear.
+        let insightsLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "sidebar.insights",
+            fallbackLabel: "Insights"
+        )
+        guard waitForSection(in: axApp, expected: "Insights") else {
+            throw VerificationFailure(message: "sidebar Insights did not open the Insights section")
+        }
+        guard waitForVisibleText(in: axApp, containing: "Overview") else {
+            throw VerificationFailure(message: "Insights did not show the Overview heading")
+        }
+        guard waitForVisibleText(in: axApp, containing: "Time Range") else {
+            throw VerificationFailure(message: "Insights did not show the Time Range control")
+        }
+        events.record(
+            "button=sidebar.insights label=\"\(insightsLabel)\" section=\"Settings\" -> \"Insights\" "
+                + "overview=true timeRange=true result=pass"
+        )
+        guard
+            let last7Period = waitForText(
+                in: axApp,
+                identifier: "insights.periodLabel",
+                timeout: 5,
+                where: { !$0.isEmpty }
+            )
+        else {
+            throw VerificationFailure(message: "Insights period label was missing for Last 7 Days")
+        }
+        _ = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "insights.range.last30Days",
+            fallbackLabel: "Last 30 Days"
+        )
+        guard
+            let last30Period = waitForText(
+                in: axApp,
+                identifier: "insights.periodLabel",
+                timeout: 5,
+                where: { !$0.isEmpty && $0 != last7Period }
+            )
+        else {
+            throw VerificationFailure(
+                message: "Last 30 Days did not change the period label from \(last7Period); "
+                    + "current=\(textByID(in: axApp, identifier: "insights.periodLabel") ?? "<missing>")"
+            )
+        }
+        events.record(
+            "button=insights.range.last30Days period=\"\(last7Period)\" -> \"\(last30Period)\" result=pass"
+        )
+        _ = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "insights.range.allTime",
+            fallbackLabel: "All Time"
+        )
+        guard
+            let allTimePeriod = waitForText(
+                in: axApp,
+                identifier: "insights.periodLabel",
+                timeout: 5,
+                where: { $0 == "All recorded history" }
+            )
+        else {
+            throw VerificationFailure(
+                message: "All Time did not show All recorded history; "
+                    + "current=\(textByID(in: axApp, identifier: "insights.periodLabel") ?? "<missing>")"
+            )
+        }
+        events.record(
+            "button=insights.range.allTime period=\"\(last30Period)\" -> \"\(allTimePeriod)\" result=pass"
+        )
+        _ = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "insights.range.last7Days",
+            fallbackLabel: "Last 7 Days"
+        )
+        guard
+            let restoredPeriod = waitForText(
+                in: axApp,
+                identifier: "insights.periodLabel",
+                timeout: 5,
+                where: { $0 == last7Period }
+            )
+        else {
+            throw VerificationFailure(
+                message: "Last 7 Days did not restore the original period label \(last7Period); "
+                    + "current=\(textByID(in: axApp, identifier: "insights.periodLabel") ?? "<missing>")"
+            )
+        }
+        events.record(
+            "button=insights.range.last7Days period=\"\(allTimePeriod)\" -> \"\(restoredPeriod)\" result=pass"
+        )
+
+        guard
+            let searchField = waitForElement(
+                in: axApp,
+                identifier: "insights.searchField",
+                role: "AXTextField",
+                timeout: 5
+            )
+        else {
+            throw VerificationFailure(message: "Insights search field was not exposed as AXTextField")
+        }
+        _ = searchField
+        let historyCountBefore = textByID(in: axApp, identifier: "insights.historyCount") ?? ""
+        guard historyCountBefore == "0 entries" else {
+            throw VerificationFailure(
+                message: "Insights did not start with 0 entries (found \(historyCountBefore))"
+            )
+        }
+        guard (axValueById(in: axApp, identifier: "insights.searchField") ?? "").isEmpty else {
+            throw VerificationFailure(message: "Insights search field was not empty on entry")
+        }
+        let searchFocus = try pasteText(
+            searchQuery,
+            into: "insights.searchField",
+            role: "AXTextField",
+            app: axApp,
+            window: mainWindow,
+            state: state
+        )
+        let searchApplied = waitFor(timeout: 5) {
+            let value = axValueById(in: axApp, identifier: "insights.searchField") ?? ""
+            let count = textByID(in: axApp, identifier: "insights.historyCount") ?? ""
+            let emptyTitle = textByID(in: axApp, identifier: "insights.emptyHistoryTitle") ?? ""
+            return value == searchQuery && count.contains("for „\(searchQuery)”")
+                && emptyTitle.contains("Nothing matches")
+        }
+        guard searchApplied else {
+            throw VerificationFailure(
+                message: "Command-V did not filter history in search (focus=\(searchFocus), "
+                    + "value=\(axValueById(in: axApp, identifier: "insights.searchField") ?? "<missing>"), "
+                    + "count=\(textByID(in: axApp, identifier: "insights.historyCount") ?? "<missing>"), "
+                    + "empty=\(textByID(in: axApp, identifier: "insights.emptyHistoryTitle") ?? "<missing>"))"
+            )
+        }
+        events.record(
+            "field=insights.search input=\"\(searchQuery)\" historyCount=\"0 entries for „\(searchQuery)”\" "
+                + "emptyState=\"Nothing matches\" result=pass"
+        )
+        guard
+            let clearSearch = findButton(in: axApp, identifier: "insights.clearSearchButton")
+        else {
+            throw VerificationFailure(message: "Clear search button did not appear for a non-empty query")
+        }
+        guard axBool(clearSearch, "AXEnabled") == true else {
+            throw VerificationFailure(message: "Clear search button was disabled")
+        }
+        let clearSearchLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "insights.clearSearchButton",
+            fallbackLabel: "Clear search"
+        )
+        let searchCleared = waitFor(timeout: 5) {
+            let value = axValueById(in: axApp, identifier: "insights.searchField") ?? ""
+            let count = textByID(in: axApp, identifier: "insights.historyCount") ?? ""
+            let emptyTitle = textByID(in: axApp, identifier: "insights.emptyHistoryTitle") ?? ""
+            return value.isEmpty && count == historyCountBefore && emptyTitle == "No accepted corrections yet"
+                && findButton(in: axApp, identifier: "insights.clearSearchButton") == nil
+        }
+        guard searchCleared else {
+            throw VerificationFailure(
+                message: "Clear search did not restore the empty history state; "
+                    + "value=\(axValueById(in: axApp, identifier: "insights.searchField") ?? "<missing>") "
+                    + "count=\(textByID(in: axApp, identifier: "insights.historyCount") ?? "<missing>")"
+            )
+        }
+        events.record(
+            "button=insights.clearSearch label=\"\(clearSearchLabel)\" state=query->cleared "
+                + "historyCount=\"\(historyCountBefore)\" result=pass"
+        )
+
+        // Sidebar -> Coaching: verify the initial scheduled report or empty state,
+        // click titlebar Generate report, then verify archive row selection.
+        let coachingLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "sidebar.coaching",
+            fallbackLabel: "Coaching"
+        )
+        guard waitForSection(in: axApp, expected: "Coaching") else {
+            throw VerificationFailure(message: "sidebar Coaching did not open the Coaching section")
+        }
+        guard
+            waitFor(
+                timeout: 5,
+                {
+                    textByID(in: axApp, identifier: "coaching.reportTitle") == "Your last 7 days"
+                        || allVisibleText(in: axApp).contains("Your last 7 days")
+                        || allVisibleText(in: axApp).contains("No weekly report yet")
+                }
+            )
+        else {
+            throw VerificationFailure(message: "Coaching showed neither a report nor the empty report state")
+        }
+        guard
+            let titlebarGenerate = findButton(in: axApp, identifier: "titlebar.generateReportButton"),
+            axBool(titlebarGenerate, "AXEnabled") == true
+        else {
+            throw VerificationFailure(message: "Titlebar Generate report button was missing or disabled on Coaching")
+        }
+        var reportCountBeforeGenerate = 0
+        if textByID(in: axApp, identifier: "coaching.reportTitle") == "Your last 7 days"
+            || allVisibleText(in: axApp).contains("Your last 7 days")
+            || !archiveRows(in: axApp).isEmpty
+        {
+            guard let initialRows = waitForArchiveRowsAtLeast(in: axApp, count: 1) else {
+                throw VerificationFailure(message: "Coaching report overview appeared without any archive row")
+            }
+            guard waitForVisibleText(in: axApp, containing: "Your last 7 days") else {
+                throw VerificationFailure(message: "Coaching report overview title was missing on entry")
+            }
+            guard
+                let initialFeedback =
+                    textByID(in: axApp, identifier: "coaching.feedback")
+                    ?? allVisibleText(in: axApp).first(where: {
+                        $0.contains("Your Sunday coaching report is ready.")
+                            || $0.contains("Report generated from your last 7 days.")
+                    }),
+                !initialFeedback.isEmpty
+            else {
+                throw VerificationFailure(message: "Coaching did not show feedback for the initial scheduled report")
+            }
+            reportCountBeforeGenerate = initialRows.count
+            events.record(
+                "button=sidebar.coaching label=\"\(coachingLabel)\" section=\"Insights\" -> \"Coaching\" "
+                    + "initialState=scheduled-catch-up reports=\(initialRows.count) "
+                    + "feedback=\"\(initialFeedback)\" result=pass"
+            )
+        } else {
+            guard
+                let emptyGenerate = findButton(in: axApp, identifier: "coaching.generateReportEmptyButton"),
+                axBool(emptyGenerate, "AXEnabled") == true
+            else {
+                throw VerificationFailure(message: "Coaching empty-state Generate report now button was missing or disabled")
+            }
+            events.record(
+                "button=sidebar.coaching label=\"\(coachingLabel)\" section=\"Insights\" -> \"Coaching\" "
+                    + "initialState=empty reports=0 result=pass"
+            )
+            let emptyGenerateLabel = try clickButton(
+                in: axApp,
+                window: mainWindow,
+                identifier: "coaching.generateReportEmptyButton",
+                fallbackLabel: "Generate report now"
+            )
+            guard waitForArchiveRows(in: axApp, count: 1) != nil else {
+                throw VerificationFailure(message: "Generate report now did not create the first coaching report")
+            }
+            guard waitForVisibleText(in: axApp, containing: "Your last 7 days") else {
+                throw VerificationFailure(message: "Coaching report overview did not appear after generating a report")
+            }
+            guard
+                let firstFeedback = waitForText(
+                    in: axApp,
+                    identifier: "coaching.feedback",
+                    timeout: 5,
+                    where: { $0.contains("Report generated from your last 7 days.") }
+                )
+            else {
+                throw VerificationFailure(message: "Generate report now did not show confirmation feedback")
+            }
+            guard findButton(in: axApp, identifier: "coaching.generateReportEmptyButton") == nil else {
+                throw VerificationFailure(message: "Coaching empty-state button remained after generating a report")
+            }
+            reportCountBeforeGenerate = 1
+            reportsGeneratedByClicks += 1
+            events.record(
+                "button=coaching.generateReportEmpty label=\"\(emptyGenerateLabel)\" reports=0->1 "
+                    + "archiveCount=\"1 report\" feedback=\"\(firstFeedback)\" result=pass"
+            )
+        }
+
+        let titlebarGenerateLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "titlebar.generateReportButton",
+            fallbackLabel: "Generate report"
+        )
+        let reportCountAfterGenerate = reportCountBeforeGenerate + 1
+        reportsGeneratedByClicks += 1
+        reportTotalAfterGenerate = reportCountAfterGenerate
+        guard
+            let rowsAfterSecondGenerate = waitForArchiveRows(
+                in: axApp,
+                count: reportCountAfterGenerate
+            )
+        else {
+            throw VerificationFailure(message: "Titlebar Generate report did not create a new coaching report")
+        }
+        let archiveCountAfterGenerate = "\(reportCountAfterGenerate) reports"
+        guard
+            waitForText(
+                in: axApp,
+                identifier: "coaching.archiveCount",
+                timeout: 5,
+                where: { $0 == archiveCountAfterGenerate }
+            ) != nil
+        else {
+            throw VerificationFailure(
+                message: "Coaching archive did not update to \(archiveCountAfterGenerate)"
+            )
+        }
+        guard
+            let secondFeedback = textByID(in: axApp, identifier: "coaching.feedback")
+                ?? allVisibleText(in: axApp).first(where: {
+                    $0.contains("Report generated from your last 7 days.")
+                }),
+            secondFeedback.contains("Report generated from your last 7 days.")
+        else {
+            throw VerificationFailure(message: "Coaching feedback disappeared after titlebar Generate report")
+        }
+        guard rowsAfterSecondGenerate.count == reportCountAfterGenerate else {
+            throw VerificationFailure(message: "Expected \(reportCountAfterGenerate) archive rows after generating a report")
+        }
+        let olderReportID = rowsAfterSecondGenerate[rowsAfterSecondGenerate.count - 2].id
+        let newerReportID = rowsAfterSecondGenerate[rowsAfterSecondGenerate.count - 1].id
+        guard olderReportID < newerReportID else {
+            throw VerificationFailure(
+                message: "Archive report IDs were not ordered: \(olderReportID), \(newerReportID)"
+            )
+        }
+        guard archiveRowWaitForSelection(in: axApp, rowID: newerReportID, selected: true) else {
+            throw VerificationFailure(message: "Newest archive row was not selected after generating a report")
+        }
+        guard archiveRowWaitForSelection(in: axApp, rowID: olderReportID, selected: false) else {
+            throw VerificationFailure(message: "Older archive row was unexpectedly selected")
+        }
+        events.record(
+            "button=titlebar.generateReport label=\"\(titlebarGenerateLabel)\" "
+                + "reports=\(reportCountBeforeGenerate)->\(reportCountAfterGenerate) "
+                + "archiveCount=\"\(archiveCountAfterGenerate)\" feedback=present result=pass"
+        )
+        events.record(
+            "state=coaching.archiveSelection newestRow=\(newerReportID) selected=true "
+                + "olderRow=\(olderReportID) selected=false result=pass"
+        )
+        let olderRowLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "coaching.archiveRow.\(olderReportID)",
+            fallbackLabel: nil
+        )
+        guard archiveRowWaitForSelection(in: axApp, rowID: olderReportID, selected: true) else {
+            throw VerificationFailure(message: "Clicking the older archive row did not select it")
+        }
+        guard archiveRowWaitForSelection(in: axApp, rowID: newerReportID, selected: false) else {
+            throw VerificationFailure(message: "Clicking the older archive row did not deselect the newest row")
+        }
+        events.record(
+            "button=coaching.archiveRow.\(olderReportID) label=\"\(olderRowLabel)\" "
+                + "selection=\(newerReportID)->\(olderReportID) result=pass"
+        )
+
+        // Titlebar < and > history navigation.
+        guard
+            let backBefore = findButton(in: axApp, identifier: "titlebar.backButton"),
+            axBool(backBefore, "AXEnabled") == true
+        else {
+            throw VerificationFailure(message: "Titlebar Back button was missing or disabled after visiting sections")
+        }
+        guard
+            let forwardBefore = findButton(in: axApp, identifier: "titlebar.forwardButton"),
+            axBool(forwardBefore, "AXEnabled") == false
+        else {
+            throw VerificationFailure(message: "Titlebar Forward button was not disabled before going back")
+        }
+        events.record(
+            "state=titlebar.navigation beforeBack backEnabled=true forwardEnabled=false result=pass"
+        )
+        let backLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "titlebar.backButton",
+            fallbackLabel: "Back"
+        )
+        guard waitForSection(in: axApp, expected: "Insights") else {
+            throw VerificationFailure(message: "Titlebar Back did not return to Insights")
+        }
+        guard waitForVisibleText(in: axApp, containing: "Overview") else {
+            throw VerificationFailure(message: "Insights content was missing after Titlebar Back")
+        }
+        guard
+            let backAfterBack = findButton(in: axApp, identifier: "titlebar.backButton"),
+            axBool(backAfterBack, "AXEnabled") == true
+        else {
+            throw VerificationFailure(message: "Titlebar Back was not still enabled with Settings in history")
+        }
+        guard
+            let forwardAfterBack = findButton(in: axApp, identifier: "titlebar.forwardButton"),
+            axBool(forwardAfterBack, "AXEnabled") == true
+        else {
+            throw VerificationFailure(message: "Titlebar Forward did not become enabled after going back")
+        }
+        events.record(
+            "button=titlebar.back label=\"\(backLabel)\" section=\"Coaching\" -> \"Insights\" "
+                + "forwardEnabled=true result=pass"
+        )
+        let forwardLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "titlebar.forwardButton",
+            fallbackLabel: "Forward"
+        )
+        guard waitForSection(in: axApp, expected: "Coaching") else {
+            throw VerificationFailure(message: "Titlebar Forward did not return to Coaching")
+        }
+        guard waitForArchiveRows(in: axApp, count: 2) != nil else {
+            throw VerificationFailure(message: "Titlebar Forward did not preserve the two coaching reports")
+        }
+        events.record(
+            "button=titlebar.forward label=\"\(forwardLabel)\" section=\"Insights\" -> \"Coaching\" "
+                + "reportsPreserved=2 result=pass"
+        )
+
+        // Sidebar -> Settings, delete-history confirmation dialog, Cancel.
+        let settingsLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "sidebar.settings",
+            fallbackLabel: "Settings"
+        )
+        guard waitForSection(in: axApp, expected: "Settings") else {
+            throw VerificationFailure(message: "sidebar Settings did not open the Settings section")
+        }
+        events.record(
+            "button=sidebar.settings label=\"\(settingsLabel)\" section=\"Coaching\" -> \"Settings\" result=pass"
+        )
+        guard
+            let deleteHistoryButton = findButton(in: axApp, identifier: "settings.deleteHistoryButton"),
+            axBool(deleteHistoryButton, "AXEnabled") == true
+        else {
+            throw VerificationFailure(
+                message: "Delete history button was missing or disabled in Settings; "
+                    + "buttons=[\(buttonDiagnostics(in: axApp))]"
+            )
+        }
+        let deleteHistoryLabel = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "settings.deleteHistoryButton",
+            fallbackLabel: "Delete history and reports…"
+        )
+        guard waitFor(timeout: 5, { deleteDialogState(in: axApp).present }) else {
+            throw VerificationFailure(
+                message: "Delete history confirmation dialog did not appear; "
+                    + "buttons=[\(buttonDiagnostics(in: axApp))]"
+            )
+        }
+        let dialog = deleteDialogState(in: axApp)
+        let dialogTitle = dialog.title ?? "Delete all local history?"
+        events.record(
+            "button=settings.deleteHistory label=\"\(deleteHistoryLabel)\" dialog=visible "
+                + "title=\"\(dialogTitle)\" buttons=confirm,cancel result=pass"
+        )
+        let cancelLabel = try cancelDeleteDialog(
+            in: axApp,
+            identifier: "settings.cancelDeleteHistoryButton",
+            fallbackLabel: "Cancel"
+        )
+        guard waitFor(timeout: 5, { !deleteDialogState(in: axApp).present }) else {
+            throw VerificationFailure(message: "Delete history confirmation dialog did not dismiss after Cancel")
+        }
+        events.record(
+            "button=settings.deleteHistoryCancel label=\"\(cancelLabel)\" dialog=dismissed result=pass"
+        )
+        _ = try clickButton(
+            in: axApp,
+            window: mainWindow,
+            identifier: "sidebar.coaching",
+            fallbackLabel: "Coaching"
+        )
+        guard waitForSection(in: axApp, expected: "Coaching") else {
+            throw VerificationFailure(message: "Could not return to Coaching to verify preserved reports")
+        }
+        guard waitForArchiveRows(in: axApp, count: 2) != nil else {
+            throw VerificationFailure(message: "Cancel unexpectedly deleted coaching reports")
+        }
+        events.record(
+            "state=settings.historyAfterCancel preserved=true reports=2 result=pass"
+        )
 
         state.cleanup()
         let stdoutText = logText(at: stdoutURL)
@@ -853,16 +2064,23 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         guard !rawSecretLogged else {
             throw VerificationFailure(message: "synthetic paste text appeared in packaged app stdout/stderr logs")
         }
+        evidence["verified_events"] = events.lines
+        evidence["verified_event_count"] = events.lines.count
+        evidence["reports_generated_by_clicks"] = reportsGeneratedByClicks
+        evidence["report_total_after_generate"] = reportTotalAfterGenerate
         evidence["passed"] = true
         evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
         try? writeJSON(evidence, to: evidenceURL)
 
-        print(
-            "interaction: activation=\(activationType) paste=ok secure_field=\(secureRole)"
-                + "/\(secureSubrole) save_enabled=false->true->false pasted_chars=\(marker.count) "
-                + "field_value=\(representation) menus=Edit>Paste raw_secret_logged=false"
+        events.record(
+            "activation=\(activationType) paste=ok secure_field=\(secureRole)/\(secureSubrole) "
+                + "save_enabled=false->true->false pasted_chars=\(marker.count) field_value=\(representation) "
+                + "menus=Edit>Paste raw_secret_logged=false recheck_feedback=true prompt_reset=true "
+                + "ranges=3 search_clear=true reports_generated_by_clicks=\(reportsGeneratedByClicks) "
+                + "reports_total=\(reportTotalAfterGenerate) archive_selection=true "
+                + "nav_back_forward=true delete_dialog_cancel=true events_verified=\(events.lines.count) "
+                + "result=PASS"
         )
-        fflush(stdout)
         return 0
     } catch {
         let message = (error as? VerificationFailure)?.message ?? error.localizedDescription
@@ -871,6 +2089,8 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         let stderrText = logText(at: stderrURL)
         let rawSecretLogged = stdoutText.contains(marker) || stderrText.contains(marker)
         evidence["raw_secret_in_logs"] = rawSecretLogged
+        evidence["verified_events"] = events.lines
+        evidence["verified_event_count"] = events.lines.count
         evidence["error"] = message
         evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
         try? writeJSON(evidence, to: evidenceURL)

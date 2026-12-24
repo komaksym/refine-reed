@@ -33,7 +33,8 @@ public struct AccessibilityPermissionState: Equatable, Sendable {
     public var recoveryHint: String? {
         guard !isTrusted else { return nil }
         return
-            "In System Settings → Privacy & Security → Accessibility, click − to remove Refine Reed, "
+            "In System Settings → Privacy & Security → Accessibility, click − to remove Refine Reed "
+            + "(if − is unavailable, run: tccutil reset Accessibility com.refinereed.app), "
             + "then click + to add it back. Quit and reopen Refine Reed if this screen still shows needed."
     }
 }

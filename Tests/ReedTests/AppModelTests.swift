@@ -42,7 +42,9 @@ struct AppModelTests {
         now: Date = makeDate(2026, 12, 23, 12),
         accessibility: Bool = true,
         keyPresent: Bool = false,
-        hasSavedConfig: Bool = true
+        hasSavedConfig: Bool = true,
+        accessibilityProvider: (() -> Bool)? = nil,
+        nowProvider: (() -> Date)? = nil
     ) throws -> Fixture {
         let history = try HistoryStore(path: ":memory:")
         let configStore = InMemoryConfigStore(hasSavedConfig: hasSavedConfig)
@@ -54,7 +56,7 @@ struct AppModelTests {
             apiKeyProvider: { try secretStore.readAPIKey() },
             surface: surface,
             history: history,
-            now: { now },
+            now: nowProvider ?? { now },
             debounceNanoseconds: 1_000_000
         )
         let launch = FakeLaunchAtLogin()
@@ -65,8 +67,8 @@ struct AppModelTests {
             coordinator: coordinator,
             launchAtLoginController: launch,
             calendar: fixedCalendar(),
-            now: { now },
-            accessibilityProvider: { accessibility }
+            now: nowProvider ?? { now },
+            accessibilityProvider: accessibilityProvider ?? { accessibility }
         )
         return Fixture(
             model: model,
@@ -91,13 +93,19 @@ struct AppModelTests {
 
         model.updatePromptOverride("Use concise Polish.")
         #expect(fixture.configStore.load().promptOverride == "Use concise Polish.")
+        #expect(model.promptOverrideMessage == nil)
         model.resetPromptOverride()
         #expect(fixture.configStore.load().promptOverride.isEmpty)
+        #expect(model.promptOverrideMessage == "Custom prompt cleared. Using the built-in prompt.")
 
         model.updateExcludedBundleIDs(text: "com.example.Editor\n\n com.other.App \ncom.example.Editor")
         #expect(fixture.configStore.load().excludedBundleIDs == ["com.example.Editor", "com.other.App"])
+        #expect(model.exclusionMessage == nil)
         model.resetExcludedBundleIDs()
         #expect(fixture.configStore.load().excludedBundleIDs == ExclusionPolicy.defaultExcludedBundleIDs)
+        #expect(model.exclusionMessage == "Default exclusions restored.")
+        model.updateExcludedBundleIDs(text: "com.example.Only")
+        #expect(model.exclusionMessage == nil)
     }
 
     @Test("API key is saved in the secret store boundary and never left in the draft")
@@ -380,6 +388,12 @@ struct AppModelTests {
         #expect(model.accessibilityPermission.showsRequestAction)
         #expect(model.accessibilityPermission.showsSystemSettingsAction)
         #expect(model.accessibilityPermission.recoveryHint?.contains("Quit and reopen Refine Reed") == true)
+        #expect(model.accessibilityPermission.recoveryHint?.contains("−") == true)
+        #expect(
+            model.accessibilityPermission.recoveryHint?.contains(
+                "tccutil reset Accessibility com.refinereed.app"
+            ) == true
+        )
 
         model.requestAccessibilityPermission()
         #expect(promptCalls == 1)
@@ -518,5 +532,127 @@ struct AppModelTests {
         #expect(!enroller.applyIfNeeded(isPackagedApp: true, isProbe: false))
         #expect(!fixture.launchAtLogin.isEnabled)
         #expect(!fixture.configStore.load().launchAtLogin)
+    }
+
+    @Test("Re-check reports timestamped untrusted feedback and updates when trust changes")
+    func accessibilityRecheckFeedback() throws {
+        var trusted = false
+        var clock = makeDate(2026, 12, 23, 12)
+        let fixture = try makeFixture(
+            accessibilityProvider: { trusted },
+            nowProvider: { clock }
+        )
+        let model = fixture.model
+        #expect(model.accessibilityCheckFeedback == nil)
+
+        model.recheckAccessibilityStatus()
+        #expect(!model.accessibilityTrusted)
+        #expect(
+            model.accessibilityCheckFeedback
+                == "Still not granted by macOS (checked 12:00:00). "
+                + "Quit and reopen Refine Reed, or run: tccutil reset Accessibility com.refinereed.app"
+        )
+
+        clock = clock.addingTimeInterval(7)
+        model.recheckAccessibilityStatus()
+        #expect(model.accessibilityCheckFeedback?.contains("Still not granted by macOS (checked 12:00:07)") == true)
+
+        trusted = true
+        model.refreshAccessibilityStatus()
+        #expect(model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == "Accessibility granted.")
+
+        model.recheckAccessibilityStatus()
+        #expect(model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == "Accessibility granted.")
+
+        trusted = false
+        model.recheckAccessibilityStatus()
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback?.contains("Still not granted by macOS (checked 12:00:07)") == true)
+
+        trusted = true
+        model.recheckAccessibilityStatus()
+        #expect(model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == "Accessibility granted.")
+
+        trusted = false
+        model.refreshAccessibilityStatus()
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == nil)
+    }
+
+    @Test("Titlebar navigation history supports back, forward and fresh section visits")
+    func navigationHistory() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        #expect(model.section == .insights)
+        #expect(!model.canGoBack)
+        #expect(!model.canGoForward)
+        #expect(!model.goBack())
+        #expect(!model.goForward())
+
+        model.openSection(.coaching)
+        #expect(model.backStack == [.insights])
+        #expect(model.forwardStack.isEmpty)
+        #expect(model.canGoBack)
+        #expect(!model.canGoForward)
+
+        model.openSection(.coaching)
+        #expect(model.backStack == [.insights])
+
+        model.openSection(.settings)
+        #expect(model.backStack == [.insights, .coaching])
+        #expect(model.section == .settings)
+        model.apiKeyDraft = "draft-key-not-real"
+
+        #expect(model.goBack())
+        #expect(model.section == .coaching)
+        #expect(model.apiKeyDraft.isEmpty)
+        #expect(model.backStack == [.insights])
+        #expect(model.forwardStack == [.settings])
+
+        #expect(model.goBack())
+        #expect(model.section == .insights)
+        #expect(model.backStack.isEmpty)
+        #expect(model.forwardStack == [.settings, .coaching])
+        #expect(!model.canGoBack)
+        #expect(!model.goBack())
+
+        #expect(model.goForward())
+        #expect(model.section == .coaching)
+        #expect(model.backStack == [.insights])
+        #expect(model.forwardStack == [.settings])
+
+        model.openSection(.settings)
+        #expect(model.backStack == [.insights, .coaching])
+        #expect(model.forwardStack.isEmpty)
+        #expect(!model.canGoForward)
+
+        model.resetNavigation(to: .insights)
+        #expect(model.section == .insights)
+        #expect(model.backStack.isEmpty)
+        #expect(model.forwardStack.isEmpty)
+    }
+
+    @Test("Prompt override reset clears custom text and shows confirmation feedback")
+    func resetPromptOverrideFeedback() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        #expect(model.config.promptOverride.isEmpty)
+        #expect(model.promptOverrideMessage == nil)
+
+        model.updatePromptOverride("Use concise Polish.")
+        #expect(model.config.promptOverride == "Use concise Polish.")
+        #expect(model.promptOverrideMessage == nil)
+
+        model.resetPromptOverride()
+        #expect(model.config.promptOverride.isEmpty)
+        #expect(fixture.configStore.load().promptOverride.isEmpty)
+        #expect(model.promptOverrideMessage == "Custom prompt cleared. Using the built-in prompt.")
+
+        model.updatePromptOverride("Prefer short sentences.")
+        #expect(model.promptOverrideMessage == nil)
+        #expect(fixture.configStore.load().promptOverride == "Prefer short sentences.")
     }
 }

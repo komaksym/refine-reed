@@ -55,6 +55,13 @@ public enum LaunchPresentation {
     public static func shouldRegisterLoginItem(isProbe: Bool, environment: [String: String]) -> Bool {
         !isProbe && environment["REED_SKIP_LOGIN_ITEM"] != "1"
     }
+
+    /// Strictly hosted-CI test gate used by the packaged all-buttons verifier.
+    public static func isForcedUntrustedForTest(environment: [String: String]) -> Bool {
+        environment["REED_FORCE_UNTRUSTED_FOR_TEST"] == "1"
+            && environment["GITHUB_ACTIONS"] == "true"
+            && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+    }
 }
 
 @MainActor
@@ -276,7 +283,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             section: LaunchPresentation.initialSection(
                 accessibilityTrusted: trusted,
                 hasAPIKey: model.hasAPIKey
-            )
+            ),
+            resettingHistory: true
         )
         if LaunchPresentation.shouldPromptForAccessibility(
             accessibilityTrusted: trusted,
@@ -488,13 +496,17 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func showWindow(section: AppSection) {
+    private func showWindow(section: AppSection, resettingHistory: Bool = false) {
         trustMonitor?.refresh()
         let model = ensureModel()
         if windowController == nil {
             windowController = ReedWindowController(model: model)
         }
-        windowController?.show(section: section)
+        if resettingHistory {
+            windowController?.showInitial(section: section)
+        } else {
+            windowController?.show(section: section)
+        }
     }
 
     private var statusText: String {

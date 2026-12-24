@@ -63,6 +63,7 @@ public struct CoachingView: View {
                             .font(ReedTheme.Fonts.helper)
                             .multilineTextAlignment(.trailing)
                             .lineLimit(2)
+                            .accessibilityIdentifier("coaching.feedback")
                     }
                     .foregroundStyle(model.coachingMessageIsError ? ReedTheme.removed : ReedTheme.secondaryInk)
                 }
@@ -116,6 +117,7 @@ public struct CoachingView: View {
                 Text("Your last 7 days")
                     .font(ReedTheme.Fonts.paneTitle)
                     .foregroundStyle(ReedTheme.ink)
+                    .accessibilityIdentifier("coaching.reportTitle")
                 Text("\(model.selectedReportPeriodLabel) · Generated \(formattedDate(report.generatedAt))")
                     .font(ReedTheme.Fonts.helper)
                     .foregroundStyle(ReedTheme.secondaryInk)
@@ -307,6 +309,7 @@ public struct CoachingView: View {
                 Text(archiveCountLabel(total: reports.count))
                     .font(ReedTheme.Fonts.helper)
                     .foregroundStyle(ReedTheme.secondaryInk)
+                    .accessibilityIdentifier("coaching.archiveCount")
             },
             card: {
                 ReedPanel {
@@ -339,6 +342,7 @@ public struct CoachingView: View {
 
     private func archiveRow(report: WeeklyCoachingReport) -> some View {
         let reports = model.reports
+        let reportID = report.id.map { String($0) } ?? "unassigned"
         let selected =
             report.id == model.selectedReportID
             || (model.selectedReportID == nil && report.id == reports.first?.id)
@@ -379,6 +383,14 @@ public struct CoachingView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(
+            "Report \(shortDate(report.generatedAt)), \(report.trigger.title), "
+                + "\(report.totalAccepted) \(report.totalAccepted == 1 ? "fix" : "fixes"), "
+                + (selected ? "Selected" : "Not selected")
+        )
+        .accessibilityValue(selected ? "Selected" : "Not selected")
+        .accessibilityIdentifier("coaching.archiveRow.\(reportID)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private var emptySection: some View {
@@ -410,6 +422,7 @@ public struct CoachingView: View {
                     }
                     .buttonStyle(ReedPrimaryButtonStyle())
                     .padding(.top, 2)
+                    .accessibilityIdentifier("coaching.generateReportEmptyButton")
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16)

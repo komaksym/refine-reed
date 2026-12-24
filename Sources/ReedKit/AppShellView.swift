@@ -38,10 +38,11 @@ struct DetailTitlebar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            TitlebarNavigationPill()
+            TitlebarNavigationPill(model: model)
             Text(model.section.title)
                 .font(ReedTheme.Fonts.paneTitle)
                 .foregroundStyle(ReedTheme.secondaryInk)
+                .accessibilityIdentifier("titlebar.sectionTitle")
             Spacer(minLength: 8)
             titlebarAction
         }
@@ -68,19 +69,36 @@ struct DetailTitlebar: View {
                 }
             }
             .buttonStyle(ReedSecondaryButtonStyle())
-            .accessibilityLabel("Generate coaching report now")
+            .accessibilityLabel("Generate report")
+            .accessibilityIdentifier("titlebar.generateReportButton")
         }
     }
 }
 
 private struct TitlebarNavigationPill: View {
+    @ObservedObject var model: AppModel
+
     var body: some View {
         HStack(spacing: 0) {
-            navigationButton(symbol: "chevron.left")
+            navigationButton(
+                symbol: "chevron.left",
+                label: "Back",
+                identifier: "titlebar.backButton",
+                enabled: model.canGoBack
+            ) {
+                model.goBack()
+            }
             Rectangle()
                 .fill(ReedTheme.border)
                 .frame(width: 1, height: 18)
-            navigationButton(symbol: "chevron.right")
+            navigationButton(
+                symbol: "chevron.right",
+                label: "Forward",
+                identifier: "titlebar.forwardButton",
+                enabled: model.canGoForward
+            ) {
+                model.goForward()
+            }
         }
         .frame(width: 80, height: 34)
         .background(
@@ -91,19 +109,26 @@ private struct TitlebarNavigationPill: View {
             Capsule()
                 .stroke(ReedTheme.border, lineWidth: 0.5)
         )
-        .accessibilityHidden(true)
     }
 
-    private func navigationButton(symbol: String) -> some View {
-        Button(action: {}) {
+    private func navigationButton(
+        symbol: String,
+        label: String,
+        identifier: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(ReedTheme.tertiaryInk)
+                .foregroundStyle(enabled ? ReedTheme.secondaryInk : ReedTheme.tertiaryInk.opacity(0.55))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(true)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -205,6 +230,8 @@ struct SidebarButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
+        .accessibilityLabel(section.title)
+        .accessibilityIdentifier("sidebar.\(section.rawValue)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 

@@ -79,6 +79,7 @@ public struct InsightsView: View {
                         .monospacedDigit()
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("insights.periodLabel")
                 }
                 Spacer(minLength: 8)
                 InsightRangePicker(
@@ -249,6 +250,7 @@ public struct InsightsView: View {
             sectionHeaderWithAccessory("Correction history") {
                 Text(historyCountLabel)
                     .lineLimit(1)
+                    .accessibilityIdentifier("insights.historyCount")
             }
             HStack(spacing: 8) {
                 ReedSearchField(
@@ -314,6 +316,7 @@ public struct InsightsView: View {
             )
             .font(ReedTheme.Fonts.rowTitleMedium)
             .foregroundStyle(ReedTheme.ink)
+            .accessibilityIdentifier("insights.emptyHistoryTitle")
             Text(
                 model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? "Write in Polish in any app. Accepted suggestions collect here, searchable by phrase."
@@ -395,6 +398,8 @@ private struct InsightRangePicker: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(range.title)
+                .accessibilityIdentifier("insights.range.\(range.rawValue)")
                 .accessibilityAddTraits(selection == range ? [.isSelected] : [])
             }
         }
