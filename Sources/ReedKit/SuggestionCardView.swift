@@ -32,13 +32,13 @@ public struct SuggestionCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 Text(presentation.headerTitle)
-                    .font(ReedTheme.Fonts.control)
+                    .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
                 Spacer(minLength: 8)
                 Button(action: onToggleWhy) {
                     HStack(spacing: 8) {
                         Image(systemName: "sparkles")
-                            .font(ReedTheme.Fonts.captionMedium)
+                            .font(ReedTheme.Fonts.bodyMedium)
                         Text(presentation.whyButtonTitle)
                     }
                 }
@@ -68,7 +68,7 @@ public struct SuggestionCardView: View {
                 Button(action: onDismiss) {
                     HStack(spacing: 8) {
                         Image(systemName: "trash")
-                            .font(ReedTheme.Fonts.captionMedium)
+                            .font(ReedTheme.Fonts.bodyMedium)
                         Text("\(presentation.dismissTitle) (\(presentation.dismissHint))")
                     }
                 }
@@ -115,7 +115,7 @@ public struct SuggestionCardView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                            .font(ReedTheme.Fonts.captionMedium)
+                            .font(ReedTheme.Fonts.bodyMedium)
                             .foregroundStyle(enabled ? ReedTheme.accent : ReedTheme.tertiaryInk)
                         Text(editChipLabel(edit))
                             .strikethrough(!enabled, color: ReedTheme.tertiaryInk)
@@ -186,10 +186,7 @@ struct ExplanationBullets: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(SuggestionCardBuilder.bullets(from: text).enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 8) {
-                    Circle()
-                        .fill(ReedTheme.secondaryInk)
-                        .frame(width: 4, height: 4)
-                        .padding(.top, 8)
+                    ReedListMarker()
                     Text(line)
                         .font(ReedTheme.Fonts.body)
                         .foregroundStyle(ReedTheme.ink)
@@ -244,7 +241,7 @@ public struct SuggestionErrorCardView: View {
                 Button(action: onDismiss) {
                     HStack(spacing: 8) {
                         Image(systemName: "trash")
-                            .font(ReedTheme.Fonts.captionMedium)
+                            .font(ReedTheme.Fonts.bodyMedium)
                         Text("Dismiss (Esc)")
                     }
                 }

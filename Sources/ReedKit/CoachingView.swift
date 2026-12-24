@@ -201,7 +201,7 @@ public struct CoachingView: View {
                         Image(systemName: group.category.symbolName)
                             .font(ReedTheme.Fonts.iconTile)
                             .foregroundStyle(ReedTheme.accent)
-                            .frame(width: 16, height: 16, alignment: .center)
+                            .frame(width: 24, height: 16, alignment: .center)
                         Text(group.category.title)
                             .font(ReedTheme.Fonts.sectionHeader)
                             .foregroundStyle(ReedTheme.secondaryInk)
@@ -209,10 +209,7 @@ public struct CoachingView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(group.examples) { example in
                             HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "arrow.right")
-                                    .font(ReedTheme.Fonts.bodyMedium)
-                                    .foregroundStyle(ReedTheme.secondaryInk)
-                                    .frame(width: 16, height: 20)
+                                ReedListMarker()
                                 ReedDiffText(
                                     segments: TextDiff.segments(
                                         original: example.original,
@@ -261,10 +258,7 @@ public struct CoachingView: View {
                             rowDivider
                         }
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: tip.category.symbolName)
-                                .font(ReedTheme.Fonts.iconTile)
-                                .foregroundStyle(ReedTheme.accent)
-                                .frame(width: 16, height: 20)
+                            ReedListMarker()
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(tip.category.title)
                                     .font(ReedTheme.Fonts.sectionHeader)

@@ -276,6 +276,10 @@ enum ReedSnapshotRenderer {
 
         let windowSize = CGSize(width: 800, height: 735)
         let insightsWindowSize = CGSize(width: 800, height: 992)
+        let insightsFullSize = CGSize(width: 800, height: 3000)
+        let coachingFullSize = CGSize(width: 800, height: 2600)
+        let settingsFullSize = CGSize(width: 800, height: 2000)
+        let insightsErrorMessage = HistoryStoreError.sqlite("database disk image is malformed").message
 
         model.openSection(.insights)
         try render(
@@ -292,6 +296,22 @@ enum ReedSnapshotRenderer {
             title: "Refine Reed",
             to: directory.appendingPathComponent("insights-window-dark.png")
         )
+        try render(
+            AppShellView(model: model),
+            size: insightsFullSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("insights-full-dark.png")
+        )
+        try render(
+            AppShellView(model: model),
+            size: insightsFullSize,
+            scheme: .dark,
+            opaque: true,
+            afterAppear: { model.insightsError = insightsErrorMessage },
+            to: directory.appendingPathComponent("insights-error-dark.png")
+        )
+        model.insightsError = nil
 
         model.openSection(.coaching)
         try render(
@@ -307,6 +327,20 @@ enum ReedSnapshotRenderer {
             scheme: .light,
             opaque: true,
             to: directory.appendingPathComponent("coaching-light.png")
+        )
+        try render(
+            AppShellView(model: model),
+            size: coachingFullSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("coaching-full-dark.png")
+        )
+        try render(
+            AppShellView(model: model),
+            size: coachingFullSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("coaching-full-light.png")
         )
 
         model.openSection(.settings)
@@ -338,6 +372,20 @@ enum ReedSnapshotRenderer {
             title: "Refine Reed",
             to: directory.appendingPathComponent("settings-window-light.png")
         )
+        try render(
+            AppShellView(model: model),
+            size: settingsFullSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("settings-full-dark.png")
+        )
+        try render(
+            AppShellView(model: model),
+            size: settingsFullSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("settings-full-light.png")
+        )
 
         model.openSection(.insights)
         try render(
@@ -347,6 +395,22 @@ enum ReedSnapshotRenderer {
             opaque: true,
             to: directory.appendingPathComponent("insights-light.png")
         )
+        try render(
+            AppShellView(model: model),
+            size: insightsFullSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("insights-full-light.png")
+        )
+        try render(
+            AppShellView(model: model),
+            size: insightsFullSize,
+            scheme: .light,
+            opaque: true,
+            afterAppear: { model.insightsError = insightsErrorMessage },
+            to: directory.appendingPathComponent("insights-error-light.png")
+        )
+        model.insightsError = nil
 
         let collapsedSuggestion = Suggestion(
             original: "Lubie kawe.",
@@ -499,6 +563,40 @@ enum ReedSnapshotRenderer {
             to: directory.appendingPathComponent("card-error-dark.png")
         )
 
+        let disabledPresentation = SuggestionCardBuilder.build(
+            suggestion: collapsedSuggestion,
+            enabledEditIDs: [],
+            showWhy: false
+        )
+        let disabledEditor = SuggestionCardBuilder.attributedEditorText(
+            original: collapsedSuggestion.original,
+            edits: []
+        )
+        try render(
+            CardScenarioView(
+                presentation: disabledPresentation,
+                editorText: disabledEditor,
+                canvasHeight: 620,
+                scheme: .light
+            ),
+            size: CGSize(width: 860, height: 620),
+            scheme: .light,
+            opaque: false,
+            to: directory.appendingPathComponent("card-disabled-light.png")
+        )
+        try render(
+            CardScenarioView(
+                presentation: disabledPresentation,
+                editorText: disabledEditor,
+                canvasHeight: 620,
+                scheme: .dark
+            ),
+            size: CGSize(width: 860, height: 620),
+            scheme: .dark,
+            opaque: false,
+            to: directory.appendingPathComponent("card-disabled-dark.png")
+        )
+
         var firstRunAccessibilityTrusted = false
         let firstRunStore = try HistoryStore(path: ":memory:")
         let firstRunConfigStore = SnapshotConfigStore(config: AppConfig(modelID: config.modelID))
@@ -556,8 +654,8 @@ enum ReedSnapshotRenderer {
         )
 
         let summary = """
-            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png
-            Window: 800x735pt (insights 800x992pt, first-run 760x620pt) · Sidebar: 220pt · Model: \(config.modelID)
+            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png
+            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2000pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
             to: directory.appendingPathComponent("snapshots.txt"),
@@ -633,6 +731,7 @@ enum ReedSnapshotRenderer {
         size: CGSize,
         scheme: ColorScheme,
         opaque: Bool,
+        afterAppear: (() -> Void)? = nil,
         to url: URL
     ) throws {
         let root =
@@ -660,6 +759,10 @@ enum ReedSnapshotRenderer {
         hosting.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        if let afterAppear {
+            afterAppear()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        }
         hosting.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
 

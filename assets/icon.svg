@@ -3,6 +3,6 @@
   <desc id="rr-icon-desc">Two pitch-black diagonal precision-cut reed blades on a pure-white squircle.</desc>
   <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="#FAFAFA"/>
   <rect x="1" y="1" width="1022" height="1022" rx="223" ry="223" fill="none" stroke="#E5E5E5" stroke-width="2"/>
-  <path fill="#0A0A0A" d="M 546.41 240 L 704.8 240 L 240 704.8 L 240 546.41 Z"/>
-  <path fill="#0A0A0A" d="M 784 319.2 L 784 477.59 L 477.59 784 L 319.2 784 Z"/>
+  <path fill="#0A0A0A" d="M 585.15 217 L 748.31 217 L 217 748.31 L 217 585.15 Q 217 553.15 239.63 530.52 L 530.52 239.63 Q 553.15 217 585.15 217 Z"/>
+  <path fill="#0A0A0A" d="M 438.85 807 L 275.69 807 L 807 275.69 L 807 438.85 Q 807 470.85 784.37 493.48 L 493.48 784.37 Q 470.85 807 438.85 807 Z"/>
 </svg>

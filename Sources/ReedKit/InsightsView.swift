@@ -341,7 +341,7 @@ struct CategoryStatRow: View {
             Image(systemName: category.symbolName)
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(count > 0 ? ReedTheme.accent : ReedTheme.tertiaryInk)
-                .frame(width: 16, height: 16, alignment: .center)
+                .frame(width: 24, height: 16, alignment: .center)
             Text(category.title)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.secondaryInk)

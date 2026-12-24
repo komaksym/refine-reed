@@ -212,7 +212,6 @@ private struct ReedButtonChrome: View {
             .overlay(focusRing)
             .contentShape(shape)
             .onHover { isHovering = $0 }
-            .opacity(isEnabled ? 1 : 0.45)
     }
 
     private var shape: RoundedRectangle {
@@ -226,11 +225,14 @@ private struct ReedButtonChrome: View {
     }
 
     private var font: Font {
-        if case .primary = variant { return ReedTheme.Fonts.controlSemibold }
-        return ReedTheme.Fonts.control
+        ReedTheme.Fonts.control
     }
 
     private var foreground: Color {
+        if !isEnabled {
+            if case .navigation = variant { return ReedTheme.tertiaryInk }
+            return ReedTheme.secondaryInk
+        }
         switch variant {
         case .primary:
             return ReedTheme.accentContrast
@@ -246,6 +248,14 @@ private struct ReedButtonChrome: View {
     }
 
     private var fill: Color {
+        if !isEnabled {
+            switch variant {
+            case .primary, .secondary, .destructive, .toggleChip:
+                return ReedTheme.controlFill
+            case .quiet, .icon, .navigation:
+                return Color.clear
+            }
+        }
         let pressed = configuration.isPressed && isEnabled
         let hovering = isHovering && isEnabled
         switch variant {
@@ -274,6 +284,14 @@ private struct ReedButtonChrome: View {
     }
 
     private var stroke: Color {
+        if !isEnabled {
+            switch variant {
+            case .primary, .secondary, .destructive, .toggleChip:
+                return ReedTheme.controlStroke
+            case .quiet, .icon, .navigation:
+                return Color.clear
+            }
+        }
         switch variant {
         case .primary, .quiet, .icon, .navigation:
             return Color.clear
@@ -290,7 +308,9 @@ private struct ReedButtonChrome: View {
         switch variant {
         case .icon, .navigation:
             return 0
-        case .primary, .secondary, .destructive, .quiet, .toggleChip:
+        case .primary, .secondary, .destructive:
+            return 16
+        case .quiet, .toggleChip:
             return 12
         }
     }
@@ -436,7 +456,7 @@ private struct ReedRowButtonChrome: View {
     private var horizontalPadding: CGFloat {
         switch kind {
         case .sidebar:
-            return 12
+            return 8
         case .archive:
             return 16
         }
@@ -445,7 +465,7 @@ private struct ReedRowButtonChrome: View {
     private var minHeight: CGFloat {
         switch kind {
         case .sidebar:
-            return 36
+            return 40
         case .archive:
             return 44
         }
@@ -490,8 +510,7 @@ private struct ReedSegmentButtonChrome: View {
             .font(ReedTheme.Fonts.control)
             .foregroundStyle(isSelected ? ReedTheme.ink : ReedTheme.secondaryInk)
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .frame(minWidth: 84, minHeight: 28)
+            .frame(width: 104, height: 28)
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
                     .fill(fill)
@@ -726,5 +745,15 @@ public struct StatusDot: View {
                 Circle()
                     .stroke(color.opacity(0.25), lineWidth: ReedTheme.Stroke.ui)
             )
+    }
+}
+
+struct ReedListMarker: View {
+    var body: some View {
+        Circle()
+            .fill(ReedTheme.secondaryInk)
+            .frame(width: 4, height: 4)
+            .frame(width: 16, alignment: .center)
+            .padding(.top, 8)
     }
 }

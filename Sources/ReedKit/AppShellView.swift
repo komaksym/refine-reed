@@ -141,7 +141,7 @@ struct SidebarView: View {
                 sidebarGroup("Workspace", sections: [.insights, .coaching])
                 sidebarGroup("Preferences", sections: [.settings])
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 8)
             .padding(.top, 8)
 
             Spacer(minLength: 16)
@@ -163,7 +163,7 @@ struct SidebarView: View {
             Text(title)
                 .font(ReedTheme.Fonts.sidebarSection)
                 .foregroundStyle(ReedTheme.secondaryInk)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 8)
             VStack(spacing: 4) {
                 ForEach(sections) { section in
                     SidebarButton(
@@ -191,7 +191,7 @@ struct SidebarView: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -210,7 +210,7 @@ struct SidebarButton: View {
                     .font(ReedTheme.Fonts.iconTile)
                     .symbolVariant(.fill)
                     .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
-                    .frame(width: 20)
+                    .frame(width: 20, alignment: .leading)
                 Text(section.title)
                     .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)
                     .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
