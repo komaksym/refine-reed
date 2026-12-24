@@ -33,7 +33,7 @@ struct SuggestionCardPresentationTests {
             enabledEditIDs: [0, 1],
             showWhy: false
         )
-        #expect(full.headerTitle == "Ortografia – Polish")
+        #expect(full.headerTitle == "Spelling – Polish")
         #expect(full.whyButtonTitle == "Why")
         #expect(full.explanationHeading == "Explanation – Polish")
         #expect(full.applyTitle == "Apply")
@@ -226,7 +226,19 @@ struct SuggestionCardPresentationTests {
             showWhy: false
         )
         #expect(!presentation.hasMultipleEdits)
-        #expect(presentation.headerTitle == "Fleksja – Polish")
+        #expect(presentation.headerTitle == "Inflection – Polish")
         #expect(presentation.previewText == "Wczoraj poszedłem do sklepu.")
+
+        let loanword = makeSuggestion(
+            original: "Zrób review tego PR.",
+            suggested: "Zrób przegląd tego PR.",
+            category: .loanword
+        )
+        let loanwordPresentation = SuggestionCardBuilder.build(
+            suggestion: loanword,
+            enabledEditIDs: [0],
+            showWhy: false
+        )
+        #expect(loanwordPresentation.headerTitle == "English / Ukrainian – Polish")
     }
 }

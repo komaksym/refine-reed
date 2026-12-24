@@ -96,17 +96,21 @@ struct MistakeCategoryTests {
         #expect(category == .syntax)
     }
 
-    @Test("Polish category titles, short titles and tips are localized")
-    func polishCopy() {
-        #expect(MistakeCategory.punctuation.title == "Interpunkcja")
-        #expect(MistakeCategory.spelling.title == "Ortografia")
-        #expect(MistakeCategory.inflection.title == "Fleksja")
-        #expect(MistakeCategory.syntax.title == "Składnia")
-        #expect(MistakeCategory.style.title == "Styl")
-        #expect(MistakeCategory.loanword.title == "Zapożyczenia")
-        #expect(MistakeCategory.loanword.shortTitle == "Zapożyczenia")
-        #expect(MistakeCategory.inflection.tip.contains("Dopasuj"))
-        #expect(MistakeCategory.loanword.tip.contains("Zastępuj"))
+    @Test("English category titles, short titles and tips are localized")
+    func englishCopy() {
+        #expect(MistakeCategory.punctuation.title == "Punctuation")
+        #expect(MistakeCategory.spelling.title == "Spelling")
+        #expect(MistakeCategory.inflection.title == "Inflection")
+        #expect(MistakeCategory.syntax.title == "Syntax")
+        #expect(MistakeCategory.style.title == "Style")
+        #expect(MistakeCategory.loanword.title == "Loanword")
+        #expect(MistakeCategory.loanword.shortTitle == "English / Ukrainian")
+        #expect(MistakeCategory.punctuation.tip.contains("Check commas before „że”, „który”"))
+        #expect(MistakeCategory.spelling.tip.contains("Watch Polish diacritics and pairs like ó/u, rz/ż, and ch/h."))
+        #expect(MistakeCategory.inflection.tip.contains("Match case, gender, and number endings"))
+        #expect(MistakeCategory.syntax.tip.contains("Keep word order natural and avoid calques"))
+        #expect(MistakeCategory.style.tip.contains("Prefer short, neutral sentences"))
+        #expect(MistakeCategory.loanword.tip.contains("Replace English or Ukrainian insertions"))
         for category in MistakeCategory.allCases {
             #expect(!category.title.isEmpty)
             #expect(!category.shortTitle.isEmpty)

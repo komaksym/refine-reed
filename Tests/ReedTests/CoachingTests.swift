@@ -82,15 +82,19 @@ struct CoachingTests {
         #expect(report.count(for: .punctuation) == 0)
         #expect(report.recurringEdits.count == 1)
         #expect(report.recurringEdits.first?.count == 2)
-        #expect(report.summary.contains("przyjęto 3 poprawki"))
-        #expect(report.summary.contains("Najczęstsza kategoria to Fleksja (2 poprawki)"))
-        #expect(report.summary.contains("powtórzył się 2 razy"))
+        #expect(report.summary.contains("You accepted 3 Polish corrections in the last 7 days."))
+        #expect(!report.summary.contains("przyjęto"))
+        #expect(report.summary.contains("The most frequent category was Inflection (2)."))
+        #expect(report.summary.contains("The same edit recurred 2 times"))
+        #expect(report.summary.contains("„Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”"))
         #expect(report.tips.count == 2)
         #expect(report.tips[0].category == .inflection)
-        #expect(report.tips[0].text.contains("Dopasuj"))
-        #expect(report.tips[0].text.contains("powtórzył się"))
+        #expect(report.tips[0].text.contains("Match case, gender, and number endings"))
+        #expect(!report.tips[0].text.contains("Dopasuj"))
+        #expect(report.tips[0].text.contains("This pattern recurred 2 times this week"))
         #expect(report.tips[1].category == .loanword)
-        #expect(report.tips[1].text.contains("Zastępuj"))
+        #expect(report.tips[1].text.contains("Replace English or Ukrainian insertions"))
+        #expect(!report.tips[1].text.contains("This pattern recurred"))
         #expect(report.categoryExamples.count == 2)
         let inflectionExamples = report.examples(for: .inflection)
         #expect(inflectionExamples.count == 1)
@@ -140,9 +144,11 @@ struct CoachingTests {
         #expect(report.categoryCounts.isEmpty)
         #expect(report.recurringEdits.isEmpty)
         #expect(report.categoryExamples.isEmpty)
-        #expect(report.summary.contains("Brak przyjętych poprawek"))
+        #expect(report.summary.contains("No accepted corrections in the last 7 days"))
+        #expect(!report.summary.contains("Brak przyjętych"))
         #expect(report.tips.count == 1)
-        #expect(report.tips[0].text.contains("Przeczytaj"))
+        #expect(report.tips[0].text.contains("Reread each sentence once before sending"))
+        #expect(!report.tips[0].text.contains("Przeczytaj"))
     }
 
     @Test("Weekly report includes up to three deduplicated examples per category")
@@ -180,8 +186,8 @@ struct CoachingTests {
         #expect(report.examples(for: .style).isEmpty)
     }
 
-    @Test("Polish summary uses natural plural forms")
-    func polishPlurals() {
+    @Test("English summary uses natural plural forms")
+    func englishPlurals() {
         let now = makeDate(2026, 12, 23, 12)
         func report(count: Int) -> WeeklyCoachingReport {
             let corrections = (0..<count).map { index in
@@ -199,9 +205,15 @@ struct CoachingTests {
                 calendar: calendar
             )
         }
-        #expect(report(count: 1).summary.contains("przyjęto 1 poprawkę"))
-        #expect(report(count: 2).summary.contains("przyjęto 2 poprawki"))
-        #expect(report(count: 5).summary.contains("przyjęto 5 poprawek"))
+        #expect(report(count: 1).summary.contains("You accepted 1 Polish correction in the last 7 days."))
+        #expect(report(count: 2).summary.contains("You accepted 2 Polish corrections in the last 7 days."))
+        #expect(report(count: 5).summary.contains("You accepted 5 Polish corrections in the last 7 days."))
+    }
+
+    @Test("Trigger labels use English copy")
+    func triggerTitles() {
+        #expect(CoachingTrigger.scheduled.title == "Weekly schedule")
+        #expect(CoachingTrigger.onDemand.title == "On demand")
     }
 
     @Test("Legacy report JSON without examples still decodes")
@@ -225,6 +237,122 @@ struct CoachingTests {
         let encoded = try JSONEncoder().encode(report)
         let decoded = try JSONDecoder().decode(WeeklyCoachingReport.self, from: encoded)
         #expect(decoded == report)
+    }
+
+    @Test("Previously stored Polish reports decode with English generated copy and preserved examples")
+    func legacyPolishReportDecoding() throws {
+        let json = """
+            {
+              "generatedAt": 0,
+              "periodStart": 0,
+              "periodEnd": 0,
+              "trigger": "scheduled",
+              "totalAccepted": 3,
+              "categoryCounts": [
+                {"category": "inflection", "count": 2},
+                {"category": "loanword", "count": 1}
+              ],
+              "recurringEdits": [
+                {
+                  "original": "Wczoraj poszłem do sklepu.",
+                  "suggestion": "Wczoraj poszedłem do sklepu.",
+                  "category": "inflection",
+                  "count": 2,
+                  "lastSeen": 0
+                }
+              ],
+              "summary": "W ciągu ostatnich 7 dni przyjęto 3 poprawki w języku polskim. Najczęstsza kategoria to Fleksja (2 poprawki). Ten sam wzorzec powtórzył się 2 razy: „Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”.",
+              "tips": [
+                {
+                  "category": "inflection",
+                  "text": "Dopasuj przypadek, rodzaj i liczbę końcówek; przeczytaj ponownie pary rzeczownik–przymiotnik. Ten wzorzec powtórzył się w tym tygodniu 2 razy — zwolnij, gdy go zauważysz."
+                },
+                {
+                  "category": "loanword",
+                  "text": "Zastępuj angielskie i ukraińskie wtrącenia polskimi słowami, gdy znaczenie pozostaje jasne."
+                }
+              ],
+              "categoryExamples": [
+                {
+                  "category": "inflection",
+                  "examples": [
+                    {
+                      "original": "Wczoraj poszłem do sklepu.",
+                      "suggestion": "Wczoraj poszedłem do sklepu."
+                    }
+                  ]
+                }
+              ]
+            }
+            """
+        let report = try JSONDecoder().decode(WeeklyCoachingReport.self, from: Data(json.utf8))
+        #expect(report.trigger == .scheduled)
+        #expect(report.summary.contains("You accepted 3 Polish corrections in the last 7 days."))
+        #expect(!report.summary.contains("Najczęstsza"))
+        #expect(report.summary.contains("The most frequent category was Inflection (2)."))
+        let recurringSummary =
+            "The same edit recurred 2 times: „Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”."
+        #expect(report.summary.contains(recurringSummary))
+        #expect(report.tips.count == 2)
+        #expect(report.tips[0].text.contains("Match case, gender, and number endings"))
+        #expect(!report.tips[0].text.contains("Dopasuj"))
+        #expect(report.tips[0].text.contains("This pattern recurred 2 times this week"))
+        #expect(report.tips[1].text.contains("Replace English or Ukrainian insertions"))
+        let examples = report.examples(for: .inflection)
+        #expect(examples.count == 1)
+        #expect(examples.first?.original == "Wczoraj poszłem do sklepu.")
+        #expect(examples.first?.suggestion == "Wczoraj poszedłem do sklepu.")
+        #expect(report.recurringEdits.first?.original == "Wczoraj poszłem do sklepu.")
+        let roundTrip = try JSONDecoder().decode(WeeklyCoachingReport.self, from: try JSONEncoder().encode(report))
+        #expect(roundTrip == report)
+    }
+
+    @Test("Previously stored empty Polish report decodes with English summary and tip")
+    func legacyPolishEmptyReportDecoding() throws {
+        let json = """
+            {
+              "generatedAt": 0,
+              "periodStart": 0,
+              "periodEnd": 0,
+              "trigger": "onDemand",
+              "totalAccepted": 0,
+              "categoryCounts": [],
+              "recurringEdits": [],
+              "summary": "Brak przyjętych poprawek w ostatnich 7 dniach. Pisz dalej po polsku — pierwsza zaakceptowana poprawka rozpocznie kolejny raport.",
+              "tips": [
+                {
+                  "category": "style",
+                  "text": "Przeczytaj każde zdanie raz przed wysłaniem; zaakceptowane poprawki ukształtują przyszły raport."
+                }
+              ]
+            }
+            """
+        let report = try JSONDecoder().decode(WeeklyCoachingReport.self, from: Data(json.utf8))
+        #expect(report.summary.contains("No accepted corrections in the last 7 days."))
+        #expect(report.tips.count == 1)
+        #expect(report.tips[0].text.contains("Reread each sentence once before sending"))
+        #expect(report.categoryExamples.isEmpty)
+    }
+
+    @Test("Legacy decoding preserves custom summaries and tips")
+    func legacyCustomCopyPreserved() throws {
+        let json = """
+            {
+              "generatedAt": 0,
+              "periodStart": 0,
+              "periodEnd": 0,
+              "trigger": "onDemand",
+              "totalAccepted": 1,
+              "categoryCounts": [{"category": "style", "count": 1}],
+              "recurringEdits": [],
+              "summary": "Custom note kept as stored.",
+              "tips": [{"category": "style", "text": "Keep this custom tip."}]
+            }
+            """
+        let report = try JSONDecoder().decode(WeeklyCoachingReport.self, from: Data(json.utf8))
+        #expect(report.summary == "Custom note kept as stored.")
+        #expect(report.tips.count == 1)
+        #expect(report.tips.first?.text == "Keep this custom tip.")
     }
 
     @Test("Sunday 19:00 local occurrence is computed before and after the boundary")

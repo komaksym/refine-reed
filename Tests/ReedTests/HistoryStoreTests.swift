@@ -325,13 +325,61 @@ struct HistoryStoreTests {
         #expect(reports[0].id == onDemand.id)
         #expect(reports[0].trigger == .onDemand)
         #expect(reports[1].id == saved.id)
-        #expect(reports[1].summary.contains("Brak przyjętych poprawek"))
+        #expect(reports[1].summary.contains("No accepted corrections in the last 7 days"))
         #expect(try store.latestReportDate(trigger: .scheduled) == now)
 
         try store.deleteAllHistory()
         #expect(try store.fetchCorrections().isEmpty)
         #expect(try store.fetchReports().isEmpty)
         #expect(try store.latestReportDate(trigger: .scheduled) == nil)
+    }
+
+    @Test("Stored legacy Polish reports return English copy and preserve examples")
+    func legacyReportFetchLocalizesCopy() throws {
+        let store = try makeStore()
+        let original = "Wczoraj poszłem do sklepu."
+        let suggestion = "Wczoraj poszedłem do sklepu."
+        let lastSeen = makeDate(2026, 12, 20, 10)
+        let legacy = WeeklyCoachingReport(
+            generatedAt: makeDate(2026, 12, 20, 19, 5),
+            periodStart: makeDate(2026, 12, 14, 0, 0),
+            periodEnd: makeDate(2026, 12, 20, 19, 5),
+            trigger: .scheduled,
+            totalAccepted: 2,
+            categoryCounts: [CategoryCount(category: .inflection, count: 2)],
+            recurringEdits: [
+                RecurringEdit(
+                    original: original,
+                    suggestion: suggestion,
+                    category: .inflection,
+                    count: 2,
+                    lastSeen: lastSeen
+                )
+            ],
+            summary:
+                "W ciągu ostatnich 7 dni przyjęto 2 poprawki w języku polskim. Najczęstsza kategoria to Fleksja (2 poprawki). Ten sam wzorzec powtórzył się 2 razy: „Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”.",
+            tips: [
+                CoachingTip(
+                    category: .inflection,
+                    text:
+                        "Dopasuj przypadek, rodzaj i liczbę końcówek; przeczytaj ponownie pary rzeczownik–przymiotnik. Ten wzorzec powtórzył się w tym tygodniu 2 razy — zwolnij, gdy go zauważysz."
+                )
+            ],
+            categoryExamples: [
+                CategoryExamples(
+                    category: .inflection,
+                    examples: [CoachingExample(original: original, suggestion: suggestion)]
+                )
+            ]
+        )
+        let saved = try store.saveReport(legacy)
+        let reports = try store.fetchReports()
+        #expect(reports.count == 1)
+        #expect(reports.first?.id == saved.id)
+        #expect(reports.first?.summary.contains("You accepted 2 Polish corrections in the last 7 days.") == true)
+        #expect(reports.first?.tips.first?.text.contains("Match case, gender, and number endings") == true)
+        #expect(reports.first?.examples(for: .inflection).first?.original == original)
+        #expect(reports.first?.examples(for: .inflection).first?.suggestion == suggestion)
     }
 
     @Test("History survives closing and reopening the SQLite file")
