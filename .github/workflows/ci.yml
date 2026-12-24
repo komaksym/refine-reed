@@ -145,3 +145,28 @@ jobs:
           if [ -f artifacts/ax-verification/verify-ax.log ]; then
             cat artifacts/ax-verification/verify-ax.log
           fi
+
+  installed-app:
+    name: Installed App (macOS 26)
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 3
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download signed app zip from macOS 15 verify job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: refine-reed-package
+          path: downloaded-artifact
+
+      - name: Verify installed app launch and reopen
+        run: |
+          if [ ! -f scripts/verify-installed.sh ]; then
+            echo "::error::scripts/verify-installed.sh is missing"
+            exit 1
+          fi
+          bash scripts/verify-installed.sh "downloaded-artifact/dist/Refine Reed.zip"
