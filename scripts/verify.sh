@@ -176,7 +176,7 @@ new_refine_pids() {
 
 app_activation_type() {
     local pid="$1"
-    "$LSAPPINFO_BIN" info -only ApplicationType -app "$pid" 2>/dev/null \
+    "$LSAPPINFO_BIN" info -app "$pid" 2>/dev/null \
         | sed -nE 's/.*type="([^"]+)".*/\1/p' | head -n 1 || true
 }
 

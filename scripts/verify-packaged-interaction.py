@@ -113,7 +113,7 @@ def wait_foreground(pid: int, timeout: float = 6.0) -> str:
         if not is_alive(pid):
             break
         result = subprocess.run(
-            [LSAPPINFO, "info", "-only", "ApplicationType", "-app", str(pid)],
+            [LSAPPINFO, "info", "-app", str(pid)],
             capture_output=True,
             text=True,
             timeout=5,

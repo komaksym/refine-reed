@@ -163,6 +163,7 @@ done
 """,
             )
             write_executable(root / "bin" / "lsappinfo", """#!/bin/bash
+[[ "$1" == info && "$2" == -app ]] || exit 1
 echo 'type="Foreground"'
 """)
             env = os.environ.copy()
