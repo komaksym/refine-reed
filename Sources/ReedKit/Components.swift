@@ -8,54 +8,16 @@ public struct ReedMark: View {
         self.size = size
     }
 
+    private static let icon: NSImage = {
+        let path = Bundle.main.path(forResource: "AppIcon", ofType: "icns") ?? "assets/AppIcon.icns"
+        return NSImage(contentsOfFile: path) ?? NSApplication.shared.applicationIconImage
+    }()
+
     public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-                .fill(ReedTheme.accent)
-            Canvas { context, canvasSize in
-                let w = canvasSize.width
-                let h = canvasSize.height
-                var stem = Path()
-                stem.move(to: CGPoint(x: w * 0.28, y: h * 0.80))
-                stem.addCurve(
-                    to: CGPoint(x: w * 0.68, y: h * 0.20),
-                    control1: CGPoint(x: w * 0.40, y: h * 0.64),
-                    control2: CGPoint(x: w * 0.55, y: h * 0.44)
-                )
-                context.stroke(
-                    stem, with: .color(.white.opacity(0.95)),
-                    style: StrokeStyle(lineWidth: size * 0.075, lineCap: .round))
-
-                var leafLeft = Path()
-                leafLeft.move(to: CGPoint(x: w * 0.47, y: h * 0.55))
-                leafLeft.addQuadCurve(
-                    to: CGPoint(x: w * 0.24, y: h * 0.38),
-                    control: CGPoint(x: w * 0.32, y: h * 0.56)
-                )
-                leafLeft.addQuadCurve(
-                    to: CGPoint(x: w * 0.47, y: h * 0.55),
-                    control: CGPoint(x: w * 0.38, y: h * 0.45)
-                )
-                context.fill(leafLeft, with: .color(.white.opacity(0.88)))
-
-                var leafRight = Path()
-                leafRight.move(to: CGPoint(x: w * 0.55, y: h * 0.45))
-                leafRight.addQuadCurve(
-                    to: CGPoint(x: w * 0.78, y: h * 0.42),
-                    control: CGPoint(x: w * 0.68, y: h * 0.35)
-                )
-                leafRight.addQuadCurve(
-                    to: CGPoint(x: w * 0.55, y: h * 0.45),
-                    control: CGPoint(x: w * 0.66, y: h * 0.50)
-                )
-                context.fill(leafRight, with: .color(.white.opacity(0.8)))
-
-                let headRect = CGRect(x: w * 0.60, y: h * 0.13, width: w * 0.16, height: h * 0.28)
-                context.fill(Path(ellipseIn: headRect), with: .color(.white.opacity(0.95)))
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image(nsImage: Self.icon)
+            .resizable()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
@@ -199,6 +161,8 @@ public struct ReedSearchField: View {
 }
 
 public struct ReedPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -211,6 +175,7 @@ public struct ReedPrimaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(ReedTheme.accent.opacity(configuration.isPressed ? 0.78 : 1))
             )
+            .opacity(isEnabled ? 1 : 0.48)
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
