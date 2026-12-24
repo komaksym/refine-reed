@@ -38,10 +38,10 @@ struct SidebarView: View {
                 ReedMark(size: 26)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Refine Reed")
-                        .font(ReedTheme.Fonts.display(17, weight: .semibold))
+                        .font(ReedTheme.Fonts.display(16.5, weight: .semibold))
                         .foregroundStyle(ReedTheme.ink)
                     Text("Neutral Polish, always on")
-                        .font(ReedTheme.Fonts.body(10.5))
+                        .font(ReedTheme.Fonts.body(11))
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .lineLimit(1)
                 }
@@ -51,7 +51,7 @@ struct SidebarView: View {
 
             Spacer().frame(height: 24)
 
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 sidebarGroup("Workspace", sections: [.insights, .coaching])
                 sidebarGroup("Preferences", sections: [.settings])
             }
@@ -68,18 +68,18 @@ struct SidebarView: View {
         .background(ReedTheme.sidebar)
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(ReedTheme.border.opacity(0.75))
+                .fill(ReedTheme.sidebarBorder)
                 .frame(width: 1)
         }
     }
 
     private func sidebarGroup(_ title: String, sections: [AppSection]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(ReedTheme.Fonts.label(11.5, weight: .medium))
-                .foregroundStyle(ReedTheme.tertiaryInk)
+                .font(ReedTheme.Fonts.label(12, weight: .medium))
+                .foregroundStyle(ReedTheme.secondaryInk)
                 .padding(.horizontal, 10)
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 ForEach(sections) { section in
                     SidebarButton(
                         section: section,
@@ -94,6 +94,10 @@ struct SidebarView: View {
 
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: 9) {
+            Rectangle()
+                .fill(ReedTheme.sidebarDivider)
+                .frame(height: 1)
+
             if !model.accessibilityTrusted {
                 Button {
                     model.openSection(.settings)
@@ -102,36 +106,41 @@ struct SidebarView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(ReedTheme.butter)
-                        Text("Accessibility permission needed")
-                            .font(ReedTheme.Fonts.label(11, weight: .medium))
+                        Text("Enable Accessibility")
+                            .font(ReedTheme.Fonts.label(11.5, weight: .medium))
                             .foregroundStyle(ReedTheme.ink)
                             .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(ReedTheme.butterWash.opacity(0.8))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(ReedTheme.butter.opacity(0.22), lineWidth: 0.8)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-            }
-            HStack(spacing: 7) {
-                StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent)
-                Text(model.statusText)
-                    .font(ReedTheme.Fonts.label(11.5, weight: .medium))
-                    .foregroundStyle(ReedTheme.ink)
-                    .lineLimit(1)
+                .accessibilityLabel("Accessibility permission needed. Open Settings.")
+            } else {
+                HStack(spacing: 7) {
+                    StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent)
+                    Text(model.statusText)
+                        .font(ReedTheme.Fonts.label(11.5, weight: .medium))
+                        .foregroundStyle(ReedTheme.ink)
+                        .lineLimit(1)
+                }
             }
             Text("History stays on this Mac")
-                .font(ReedTheme.Fonts.body(10.5))
+                .font(ReedTheme.Fonts.body(11))
                 .foregroundStyle(ReedTheme.secondaryInk)
         }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(ReedTheme.panel.opacity(0.7))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(ReedTheme.border.opacity(0.85), lineWidth: 0.8)
-        )
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
     }
 }
 
@@ -139,6 +148,8 @@ struct SidebarButton: View {
     let section: AppSection
     let selected: Bool
     let action: () -> Void
+
+    @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
@@ -156,11 +167,17 @@ struct SidebarButton: View {
             .frame(height: 38)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? ReedTheme.sidebarSelection : Color.clear)
+                    .fill(rowBackground)
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private var rowBackground: Color {
+        if selected { return ReedTheme.sidebarSelection }
+        return isHovering ? ReedTheme.rowHover : Color.clear
     }
 }
