@@ -8,7 +8,7 @@ private func runRefineReed() {
         let outputPath = arguments.count > probeIndex + 1 ? arguments[probeIndex + 1] : "idle-rss.json"
         let seconds = arguments.count > probeIndex + 2 ? (Double(arguments[probeIndex + 2]) ?? 1.5) : 1.5
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(ReedAppPresentation.activationPolicy(isProbe: true))
         let delegate = ReedAppDelegate(probeMode: true, probeOutputPath: outputPath, probeSeconds: seconds)
         app.delegate = delegate
         app.run()
@@ -16,9 +16,10 @@ private func runRefineReed() {
     }
 
     let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(ReedAppPresentation.activationPolicy(isProbe: false))
     let delegate = ReedAppDelegate()
     app.delegate = delegate
+    ReedMainMenu.install(on: app, settingsTarget: delegate)
     app.run()
 }
 

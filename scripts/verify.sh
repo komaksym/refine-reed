@@ -106,8 +106,8 @@ cat "$ART/package.log" >> "$LOG"
 APP="$ROOT/dist/Refine Reed.app"
 require_file "$APP/Contents/MacOS/RefineReed"
 require_file "$APP/Contents/Info.plist"
-if [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist")" != "true" ]; then
-    say "LSUIElement is not true"
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist")" != "false" ]; then
+    say "LSUIElement is not false"
     exit 1
 fi
 if [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" != "14.0" ]; then
@@ -119,7 +119,7 @@ if ! /usr/bin/codesign --verify --deep --strict "$APP" > "$ART/codesign.log" 2>&
     say "codesign verification failed"
     exit 1
 fi
-record "package: Refine Reed.app built, LSUIElement=true, LSMinimumSystemVersion=14.0, codesign verification passed"
+record "package: Refine Reed.app built, LSUIElement=false, LSMinimumSystemVersion=14.0, codesign verification passed"
 
 if ! swift build -c release --product ReedSnapshots > "$ART/snapshots-build.log" 2>&1; then
     cat "$ART/snapshots-build.log" | tee -a "$LOG"
@@ -133,14 +133,14 @@ if ! "$ROOT/.build/release/ReedSnapshots" "$ART" > "$ART/snapshots.log" 2>&1; th
 fi
 cat "$ART/snapshots.log" >> "$LOG"
 SNAPSHOT_NOTES=""
-for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png; do
+for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png first-run.png first-run-granted.png; do
     require_file "$ART/$image"
     dims="$(sips -g pixelWidth -g pixelHeight "$ART/$image" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w"x"h}')"
     SNAPSHOT_NOTES="$SNAPSHOT_NOTES $image=$dims"
 done
 record "snapshots:$SNAPSHOT_NOTES"
 
-section "7/8 LaunchServices window check"
+section "7/8 LaunchServices window, activation and hosted paste check"
 LAUNCH_DIR="$ART/launch-window"
 LAUNCH_HOME="$LAUNCH_DIR/home"
 LAUNCH_TMP="$LAUNCH_DIR/tmp"
@@ -148,6 +148,7 @@ LAUNCH_STDOUT="$LAUNCH_DIR/app.stdout.log"
 LAUNCH_STDERR="$LAUNCH_DIR/app.stderr.log"
 OPEN_BIN="${REED_VERIFY_OPEN_BIN:-/usr/bin/open}"
 PGREP_BIN="${REED_VERIFY_PGREP_BIN:-/usr/bin/pgrep}"
+LSAPPINFO_BIN="${REED_VERIFY_LSAPPINFO_BIN:-/usr/bin/lsappinfo}"
 WINDOW_PROBE="$ROOT/scripts/window-probe.py"
 LAUNCH_PID=""
 require_file "$WINDOW_PROBE"
@@ -171,6 +172,12 @@ new_refine_pids() {
         esac
         printf '%s\n' "$pid"
     done <<< "$pids"
+}
+
+app_activation_type() {
+    local pid="$1"
+    "$LSAPPINFO_BIN" info -app "$pid" 2>/dev/null \
+        | sed -nE 's/.*type="([^"]+)".*/\1/p' | head -n 1 || true
 }
 
 cleanup_launch() {
@@ -241,6 +248,24 @@ if [ -z "$LAUNCH_PID" ]; then
     exit 1
 fi
 
+LAUNCH_ACTIVATION=""
+for ((attempt = 0; attempt < 50; attempt++)); do
+    if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+        break
+    fi
+    LAUNCH_ACTIVATION="$(app_activation_type "$LAUNCH_PID")"
+    if [ "$LAUNCH_ACTIVATION" = "Foreground" ]; then
+        break
+    fi
+    sleep 0.1
+done
+if [ "$LAUNCH_ACTIVATION" != "Foreground" ]; then
+    cat "$LAUNCH_STDOUT" "$LAUNCH_STDERR" >> "$LOG" 2>/dev/null || true
+    record "launch activation: FAILED (pid $LAUNCH_PID ApplicationType='${LAUNCH_ACTIVATION:-unknown}', expected Foreground regular Dock/Cmd-Tab app)"
+    exit 1
+fi
+record "launch activation: ApplicationType=Foreground (regular Dock and Cmd-Tab app)"
+
 LAUNCH_WINDOW=""
 for ((attempt = 0; attempt < 50; attempt++)); do
     if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
@@ -288,8 +313,27 @@ if [ -z "$REOPEN_WINDOW" ] || [ "$REOPEN_ALIVE" != "true" ] || [ "$REOPEN_NEW_PI
     exit 1
 fi
 record "reopen window: same_pid=$LAUNCH_PID alive=true $REOPEN_WINDOW"
+REOPEN_ACTIVATION="$(app_activation_type "$LAUNCH_PID")"
+if [ "$REOPEN_ACTIVATION" != "Foreground" ]; then
+    record "reopen activation: FAILED (pid $LAUNCH_PID ApplicationType='${REOPEN_ACTIVATION:-unknown}', expected Foreground)"
+    exit 1
+fi
+record "reopen activation: ApplicationType=Foreground"
 cleanup_launch
 trap - EXIT
+
+if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
+    PACKAGED_INTERACTION_LOG="$ART/packaged-interaction.log"
+    if ! python3 "$ROOT/scripts/verify-packaged-interaction.py" --app "$APP" > "$PACKAGED_INTERACTION_LOG" 2>&1; then
+        cat "$PACKAGED_INTERACTION_LOG" | tee -a "$LOG"
+        record "hosted packaged paste: FAILED"
+        exit 1
+    fi
+    cat "$PACKAGED_INTERACTION_LOG" >> "$LOG"
+    record "hosted packaged paste: $(grep -E '^interaction: ' "$PACKAGED_INTERACTION_LOG" | tail -1 | sed 's/^interaction: //')"
+else
+    record "hosted packaged paste: NOT RUN (requires ephemeral hosted VM; local clipboard untouched)"
+fi
 
 section "8/8 Idle memory evidence"
 IDLE_HOME="$ART/idle-isolation/home"

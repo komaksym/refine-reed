@@ -42,6 +42,54 @@ struct AXPrivacyReplacementTests {
         #expect(element.valueReadCount >= 1)
     }
 
+    @Test("Trust grant attaches the watcher and revocation clears the active field")
+    func trustSyncAttachesAndDetachesWatcher() {
+        let (watcher, workspace, ax, observation) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 6151, bundleID: "com.apple.TextEdit")
+        let element = FakeAXElement(id: "field-trust", value: "Gotowe zdanie.")
+        workspace.frontmost = app
+        workspace.trusted = false
+        ax.focusedByPID[app.pid] = element
+        var changes: [FieldSnapshot] = []
+        var focusLost = 0
+        watcher.onFieldChanged = { changes.append($0) }
+        watcher.onFocusLost = { focusLost += 1 }
+
+        watcher.start()
+        #expect(element.valueReadCount == 0)
+        #expect(observation.attachedPID == nil)
+        #expect(observation.observed.isEmpty)
+
+        // The bridge still reports untrusted: a stale true signal must not attach.
+        watcher.syncAccessibilityTrust(isTrusted: true)
+        #expect(observation.attachedPID == nil)
+        #expect(observation.observed.isEmpty)
+
+        workspace.trusted = true
+        watcher.syncAccessibilityTrust(isTrusted: true)
+        #expect(observation.attachedPID == app.pid)
+        #expect(observation.observed.count == 1)
+        #expect(element.valueReadCount >= 1)
+
+        element.value = "Gotowe zdanie. Lubie kawe."
+        observation.triggerElement(element, kAXValueChangedNotification as String)
+        #expect(changes.count == 1)
+
+        workspace.trusted = false
+        watcher.syncAccessibilityTrust(isTrusted: false)
+        #expect(observation.attachedPID == nil)
+        #expect(observation.observed.isEmpty)
+        #expect(focusLost == 1)
+
+        element.value = "Gotowe zdanie. Lubie kawe. Jeszcze."
+        observation.triggerElement(element, kAXValueChangedNotification as String)
+        #expect(changes.count == 1)
+
+        workspace.trusted = true
+        watcher.retryAttachment()
+        #expect(observation.attachedPID == app.pid)
+    }
+
     @Test("Excluded apps and sensitive fields never read text")
     func excludedAndSensitiveNeverReadText() {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()

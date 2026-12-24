@@ -6,8 +6,8 @@ public enum CoachingTrigger: String, Codable, Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .scheduled: return "Harmonogram"
-        case .onDemand: return "Na żądanie"
+        case .scheduled: return "Weekly schedule"
+        case .onDemand: return "On demand"
         }
     }
 }
@@ -112,8 +112,16 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         totalAccepted = try container.decode(Int.self, forKey: .totalAccepted)
         categoryCounts = try container.decode([CategoryCount].self, forKey: .categoryCounts)
         recurringEdits = try container.decode([RecurringEdit].self, forKey: .recurringEdits)
-        summary = try container.decode(String.self, forKey: .summary)
-        tips = try container.decode([CoachingTip].self, forKey: .tips)
+        summary = CoachingReportCopy.localizedSummaryIfLegacy(
+            try container.decode(String.self, forKey: .summary),
+            totalAccepted: totalAccepted,
+            categoryCounts: categoryCounts,
+            recurringEdits: recurringEdits
+        )
+        tips = CoachingReportCopy.localizedTipsIfLegacy(
+            try container.decode([CoachingTip].self, forKey: .tips),
+            recurringEdits: recurringEdits
+        )
         categoryExamples =
             try container.decodeIfPresent([CategoryExamples].self, forKey: .categoryExamples) ?? []
     }
@@ -157,7 +165,7 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         categoryExamples.first { $0.category == category }?.examples ?? []
     }
 
-    public var topCategory: CategoryCount? { categoryCounts.first }
+    public var topCategory: CategoryCount? { categoryCounts.uniqueLeader }
 }
 
 public enum CoachingReportGenerator {
@@ -189,59 +197,15 @@ public enum CoachingReportGenerator {
         let recurring = InsightsCalculator.recurringEdits(from: recent)
         let examples = categoryExamples(from: recent, orderedCategories: categoryCounts)
 
-        let summary: String
-        if recent.isEmpty {
-            summary =
-                "Brak przyjętych poprawek w ostatnich 7 dniach. Pisz dalej po polsku — pierwsza zaakceptowana poprawka rozpocznie kolejny raport."
-        } else {
-            let total = recent.count
-            let correctionWord = polishPlural(
-                total,
-                one: "poprawkę",
-                few: "poprawki",
-                many: "poprawek"
-            )
-            var text = "W ciągu ostatnich 7 dni przyjęto \(total) \(correctionWord) w języku polskim."
-            if let top = categoryCounts.first {
-                let topWord = polishPlural(
-                    top.count,
-                    one: "poprawka",
-                    few: "poprawki",
-                    many: "poprawek"
-                )
-                text += " Najczęstsza kategoria to \(top.category.title) (\(top.count) \(topWord))."
-            }
-            if let repeated = recurring.first {
-                let times = repeated.count == 1 ? "raz" : "razy"
-                text +=
-                    " Ten sam wzorzec powtórzył się \(repeated.count) \(times): „\(repeated.original)” → „\(repeated.suggestion)”."
-            }
-            summary = text
-        }
-
-        var tips: [CoachingTip] = []
-        for item in categoryCounts {
-            let repeatCount =
-                recurring
-                .filter { $0.category == item.category }
-                .reduce(0) { $0 + $1.count }
-            var text = item.category.tip
-            if repeatCount > 1 {
-                let times = repeatCount == 1 ? "raz" : "razy"
-                text +=
-                    " Ten wzorzec powtórzył się w tym tygodniu \(repeatCount) \(times) — zwolnij, gdy go zauważysz."
-            }
-            tips.append(CoachingTip(category: item.category, text: text))
-        }
-        if tips.isEmpty {
-            tips = [
-                CoachingTip(
-                    category: .style,
-                    text:
-                        "Przeczytaj każde zdanie raz przed wysłaniem; zaakceptowane poprawki ukształtują przyszły raport."
-                )
-            ]
-        }
+        let summary = CoachingReportCopy.summary(
+            totalAccepted: recent.count,
+            categoryCounts: categoryCounts,
+            recurringEdits: recurring
+        )
+        let tips = CoachingReportCopy.tips(
+            categoryCounts: categoryCounts,
+            recurringEdits: recurring
+        )
 
         return WeeklyCoachingReport(
             generatedAt: generatedAt,
@@ -303,16 +267,129 @@ public enum CoachingReportGenerator {
             return CategoryExamples(category: item.category, examples: Array(examples))
         }
     }
+}
 
-    private static func polishPlural(_ count: Int, one: String, few: String, many: String) -> String {
-        if count == 1 { return one }
-        let mod10 = count % 10
-        let mod100 = count % 100
-        if mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) {
-            return few
-        }
-        return many
+extension Array where Element == CategoryCount {
+    public var uniqueLeader: CategoryCount? {
+        guard let top = first, dropFirst().first?.count != top.count else { return nil }
+        return top
     }
+}
+
+enum CoachingReportCopy {
+    static func summary(
+        totalAccepted: Int,
+        categoryCounts: [CategoryCount],
+        recurringEdits: [RecurringEdit]
+    ) -> String {
+        guard totalAccepted > 0 else {
+            return
+                "No accepted corrections in the last 7 days. Keep writing in Polish; your next accepted fix will start the next report."
+        }
+        let correctionWord = totalAccepted == 1 ? "correction" : "corrections"
+        var text = "You accepted \(totalAccepted) Polish \(correctionWord) in the last 7 days."
+        if let top = categoryCounts.uniqueLeader {
+            text += " The most frequent category was \(top.category.title) (\(top.count))."
+        }
+        if let repeated = recurringEdits.first {
+            text +=
+                " The same edit recurred \(repeated.count) times: „\(repeated.original)” → „\(repeated.suggestion)”."
+        }
+        return text
+    }
+
+    static func tips(
+        categoryCounts: [CategoryCount],
+        recurringEdits: [RecurringEdit]
+    ) -> [CoachingTip] {
+        guard !categoryCounts.isEmpty else {
+            return [
+                CoachingTip(
+                    category: .style,
+                    text: "Reread each sentence once before sending; accepted fixes will shape next week's report."
+                )
+            ]
+        }
+        return categoryCounts.map { item in
+            tip(
+                for: item.category,
+                repeatCount: patternRepeatCount(for: item.category, in: recurringEdits)
+            )
+        }
+    }
+
+    static func localizedSummaryIfLegacy(
+        _ summary: String,
+        totalAccepted: Int,
+        categoryCounts: [CategoryCount],
+        recurringEdits: [RecurringEdit]
+    ) -> String {
+        let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard legacyPolishSummaryPrefixes.contains(where: { trimmed.hasPrefix($0) }) else {
+            return summary
+        }
+        return CoachingReportCopy.summary(
+            totalAccepted: totalAccepted,
+            categoryCounts: categoryCounts,
+            recurringEdits: recurringEdits
+        )
+    }
+
+    static func localizedTipsIfLegacy(
+        _ tips: [CoachingTip],
+        recurringEdits: [RecurringEdit]
+    ) -> [CoachingTip] {
+        let fallback = CoachingReportCopy.tips(categoryCounts: [], recurringEdits: []).first
+        return tips.map { tip in
+            let trimmed = tip.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed == legacyPolishFallbackTip, let fallback {
+                return CoachingTip(category: tip.category, text: fallback.text)
+            }
+            guard let legacyBase = legacyPolishTipsByCategory[tip.category] else { return tip }
+            guard trimmed.hasPrefix(legacyBase) else { return tip }
+            return CoachingReportCopy.tip(
+                for: tip.category,
+                repeatCount: patternRepeatCount(for: tip.category, in: recurringEdits)
+            )
+        }
+    }
+
+    private static func patternRepeatCount(
+        for category: MistakeCategory,
+        in recurringEdits: [RecurringEdit]
+    ) -> Int {
+        recurringEdits
+            .filter { $0.category == category }
+            .reduce(0) { $0 + $1.count }
+    }
+
+    private static func tip(for category: MistakeCategory, repeatCount: Int) -> CoachingTip {
+        var text = category.tip
+        if repeatCount > 1 {
+            text += " This pattern recurred \(repeatCount) times this week; slow down when you see it."
+        }
+        return CoachingTip(category: category, text: text)
+    }
+
+    /// Stored reports generated before the English UI carried Polish summaries and tips.
+    private static let legacyPolishSummaryPrefixes = [
+        "Brak przyjętych poprawek w ostatnich 7 dniach.",
+        "W ciągu ostatnich 7 dni przyjęto ",
+    ]
+
+    private static let legacyPolishFallbackTip =
+        "Przeczytaj każde zdanie raz przed wysłaniem; zaakceptowane poprawki ukształtują przyszły raport."
+
+    private static let legacyPolishTipsByCategory: [MistakeCategory: String] = [
+        .punctuation:
+            "Sprawdzaj przecinki przed „że”, „który” i w zdaniach podrzędnych; nie stawiaj spacji przed znakami interpunkcyjnymi.",
+        .spelling: "Uważaj na polskie znaki diakrytyczne oraz pary ó/u, rz/ż i ch/h.",
+        .inflection:
+            "Dopasuj przypadek, rodzaj i liczbę końcówek; przeczytaj ponownie pary rzeczownik–przymiotnik.",
+        .syntax: "Układaj wyrazy w naturalnej kolejności po polsku i unikaj kalk z angielskiego.",
+        .style: "Wybieraj krótkie, neutralne zdania i usuwaj zbędne wypełniacze.",
+        .loanword: "Zastępuj angielskie i ukraińskie wtrącenia polskimi słowami, gdy znaczenie pozostaje jasne.",
+    ]
 }
 
 public enum CoachingSchedule {

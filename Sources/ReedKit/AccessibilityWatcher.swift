@@ -423,6 +423,17 @@ public final class AccessibilityWatcher {
         attach(to: workspace.frontmostApplication())
     }
 
+    /// Keeps observation aligned with real AX trust after a grant or revocation.
+    public func syncAccessibilityTrust(isTrusted: Bool) {
+        guard isRunning else { return }
+        guard isTrusted, workspace.isAccessibilityTrusted else {
+            detachObserver()
+            notifyFocusLostIfNeeded()
+            return
+        }
+        retryAttachment()
+    }
+
     public func stop() {
         guard isRunning else { return }
         isRunning = false

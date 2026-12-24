@@ -66,7 +66,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>RefineReed</string>
 <key>CFBundleIdentifier</key><string>local.refine-reed.test</string>
-<key>LSUIElement</key><true/>
+<key>LSUIElement</key><false/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 PLIST
@@ -155,13 +155,17 @@ exit 1
                 snapshots,
                 """#!/usr/bin/env bash
 set -euo pipefail
-for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png; do
+for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png first-run.png first-run-granted.png; do
     if [ "$image" != "${FAKE_SKIP_SNAPSHOT:-}" ]; then
         printf 'png' > "$1/$image"
     fi
 done
 """,
             )
+            write_executable(root / "bin" / "lsappinfo", """#!/bin/bash
+[[ "$1" == info && "$2" == -app ]] || exit 1
+echo 'type="Foreground"'
+""")
             env = os.environ.copy()
             env.update(
                 {
@@ -175,6 +179,8 @@ done
                     "FAKE_OPEN_PID_FILE": str(root / "fake-open.pid"),
                     "REED_VERIFY_OPEN_BIN": str(root / "bin" / "open"),
                     "REED_VERIFY_PGREP_BIN": str(root / "bin" / "pgrep"),
+                    "REED_VERIFY_LSAPPINFO_BIN": str(root / "bin" / "lsappinfo"),
+                    "GITHUB_ACTIONS": "false",
                 }
             )
             result = subprocess.run(
@@ -212,8 +218,11 @@ done
         self.assertIn("card-dark.png=1600x1470", summary)
         self.assertIn("card-long.png=1600x1470", summary)
         self.assertIn("launch window: pid=", summary)
+        self.assertIn("launch activation: ApplicationType=Foreground", summary)
         self.assertIn("width=800 height=735", summary)
         self.assertIn("reopen window: same_pid=", summary)
+        self.assertIn("reopen activation: ApplicationType=Foreground", summary)
+        self.assertIn("hosted packaged paste: NOT RUN", summary)
         self.assertIn("Temporary verification probe", log)
 
         test_runs = [line for line in invocations if line.startswith("test ")]
@@ -289,6 +298,15 @@ done
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MISSING expected artifact:", log)
         self.assertIn("card-long.png", log)
+
+    def test_missing_first_run_snapshot_fails_verification(self):
+        output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"
+        for image in ("first-run.png", "first-run-granted.png"):
+            with self.subTest(image=image):
+                result, _, log, _ = self.run_verify(output, skip_snapshot=image)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("MISSING expected artifact:", log)
+                self.assertIn(image, log)
 
     def test_missing_launch_window_fails_verification(self):
         output = PASSING_HTTP + PASSING_E2E + "✔ Test run with 96 tests in 14 suites passed after 1.401 seconds.\n"

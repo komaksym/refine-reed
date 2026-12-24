@@ -22,7 +22,7 @@ public struct CoachingView: View {
                 }
             }
             .padding(.horizontal, 26)
-            .padding(.top, 42)
+            .padding(.top, 28)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -33,8 +33,8 @@ public struct CoachingView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 12) {
-                Text("Raport tygodnia")
-                    .font(ReedTheme.Fonts.display(34))
+                Text("Weekly coaching")
+                    .font(ReedTheme.Fonts.display(22))
                     .foregroundStyle(ReedTheme.ink)
                 Spacer(minLength: 8)
                 Button {
@@ -43,13 +43,13 @@ public struct CoachingView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 11.5, weight: .semibold))
-                        Text("Wygeneruj raport teraz")
+                        Text("Generate report now")
                     }
                 }
                 .buttonStyle(ReedPrimaryButtonStyle())
-                .accessibilityLabel("Wygeneruj raport coachingowy teraz")
+                .accessibilityLabel("Generate coaching report now")
             }
-            Text("Niedzielne podsumowanie ostatnich 7 dni oraz raporty na żądanie.")
+            Text("A Sunday review of your last 7 days, plus reports on demand.")
                 .font(ReedTheme.Fonts.body(13))
                 .foregroundStyle(ReedTheme.secondaryInk)
         }
@@ -67,10 +67,10 @@ public struct CoachingView: View {
                         .foregroundStyle(ReedTheme.accent)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Następny automatyczny raport")
+                    Text("Next automatic report")
                         .font(ReedTheme.Fonts.label(11.5, weight: .medium))
                         .foregroundStyle(ReedTheme.secondaryInk)
-                    Text(nextReportLabel)
+                    Text(model.nextReportLabel)
                         .font(ReedTheme.Fonts.body(13.5, weight: .semibold))
                         .foregroundStyle(ReedTheme.ink)
                 }
@@ -86,10 +86,6 @@ public struct CoachingView: View {
                             .multilineTextAlignment(.trailing)
                     }
                     .foregroundStyle(model.coachingMessageIsError ? ReedTheme.removed : ReedTheme.secondaryInk)
-                } else {
-                    Text("Niedziela · 19:00 czasu lokalnego")
-                        .font(ReedTheme.Fonts.body(11.5))
-                        .foregroundStyle(ReedTheme.secondaryInk)
                 }
             }
             .padding(13)
@@ -100,7 +96,7 @@ public struct CoachingView: View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .center, spacing: 8) {
-                    Text("Raport coachingowy")
+                    Text("Weekly Coaching Report")
                         .font(ReedTheme.Fonts.label(11.5, weight: .semibold))
                         .foregroundStyle(ReedTheme.accent)
                     Spacer()
@@ -114,10 +110,10 @@ public struct CoachingView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Twój ostatni tydzień")
+                    Text("Your last 7 days")
                         .font(ReedTheme.Fonts.display(28))
                         .foregroundStyle(ReedTheme.ink)
-                    Text("\(reportPeriodLabel(report)) · Wygenerowano \(formattedDate(report.generatedAt))")
+                    Text("\(model.selectedReportPeriodLabel) · Generated \(formattedDate(report.generatedAt))")
                         .font(ReedTheme.Fonts.body(12))
                         .foregroundStyle(ReedTheme.secondaryInk)
                 }
@@ -137,18 +133,14 @@ public struct CoachingView: View {
                         .foregroundStyle(ReedTheme.ink)
                         .monospacedDigit()
                     Text(
-                        polishPlural(
-                            report.totalAccepted,
-                            one: "poprawka zaakceptowana w tym oknie",
-                            few: "poprawki zaakceptowane w tym oknie",
-                            many: "poprawek zaakceptowanych w tym oknie"
-                        )
+                        report.totalAccepted == 1
+                            ? "correction applied in this period" : "corrections applied in this period"
                     )
                     .font(ReedTheme.Fonts.body(12.5))
                     .foregroundStyle(ReedTheme.secondaryInk)
                     Spacer()
                     if let top = report.topCategory {
-                        Text("Najczęściej: \(top.category.title)")
+                        Text("Top: \(top.category.title)")
                             .font(ReedTheme.Fonts.body(12))
                             .foregroundStyle(ReedTheme.secondaryInk)
                     }
@@ -157,11 +149,11 @@ public struct CoachingView: View {
                 Rectangle().fill(ReedTheme.border).frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 9) {
-                    Text("Gdzie skupiły się poprawki")
+                    Text("Where fixes clustered")
                         .font(ReedTheme.Fonts.display(18))
                         .foregroundStyle(ReedTheme.ink)
                     if report.categoryCounts.isEmpty {
-                        Text("Brak zaakceptowanych poprawek w tym oknie, więc nie ma jeszcze kategorii.")
+                        Text("No accepted corrections in this window, so there are no categories to rank yet.")
                             .font(ReedTheme.Fonts.body(12.5))
                             .foregroundStyle(ReedTheme.secondaryInk)
                     } else {
@@ -178,7 +170,7 @@ public struct CoachingView: View {
                 if !report.categoryExamples.isEmpty {
                     Rectangle().fill(ReedTheme.border).frame(height: 1)
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Przykłady z ostatnich 7 dni")
+                        Text("Examples from the last 7 days")
                             .font(ReedTheme.Fonts.display(18))
                             .foregroundStyle(ReedTheme.ink)
                         ForEach(report.categoryExamples) { group in
@@ -230,7 +222,7 @@ public struct CoachingView: View {
                 if !report.recurringEdits.isEmpty {
                     Rectangle().fill(ReedTheme.border).frame(height: 1)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Powtarzające się poprawki")
+                        Text("Recurring edits")
                             .font(ReedTheme.Fonts.display(18))
                             .foregroundStyle(ReedTheme.ink)
                         ForEach(Array(report.recurringEdits.prefix(5).enumerated()), id: \.element.id) { index, item in
@@ -243,7 +235,7 @@ public struct CoachingView: View {
                 Rectangle().fill(ReedTheme.border).frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("Wypróbuj w tym tygodniu")
+                    Text("Try this week")
                         .font(ReedTheme.Fonts.display(18))
                         .foregroundStyle(ReedTheme.ink)
                     ForEach(Array(report.tips.enumerated()), id: \.offset) { _, tip in
@@ -271,10 +263,10 @@ public struct CoachingView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "lock")
                         .font(.system(size: 10, weight: .medium))
-                    Text("Wygenerowano lokalnie z historii poprawek na tym Macu.")
+                    Text("Generated locally from Correction History on this Mac.")
                         .font(ReedTheme.Fonts.body(11.5))
                     Spacer()
-                    Text("Ostatnie 7 dni")
+                    Text("Last 7 days")
                         .font(ReedTheme.Fonts.body(11.5))
                 }
                 .foregroundStyle(ReedTheme.tertiaryInk)
@@ -288,7 +280,7 @@ public struct CoachingView: View {
         return ReedPanel {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Archiwum raportów")
+                    Text("Report archive")
                         .font(ReedTheme.Fonts.display(20))
                         .foregroundStyle(ReedTheme.ink)
                     Spacer()
@@ -297,7 +289,7 @@ public struct CoachingView: View {
                         .foregroundStyle(ReedTheme.secondaryInk)
                 }
                 if reports.isEmpty {
-                    Text("Wygenerowane raporty pojawią się tutaj.")
+                    Text("Reports you generate appear here.")
                         .font(ReedTheme.Fonts.body(12.5))
                         .foregroundStyle(ReedTheme.secondaryInk)
                 } else {
@@ -324,7 +316,7 @@ public struct CoachingView: View {
                                     }
                                     Spacer()
                                     Text(
-                                        "\(report.totalAccepted) \(polishPlural(report.totalAccepted, one: "poprawka", few: "poprawki", many: "poprawek"))"
+                                        "\(report.totalAccepted) \(report.totalAccepted == 1 ? "fix" : "fixes")"
                                     )
                                     .font(ReedTheme.Fonts.mono(11.5))
                                     .foregroundStyle(ReedTheme.secondaryInk)
@@ -360,11 +352,11 @@ public struct CoachingView: View {
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(ReedTheme.butter)
                 }
-                Text("Brak raportu tygodniowego")
+                Text("No weekly report yet")
                     .font(ReedTheme.Fonts.display(22))
                     .foregroundStyle(ReedTheme.ink)
                 Text(
-                    "Pierwszy automatyczny raport pojawi się \(nextReportLabel). Możesz też wygenerować go teraz z ostatnich 7 dni."
+                    "Your first automatic report arrives \(model.nextReportLabel). You can also generate one now from your last 7 days."
                 )
                 .font(ReedTheme.Fonts.body(13))
                 .foregroundStyle(ReedTheme.secondaryInk)
@@ -374,7 +366,7 @@ public struct CoachingView: View {
                 Button {
                     model.generateCoachingNow()
                 } label: {
-                    Text("Wygeneruj raport teraz")
+                    Text("Generate report now")
                 }
                 .buttonStyle(ReedPrimaryButtonStyle())
                 .padding(.top, 4)
@@ -386,51 +378,24 @@ public struct CoachingView: View {
 
     private func archiveCountLabel(total: Int) -> String {
         if total > 12 {
-            return "Ostatnie 12 z \(total) raportów"
+            return "Latest 12 of \(total) reports"
         }
-        return "\(total) \(polishPlural(total, one: "raport", few: "raporty", many: "raportów"))"
-    }
-
-    private func polishPlural(_ count: Int, one: String, few: String, many: String) -> String {
-        if count == 1 { return one }
-        let mod10 = count % 10
-        let mod100 = count % 100
-        if mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) {
-            return few
-        }
-        return many
-    }
-
-    private var nextReportLabel: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "pl_PL")
-        formatter.timeZone = model.calendarForDisplay.timeZone
-        formatter.dateFormat = "EEEE, d MMMM 'o' HH:mm"
-        return formatter.string(from: model.nextReportDate)
+        return total == 1 ? "1 report" : "\(total) reports"
     }
 
     private func formattedDate(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "pl_PL")
+        formatter.locale = Locale(identifier: "en_US")
         formatter.timeZone = model.calendarForDisplay.timeZone
-        formatter.dateFormat = "d MMM, HH:mm"
+        formatter.dateFormat = "MMM d, HH:mm"
         return formatter.string(from: date)
     }
 
     private func shortDate(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "pl_PL")
+        formatter.locale = Locale(identifier: "en_US")
         formatter.timeZone = model.calendarForDisplay.timeZone
-        formatter.dateFormat = "EEEE, d MMM · HH:mm"
+        formatter.dateFormat = "EEEE, MMM d · HH:mm"
         return formatter.string(from: date)
-    }
-
-    private func reportPeriodLabel(_ report: WeeklyCoachingReport) -> String {
-        let formatter = DateIntervalFormatter()
-        formatter.locale = Locale(identifier: "pl_PL")
-        formatter.timeZone = model.calendarForDisplay.timeZone
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter.string(from: report.periodStart, to: report.periodEnd)
     }
 }
