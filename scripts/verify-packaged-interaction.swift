@@ -368,29 +368,61 @@ private func findSettingsUI(_ app: AXUIElement, timeout: TimeInterval = 0) -> Se
     return nil
 }
 
+private struct MenuProbe {
+    let present: Bool
+    let diagnostic: String
+}
+
+private func probeEditPasteMenuItem(_ app: AXUIElement) -> MenuProbe {
+    var menuBar = axElementAttribute(app, "AXMenuBar")
+    var menuBarSource = "attribute"
+    if menuBar == nil {
+        menuBar = axElements(copyAXAttribute(app, "AXChildren")).first(where: {
+            axString($0, "AXRole") == "AXMenuBar"
+        })
+        menuBarSource = "children"
+    }
+    guard let menuBar else {
+        return MenuProbe(present: false, diagnostic: "menu_bar=missing")
+    }
+    let topItems = axChildren(menuBar)
+    let topTitles = topItems.map { item -> String in
+        let label = axLabel(item)
+        return label.isEmpty ? (axString(item, "AXRole") ?? "unknown") : label
+    }
+    guard let editItem = topItems.first(where: { axLabel($0) == "Edit" }) else {
+        return MenuProbe(
+            present: false,
+            diagnostic: "menu_bar=\(menuBarSource) edit=missing top=\(topTitles.joined(separator: ","))"
+        )
+    }
+    var editDescriptions: [String] = []
+    var pasteCommandCharacters: [String] = []
+    var pasteFound = false
+    var pasteHasCommandV = false
+    walkAX(editItem, includeMenus: true) { element, role in
+        guard role == "AXMenuItem" else { return }
+        let title = axLabel(element)
+        let commandCharacter = axString(element, "AXMenuItemCmdChar") ?? ""
+        editDescriptions.append("\(title)[\(commandCharacter)]")
+        guard title == "Paste" else { return }
+        pasteFound = true
+        pasteCommandCharacters.append(commandCharacter)
+        let normalized = commandCharacter.lowercased()
+        if normalized == "v" || normalized.isEmpty {
+            pasteHasCommandV = true
+        }
+    }
+    let diagnostic =
+        "menu_bar=\(menuBarSource) paste_found=\(pasteFound) paste_cmd=\(pasteCommandCharacters) "
+        + "edit_items=\(editDescriptions.joined(separator: ","))"
+    return MenuProbe(present: pasteFound && pasteHasCommandV, diagnostic: diagnostic)
+}
+
 private func showsBlankKeyStatus(_ ui: SettingsUI) -> Bool {
     let hasBlankLabel = ui.texts.contains("No key saved") || ui.texts.contains("No API key saved")
     let savedLabels: Set<String> = ["Saved in Keychain", "Saved in macOS Keychain", "API key saved in Keychain"]
     return hasBlankLabel && ui.texts.isDisjoint(with: savedLabels)
-}
-
-private func editPasteMenuItemPresent(_ app: AXUIElement) -> Bool {
-    guard let menuBar = axElementAttribute(app, "AXMenuBar") else { return false }
-    for topItem in axChildren(menuBar) {
-        guard axLabel(topItem) == "Edit" else { continue }
-        var found = false
-        walkAX(topItem, includeMenus: true) { element, role in
-            guard role == "AXMenuItem" else { return }
-            let title = axString(element, "AXTitle") ?? axString(element, "AXDescription") ?? ""
-            guard title == "Paste" else { return }
-            let commandCharacter = axString(element, "AXMenuItemCmdChar") ?? ""
-            if commandCharacter == "v" || commandCharacter.isEmpty {
-                found = true
-            }
-        }
-        if found { return true }
-    }
-    return false
 }
 
 private func postMouseClick(at point: CGPoint) {
@@ -638,10 +670,17 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         guard axBool(initialUI.button, "AXEnabled") == false else {
             throw VerificationFailure(message: "Save key button was not disabled while the key field was blank")
         }
-        let pasteMenuPresent = editPasteMenuItemPresent(axApp)
-        guard pasteMenuPresent else {
-            throw VerificationFailure(message: "Edit > Paste menu item with Command-V is missing from the packaged app")
+        _ = setAXBool(axApp, "AXFrontmost", true)
+        usleep(150_000)
+        let pasteProbe = probeEditPasteMenuItem(axApp)
+        evidence["edit_paste_menu_probe"] = pasteProbe.diagnostic
+        guard pasteProbe.present else {
+            throw VerificationFailure(
+                message: "Edit > Paste menu item with Command-V is missing from the packaged app "
+                    + "(\(pasteProbe.diagnostic))"
+            )
         }
+        let pasteMenuPresent = true
 
         evidence["settings_heading_present"] = true
         evidence["no_key_saved_initial"] = true
