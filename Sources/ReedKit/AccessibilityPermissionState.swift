@@ -33,6 +33,7 @@ public struct AccessibilityPermissionState: Equatable, Sendable {
     public var recoveryHint: String? {
         guard !isTrusted else { return nil }
         return
-            "Already enabled in System Settings? Quit and reopen Refine Reed so macOS refreshes the permission. If it still shows needed, switch Refine Reed off and on there."
+            "Already enabled? Select Refine Reed in Accessibility, click − to remove the old entry, "
+            + "then click + to re-add it. Quit and reopen Refine Reed if it still shows needed."
     }
 }

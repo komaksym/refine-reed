@@ -17,18 +17,31 @@ public struct SettingsView: View {
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
-                header
-                apiKeyPanel
-                permissionPanel
-                modelPanel
-                promptPanel
-                launchAtLoginPanel
-                exclusionPanel
-                privacyPanel
+                ReedCardSection("OpenRouter API key") {
+                    apiKeyPanel
+                }
+                ReedCardSection("Accessibility") {
+                    permissionPanel
+                }
+                ReedCardSection("Model") {
+                    modelPanel
+                }
+                ReedCardSection("Prompt override") {
+                    promptPanel
+                }
+                ReedCardSection("Open at login") {
+                    launchAtLoginPanel
+                }
+                ReedCardSection("App exclusion list") {
+                    exclusionPanel
+                }
+                ReedCardSection("Privacy & history") {
+                    privacyPanel
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 28)
-            .padding(.bottom, 28)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(ReedTheme.canvas)
@@ -41,39 +54,17 @@ public struct SettingsView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Settings")
-                .font(ReedTheme.Fonts.display(22))
-                .foregroundStyle(ReedTheme.ink)
-            Text("OpenRouter connection, model, prompt, and local privacy.")
-                .font(ReedTheme.Fonts.body(12.5))
-                .foregroundStyle(ReedTheme.secondaryInk)
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-    }
-
     private var apiKeyPanel: some View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    sectionHeading("OpenRouter API key", subtitle: nil)
-                    Spacer(minLength: 8)
-                    keyStatusBadge
-                }
                 HStack(spacing: 8) {
                     SecureField("Paste a new key", text: $model.apiKeyDraft)
                         .textFieldStyle(.plain)
-                        .font(ReedTheme.Fonts.body(13))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(ReedTheme.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ReedTheme.panelSoft))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(ReedTheme.border, lineWidth: 0.9)
-                        )
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .reedInputWell()
                         .accessibilityLabel("OpenRouter API key")
                         .onSubmit { model.saveAPIKey() }
                     Button(model.hasAPIKey ? "Replace key" : "Save key") {
@@ -88,44 +79,107 @@ public struct SettingsView: View {
                         .buttonStyle(ReedDestructiveButtonStyle())
                     }
                 }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    keyStatusBadge
+                    if let message = model.keyMessage {
+                        Text(message)
+                            .font(ReedTheme.Fonts.helper)
+                            .foregroundStyle(model.keyMessageIsError ? ReedTheme.removed : ReedTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
                 Text(
                     "Stored in the macOS Keychain and sent only to openrouter.ai. Never written to history or logs."
                 )
-                .font(ReedTheme.Fonts.body(12))
+                .font(ReedTheme.Fonts.helper)
                 .foregroundStyle(ReedTheme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
-                if let message = model.keyMessage {
-                    Text(message)
-                        .font(ReedTheme.Fonts.body(12))
-                        .foregroundStyle(model.keyMessageIsError ? ReedTheme.removed : ReedTheme.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
     }
 
     private var keyStatusBadge: some View {
         HStack(spacing: 5) {
             Image(systemName: model.hasAPIKey ? "key.fill" : "key")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
             Text(model.hasAPIKey ? "Saved in Keychain" : "No key saved")
-                .font(ReedTheme.Fonts.label(11.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
         }
         .foregroundStyle(model.hasAPIKey ? ReedTheme.accent : ReedTheme.secondaryInk)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(model.hasAPIKey ? ReedTheme.accentWash : ReedTheme.panelSoft))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(model.hasAPIKey ? ReedTheme.accentWash : ReedTheme.panelSoft)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(model.hasAPIKey ? Color.clear : ReedTheme.border, lineWidth: 0.5)
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.hasAPIKey ? "API key saved in Keychain" : "No API key saved")
     }
 
+    private var permissionPanel: some View {
+        let permission = model.accessibilityPermission
+        return ReedPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: permission.symbolName)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.butter)
+                        .frame(width: 18, height: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(permission.title)
+                            .font(ReedTheme.Fonts.rowTitleMedium)
+                            .foregroundStyle(ReedTheme.ink)
+                        Text(permission.detail)
+                            .font(ReedTheme.Fonts.helper)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    if permission.showsRequestAction {
+                        Button("Request access") {
+                            model.requestAccessibilityPermission()
+                        }
+                        .buttonStyle(ReedSecondaryButtonStyle())
+                    }
+                    if permission.showsSystemSettingsAction {
+                        Button("System Settings") {
+                            model.openAccessibilitySettings()
+                        }
+                        .buttonStyle(ReedSecondaryButtonStyle())
+                    }
+                    Button("Re-check") {
+                        model.refreshAccessibilityStatus()
+                    }
+                    .buttonStyle(ReedSecondaryButtonStyle())
+                    Spacer(minLength: 0)
+                }
+                if let recoveryHint = permission.recoveryHint {
+                    Text(recoveryHint)
+                        .font(ReedTheme.Fonts.helper)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                        .lineSpacing(1.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+    }
+
     private var modelPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading("Model", subtitle: nil)
+            VStack(alignment: .leading, spacing: 8) {
                 Text("OpenRouter model ID")
-                    .font(ReedTheme.Fonts.label(12, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ReedTheme.secondaryInk)
                 TextField(
                     "google/gemma-4-26b-a4b-it",
@@ -135,42 +189,37 @@ public struct SettingsView: View {
                     )
                 )
                 .textFieldStyle(.plain)
-                .font(ReedTheme.Fonts.mono(13))
+                .font(ReedTheme.Fonts.monoInput)
                 .foregroundStyle(ReedTheme.ink)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ReedTheme.panelSoft))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(
-                            model.config.normalizedModelID.isEmpty ? ReedTheme.removed.opacity(0.6) : ReedTheme.border,
-                            lineWidth: 0.9
-                        )
-                )
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .reedInputWell()
                 .accessibilityLabel("OpenRouter model ID")
                 if model.config.normalizedModelID.isEmpty {
                     Text("Model ID cannot be empty. Checks fail locally until you enter one.")
-                        .font(ReedTheme.Fonts.body(12))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.removed)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Used for every proofreading request.")
-                        .font(ReedTheme.Fonts.body(12))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
     }
 
     private var promptPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading(
-                    "Prompt override",
-                    subtitle:
-                        "Use neutral Polish. Replace stray English or Ukrainian words without adding new content."
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    "Use neutral Polish. Replace stray English or Ukrainian words without adding new content."
                 )
+                .font(ReedTheme.Fonts.helper)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
                 ZStack(alignment: .topLeading) {
                     TextEditor(
                         text: Binding(
@@ -178,29 +227,25 @@ public struct SettingsView: View {
                             set: { model.updatePromptOverride($0) }
                         )
                     )
-                    .font(ReedTheme.Fonts.mono(12))
+                    .font(ReedTheme.Fonts.monoInput)
                     .foregroundStyle(ReedTheme.ink)
                     .scrollContentBackground(.hidden)
                     .padding(7)
-                    .frame(minHeight: 106, maxHeight: 150)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ReedTheme.panelSoft))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(ReedTheme.border, lineWidth: 0.9)
-                    )
+                    .frame(minHeight: 92, maxHeight: 140)
+                    .reedInputWell()
                     .accessibilityLabel("Prompt override")
                     if model.config.promptOverride.isEmpty {
                         Text("Leave empty to use the built-in proofreading prompt.")
-                            .font(ReedTheme.Fonts.body(12.5))
+                            .font(ReedTheme.Fonts.helper)
                             .foregroundStyle(ReedTheme.tertiaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 11)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
                             .allowsHitTesting(false)
                     }
                 }
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
                     Text(promptStatusLabel)
-                        .font(ReedTheme.Fonts.body(11.5))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
                     Spacer(minLength: 8)
                     Button("Reset to built-in") {
@@ -211,7 +256,8 @@ public struct SettingsView: View {
                     .opacity(model.config.promptOverride.isEmpty ? 0.45 : 1)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
     }
 
@@ -224,9 +270,11 @@ public struct SettingsView: View {
 
     private var launchAtLoginPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 12) {
-                    sectionHeading("Open at login", subtitle: "Start Refine Reed when you sign in.")
+                    Text("Start Refine Reed when you sign in.")
+                        .font(ReedTheme.Fonts.rowTitle)
+                        .foregroundStyle(ReedTheme.ink)
                     Spacer(minLength: 8)
                     Toggle(
                         "",
@@ -242,23 +290,25 @@ public struct SettingsView: View {
                 }
                 if let message = model.launchAtLoginMessage {
                     Text(message)
-                        .font(ReedTheme.Fonts.body(12))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(model.launchAtLoginMessageIsError ? ReedTheme.butter : ReedTheme.accent)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 
     private var exclusionPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeading(
-                    "App exclusion list",
-                    subtitle:
-                        "One bundle ID or prefix* per line. Empty restores defaults. Sensitive fields are always skipped."
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    "One bundle ID or prefix* per line. Empty restores defaults. Sensitive fields are always skipped."
                 )
+                .font(ReedTheme.Fonts.helper)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
                 ZStack(alignment: .topLeading) {
                     TextEditor(
                         text: Binding(
@@ -266,29 +316,25 @@ public struct SettingsView: View {
                             set: { model.updateExcludedBundleIDs(text: $0) }
                         )
                     )
-                    .font(ReedTheme.Fonts.mono(11.5))
+                    .font(ReedTheme.Fonts.monoInput)
                     .foregroundStyle(ReedTheme.ink)
                     .scrollContentBackground(.hidden)
                     .padding(7)
-                    .frame(minHeight: 112, maxHeight: 190)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ReedTheme.panelSoft))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(ReedTheme.border, lineWidth: 0.9)
-                    )
+                    .frame(minHeight: 100, maxHeight: 170)
+                    .reedInputWell()
                     .accessibilityLabel("Excluded app bundle identifiers")
                     if model.config.excludedBundleIDs.isEmpty {
                         Text("Empty list uses the default exclusions.")
-                            .font(ReedTheme.Fonts.body(12.5))
+                            .font(ReedTheme.Fonts.helper)
                             .foregroundStyle(ReedTheme.tertiaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 11)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
                             .allowsHitTesting(false)
                     }
                 }
                 HStack(alignment: .center) {
                     Text("\(model.config.excludedBundleIDs.count) entries")
-                        .font(ReedTheme.Fonts.body(11.5))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
                     Spacer()
                     Button("Reset defaults") {
@@ -297,91 +343,55 @@ public struct SettingsView: View {
                     .buttonStyle(ReedSecondaryButtonStyle())
                 }
             }
-            .padding(16)
-        }
-    }
-
-    private var permissionPanel: some View {
-        let permission = model.accessibilityPermission
-        return ReedPanel {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: permission.symbolName)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.butter)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(permission.title)
-                            .font(ReedTheme.Fonts.body(13, weight: .semibold))
-                            .foregroundStyle(ReedTheme.ink)
-                        Text(permission.detail)
-                            .font(ReedTheme.Fonts.body(12))
-                            .foregroundStyle(ReedTheme.secondaryInk)
-                    }
-                }
-                HStack(spacing: 10) {
-                    if permission.showsRequestAction {
-                        Button("Request access") {
-                            model.requestAccessibilityPermission()
-                        }
-                        .buttonStyle(ReedSecondaryButtonStyle())
-                    }
-                    if permission.showsSystemSettingsAction {
-                        Button("System Settings") {
-                            model.openAccessibilitySettings()
-                        }
-                        .buttonStyle(ReedSecondaryButtonStyle())
-                    }
-                }
-                if let recoveryHint = permission.recoveryHint {
-                    Text(recoveryHint)
-                        .font(ReedTheme.Fonts.body(11.5))
-                        .foregroundStyle(ReedTheme.secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
     }
 
     private var privacyPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 13) {
-                sectionHeading("Privacy & history", subtitle: nil)
-                VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     privacyRow(
                         symbol: "waveform.path.ecg",
                         text:
                             "Event-driven Accessibility value notifications only. No keystroke logging, no screen capture."
                     )
+                    .padding(.vertical, 6)
+                    privacyDivider
                     privacyRow(
                         symbol: "eye.slash",
                         text:
                             "Pure English, pure Ukrainian, code, excluded apps, and sensitive fields never leave this Mac."
                     )
+                    .padding(.vertical, 6)
+                    privacyDivider
                     privacyRow(
                         symbol: "lock",
                         text:
                             "Accepted corrections and coaching reports live in local SQLite. The API key lives in Keychain."
                     )
+                    .padding(.vertical, 6)
+                    privacyDivider
                     privacyRow(
                         symbol: "text.badge.checkmark",
                         text:
                             "Tab applies the enabled edits; Esc dismisses. Both work only while the floating card is visible."
                     )
+                    .padding(.vertical, 6)
                 }
-
-                Divider().overlay(ReedTheme.border)
-
+                privacyDivider
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Local history")
-                            .font(ReedTheme.Fonts.body(13, weight: .semibold))
+                            .font(ReedTheme.Fonts.rowTitle)
                             .foregroundStyle(ReedTheme.ink)
                         Text(
                             "Delete accepted corrections and coaching reports from this Mac. Settings and API key stay."
                         )
-                        .font(ReedTheme.Fonts.body(12))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     Button("Delete history and reports…") {
@@ -389,14 +399,16 @@ public struct SettingsView: View {
                     }
                     .buttonStyle(ReedDestructiveButtonStyle())
                 }
-
+                .padding(.vertical, 10)
                 if let message = model.historyMessage {
                     Text(message)
-                        .font(ReedTheme.Fonts.body(12))
+                        .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
+                        .padding(.bottom, 4)
                 }
             }
-            .padding(17)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
         .confirmationDialog(
             "Delete all local history?",
@@ -409,24 +421,15 @@ public struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "Accepted corrections and coaching reports will be removed from this Mac. Your settings and API key stay."
+                "Accepted corrections and coaching reports will be removed from this Mac. Settings and API key stay."
             )
         }
     }
 
-    private func sectionHeading(_ title: String, subtitle: String?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(ReedTheme.Fonts.display(16, weight: .semibold))
-                .foregroundStyle(ReedTheme.ink)
-            if let subtitle {
-                Text(subtitle)
-                    .font(ReedTheme.Fonts.body(12.5))
-                    .foregroundStyle(ReedTheme.secondaryInk)
-                    .lineSpacing(1.5)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+    private var privacyDivider: some View {
+        Rectangle()
+            .fill(ReedTheme.hairline)
+            .frame(height: 1)
     }
 
     private func privacyRow(symbol: String, text: String) -> some View {
@@ -437,7 +440,7 @@ public struct SettingsView: View {
                 .frame(width: 16)
                 .padding(.top, 1)
             Text(text)
-                .font(ReedTheme.Fonts.body(12.5))
+                .font(ReedTheme.Fonts.helper)
                 .foregroundStyle(ReedTheme.ink)
                 .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)

@@ -303,6 +303,13 @@ enum ReedSnapshotRenderer {
             opaque: true,
             to: directory.appendingPathComponent("settings.png")
         )
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("settings-light.png")
+        )
 
         model.openSection(.insights)
         try render(
@@ -469,7 +476,7 @@ enum ReedSnapshotRenderer {
         )
 
         let summary = """
-            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png, first-run.png, first-run-granted.png
+            Snapshots: insights.png, coaching.png, settings.png, settings-light.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png, first-run.png, first-run-granted.png
             Window: 800x735pt (insights 800x992pt, first-run 760x620pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(

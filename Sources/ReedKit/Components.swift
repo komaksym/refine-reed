@@ -22,6 +22,7 @@ public struct ReedMark: View {
 }
 
 public struct ReedPanel<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     private let content: Content
 
     public init(@ViewBuilder content: () -> Content) {
@@ -30,15 +31,71 @@ public struct ReedPanel<Content: View>: View {
 
     public var body: some View {
         content
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(ReedTheme.panel)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(ReedTheme.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(ReedTheme.border, lineWidth: colorScheme == .dark ? 0.5 : 1)
             )
-            .shadow(color: Color.black.opacity(0.035), radius: 10, x: 0, y: 4)
+    }
+}
+
+public struct ReedSectionHeader: View {
+    public let title: String
+
+    public init(_ title: String) {
+        self.title = title
+    }
+
+    public var body: some View {
+        Text(title)
+            .font(ReedTheme.Fonts.sectionHeader)
+            .foregroundStyle(ReedTheme.ink)
+            .padding(.leading, 4)
+            .padding(.bottom, 6)
+    }
+}
+
+public struct ReedCardSection<Content: View>: View {
+    private let title: String
+    private let content: Content
+
+    public init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ReedSectionHeader(title)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ReedInputWell: ViewModifier {
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(ReedTheme.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(ReedTheme.controlStroke, lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    func reedInputWell(cornerRadius: CGFloat = 6) -> some View {
+        modifier(ReedInputWell(cornerRadius: cornerRadius))
     }
 }
 
@@ -54,21 +111,15 @@ public struct CategoryBadge: View {
     public var body: some View {
         HStack(spacing: 4) {
             Image(systemName: category.symbolName)
-                .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
+                .font(.system(size: compact ? 9.5 : 10, weight: .medium))
             Text(category.title)
-                .font(ReedTheme.Fonts.label(compact ? 10.5 : 11.5, weight: .medium))
+                .font(.system(size: compact ? 10.5 : 11, weight: .medium))
         }
         .foregroundStyle(ReedTheme.secondaryInk)
-        .padding(.horizontal, compact ? 6 : 8)
-        .padding(.vertical, compact ? 3 : 4)
-        .background(
-            Capsule(style: .continuous)
-                .fill(ReedTheme.panelSoft)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(ReedTheme.border, lineWidth: 0.8)
-        )
+        .padding(.horizontal, compact ? 6 : 7)
+        .padding(.vertical, compact ? 2.5 : 3)
+        .background(Capsule(style: .continuous).fill(ReedTheme.panelSoft))
+        .overlay(Capsule(style: .continuous).stroke(ReedTheme.border, lineWidth: 0.5))
     }
 }
 
@@ -82,38 +133,35 @@ public struct RangeSegmentedControl: View {
     public var body: some View {
         HStack(spacing: 0) {
             ForEach(Array(InsightRange.allCases.enumerated()), id: \.element) { index, range in
+                if index > 0 && selection != range && selection != InsightRange.allCases[index - 1] {
+                    Rectangle()
+                        .fill(ReedTheme.border)
+                        .frame(width: 1, height: 12)
+                }
                 Button {
                     selection = range
                 } label: {
                     Text(range.title)
-                        .font(ReedTheme.Fonts.body(12.5, weight: selection == range ? .semibold : .regular))
+                        .font(ReedTheme.Fonts.control)
                         .foregroundStyle(selection == range ? ReedTheme.ink : ReedTheme.secondaryInk)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .frame(height: 20)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(selection == range ? ReedTheme.ink.opacity(0.10) : Color.clear)
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(selection == range ? ReedTheme.segmentSelected : Color.clear)
                         )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selection == range ? [.isSelected] : [])
-                if index < InsightRange.allCases.count - 1 {
-                    Rectangle()
-                        .fill(ReedTheme.border)
-                        .frame(width: 1, height: 16)
-                }
             }
         }
-        .padding(3)
+        .padding(2)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(ReedTheme.panelSoft)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(ReedTheme.segmentTrack)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(ReedTheme.border, lineWidth: 0.8)
-        )
+        .fixedSize()
     }
 }
 
@@ -133,30 +181,23 @@ public struct ReedSearchField: View {
                 .foregroundStyle(ReedTheme.tertiaryInk)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
-                .font(ReedTheme.Fonts.body(12.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(ReedTheme.ink)
             if !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(ReedTheme.tertiaryInk)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 9)
-        .frame(width: 206, height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(ReedTheme.panel)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(ReedTheme.border, lineWidth: 0.9)
-        )
+        .padding(.horizontal, 8)
+        .frame(width: 190, height: 26)
+        .reedInputWell()
     }
 }
 
@@ -167,16 +208,24 @@ public struct ReedPrimaryButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(ReedTheme.Fonts.body(13, weight: .semibold))
-            .foregroundStyle(ReedTheme.accentContrast)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
+            .font(ReedTheme.Fonts.control)
+            .foregroundStyle(isEnabled ? ReedTheme.accentContrast : ReedTheme.tertiaryInk)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(ReedTheme.accent.opacity(configuration.isPressed ? 0.78 : 1))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(fillColor(isPressed: configuration.isPressed))
             )
-            .opacity(isEnabled ? 1 : 0.48)
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isEnabled ? Color.clear : ReedTheme.border, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func fillColor(isPressed: Bool) -> Color {
+        guard isEnabled else { return ReedTheme.controlFill }
+        return isPressed ? ReedTheme.accent.opacity(0.82) : ReedTheme.accent
     }
 }
 
@@ -185,18 +234,19 @@ public struct ReedSecondaryButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(ReedTheme.Fonts.body(12.5, weight: .medium))
+            .font(ReedTheme.Fonts.control)
             .foregroundStyle(ReedTheme.ink)
             .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .frame(height: 26)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(configuration.isPressed ? ReedTheme.panelSoft : ReedTheme.panel)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(configuration.isPressed ? ReedTheme.panelSoft : ReedTheme.controlFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(ReedTheme.border, lineWidth: 0.9)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(ReedTheme.controlStroke, lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -205,20 +255,19 @@ public struct ReedDestructiveButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(ReedTheme.Fonts.body(12.5, weight: .medium))
+            .font(ReedTheme.Fonts.control)
             .foregroundStyle(ReedTheme.removed)
             .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .frame(height: 26)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        configuration.isPressed
-                            ? ReedTheme.removedWash.opacity(0.9) : ReedTheme.removedWash.opacity(0.5))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(configuration.isPressed ? ReedTheme.removedWash : ReedTheme.removedWash.opacity(0.55))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(ReedTheme.removed.opacity(0.28), lineWidth: 0.9)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(ReedTheme.removed.opacity(0.3), lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -237,7 +286,7 @@ public struct StatusDot: View {
             .frame(width: size, height: size)
             .overlay(
                 Circle()
-                    .stroke(color.opacity(0.25), lineWidth: 3)
+                    .stroke(color.opacity(0.25), lineWidth: 2)
             )
     }
 }
