@@ -43,6 +43,7 @@ public final class AppModel: ObservableObject {
     private let calendar: Calendar
     private let nowProvider: () -> Date
     private let accessibilityProvider: () -> Bool
+    private let accessibilityPrompt: () -> Void
     private var apiKeyReadFailed = false
 
     @Published public var config: AppConfig
@@ -85,7 +86,11 @@ public final class AppModel: ObservableObject {
         launchAtLoginController: LaunchAtLoginControlling = SystemLaunchAtLoginController(),
         calendar: Calendar = .current,
         now: @escaping () -> Date = Date.init,
-        accessibilityProvider: @escaping () -> Bool = { AXIsProcessTrusted() }
+        accessibilityProvider: @escaping () -> Bool = { AXIsProcessTrusted() },
+        accessibilityPrompt: @escaping () -> Void = {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
     ) {
         self.historyStore = historyStore
         self.configStore = configStore
@@ -95,6 +100,7 @@ public final class AppModel: ObservableObject {
         self.calendar = calendar
         self.nowProvider = now
         self.accessibilityProvider = accessibilityProvider
+        self.accessibilityPrompt = accessibilityPrompt
         self.config = configStore.load()
         self.now = now()
         self.coachingService = CoachingService(store: historyStore)
@@ -106,6 +112,10 @@ public final class AppModel: ObservableObject {
     }
 
     public var calendarForDisplay: Calendar { calendar }
+
+    public var accessibilityPermission: AccessibilityPermissionState {
+        AccessibilityPermissionState(isTrusted: accessibilityTrusted)
+    }
 
     public var selectedReport: WeeklyCoachingReport? {
         if let id = selectedReportID, let match = reports.first(where: { $0.id == id }) {
@@ -416,13 +426,15 @@ public final class AppModel: ObservableObject {
     }
 
     public func refreshAccessibilityStatus() {
-        let newValue = accessibilityProvider()
+        applyAccessibilityStatus(accessibilityProvider())
+    }
+
+    func applyAccessibilityStatus(_ newValue: Bool) {
         if newValue != accessibilityTrusted { accessibilityTrusted = newValue }
     }
 
     public func requestAccessibilityPermission() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        accessibilityPrompt()
         refreshAccessibilityStatus()
     }
 

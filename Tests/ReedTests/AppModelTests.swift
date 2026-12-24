@@ -346,6 +346,67 @@ struct AppModelTests {
         #expect(model.statusText == "Watching · Idle")
     }
 
+    @Test("Accessibility refresh follows the live trust check and never fakes a grant")
+    func accessibilityRefreshRespectsLiveTrust() throws {
+        let history = try HistoryStore(path: ":memory:")
+        let configStore = InMemoryConfigStore()
+        let secretStore = InMemorySecretStore(key: "fixture-key-not-real")
+        let surface = FakeTextSurface(snapshot: nil)
+        let coordinator = SuggestionCoordinator(
+            client: StubSuggestionClient { _, _, _ in nil },
+            configProvider: { configStore.load() },
+            apiKeyProvider: { try secretStore.readAPIKey() },
+            surface: surface,
+            history: history,
+            now: { makeDate(2026, 12, 23, 12) },
+            debounceNanoseconds: 1_000_000
+        )
+        var trusted = false
+        var promptCalls = 0
+        let model = AppModel(
+            historyStore: history,
+            configStore: configStore,
+            secretStore: secretStore,
+            coordinator: coordinator,
+            launchAtLoginController: FakeLaunchAtLogin(),
+            calendar: fixedCalendar(),
+            now: { makeDate(2026, 12, 23, 12) },
+            accessibilityProvider: { trusted },
+            accessibilityPrompt: { promptCalls += 1 }
+        )
+
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityPermission == AccessibilityPermissionState(isTrusted: false))
+        #expect(model.accessibilityPermission.showsRequestAction)
+        #expect(model.accessibilityPermission.showsSystemSettingsAction)
+        #expect(model.accessibilityPermission.recoveryHint?.contains("Quit and reopen Refine Reed") == true)
+
+        model.requestAccessibilityPermission()
+        #expect(promptCalls == 1)
+        #expect(!model.accessibilityTrusted)
+        #expect(model.statusText == "Accessibility needed")
+
+        trusted = true
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityPermission.showsRequestAction)
+
+        model.refreshAccessibilityStatus()
+        #expect(promptCalls == 1)
+        #expect(model.accessibilityTrusted)
+        #expect(model.statusText == "Watching · Idle")
+        #expect(model.accessibilityPermission == AccessibilityPermissionState(isTrusted: true))
+        #expect(!model.accessibilityPermission.showsRequestAction)
+        #expect(!model.accessibilityPermission.showsSystemSettingsAction)
+        #expect(model.accessibilityPermission.recoveryHint == nil)
+
+        trusted = false
+        model.refreshAccessibilityStatus()
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityPermission.showsRequestAction)
+        #expect(model.accessibilityPermission.showsSystemSettingsAction)
+        #expect(model.accessibilityPermission.recoveryHint != nil)
+    }
+
     @Test("Insights expose checked, word and dismissal counters with aligned buckets")
     func activityStats() throws {
         let fixture = try makeFixture()

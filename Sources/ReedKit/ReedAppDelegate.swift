@@ -79,12 +79,16 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var coachingTimer: Timer?
     private var permissionTimer: Timer?
     private var didStartWatcher = false
-    private var accessibilityTrusted = false
+    private var trustMonitor: AccessibilityTrustMonitor?
     private var watcherPhase: WatcherPhase = .idle
     private var statusAPIKeyPresent: Bool?
     private var statusKeychainError = false
     private var pendingScheduledReportID: Int64?
     private var hasPendingScheduledMessage = false
+
+    private var accessibilityTrusted: Bool {
+        trustMonitor?.isTrusted ?? false
+    }
 
     public init(
         probeMode: Bool = false,
@@ -113,6 +117,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !probeMode else { return false }
+        trustMonitor?.refresh()
         let model = ensureModel()
         showWindow(
             section: LaunchPresentation.reopenSection(
@@ -122,6 +127,11 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         return false
+    }
+
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        guard !probeMode else { return }
+        trustMonitor?.refresh()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -166,7 +176,22 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         coachingService = CoachingService(store: historyStore)
         configStore = UserDefaultsConfigStore()
         secretStore = KeychainSecretStore()
-        accessibilityTrusted = AccessibilityWatcher.isAccessibilityTrusted
+        trustMonitor = AccessibilityTrustMonitor(
+            onRefresh: { [weak self] trusted in
+                self?.model?.applyAccessibilityStatus(trusted)
+            },
+            onTrustChanged: { [weak self] trusted in
+                guard let self else { return }
+                if !self.didStartWatcher {
+                    if trusted { self.startWatcher() }
+                    return
+                }
+                self.watcher.syncAccessibilityTrust(isTrusted: trusted)
+            },
+            onStatusChange: { [weak self] in
+                self?.statusController?.refresh()
+            }
+        )
 
         watcher = AccessibilityWatcher(policyProvider: { [weak self] in
             guard let self else { return ExclusionPolicy() }
@@ -314,7 +339,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             }
             self.statusController?.refresh()
         }
-        accessibilityTrusted = model.accessibilityTrusted
+        trustMonitor?.refresh()
         statusAPIKeyPresent = model.hasAPIKey
         statusKeychainError = false
         watcherPhase = coordinator.phase
@@ -334,24 +359,11 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         guard !didStartWatcher else { return }
         watcher.start()
         didStartWatcher = watcher.isRunning
-        accessibilityTrusted = AccessibilityWatcher.isAccessibilityTrusted
         statusController?.refresh()
     }
 
     private func pollAccessibilityPermission() {
-        let trusted = AccessibilityWatcher.isAccessibilityTrusted
-        if trusted != accessibilityTrusted {
-            accessibilityTrusted = trusted
-            model?.refreshAccessibilityStatus()
-            if trusted {
-                if didStartWatcher {
-                    watcher.retryAttachment()
-                } else {
-                    startWatcher()
-                }
-            }
-            statusController?.refresh()
-        }
+        trustMonitor?.refresh()
     }
 
     private func runCoachingTick() {
@@ -463,6 +475,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showWindow(section: AppSection) {
+        trustMonitor?.refresh()
         let model = ensureModel()
         if windowController == nil {
             windowController = ReedWindowController(model: model)
@@ -510,19 +523,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshStatusForMenuOpen() {
-        let trusted = AccessibilityWatcher.isAccessibilityTrusted
-        if trusted != accessibilityTrusted {
-            accessibilityTrusted = trusted
-            if trusted {
-                if didStartWatcher {
-                    watcher.retryAttachment()
-                } else {
-                    startWatcher()
-                }
-            }
-        }
+        trustMonitor?.refresh()
         if let model {
-            model.refreshAccessibilityStatus()
             model.refreshAPIKeyStatus()
             statusAPIKeyPresent = model.hasAPIKey
             statusKeychainError = false

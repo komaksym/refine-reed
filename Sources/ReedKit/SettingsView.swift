@@ -297,7 +297,8 @@ public struct SettingsView: View {
     }
 
     private var privacyPanel: some View {
-        ReedPanel {
+        let permission = model.accessibilityPermission
+        return ReedPanel {
             VStack(alignment: .leading, spacing: 13) {
                 sectionHeading(
                     "Privacy & history",
@@ -305,33 +306,39 @@ public struct SettingsView: View {
                         "Everything local stays local. Only gated Polish text reaches the single configured OpenRouter model."
                 )
 
-                HStack(alignment: .center, spacing: 10) {
-                    Image(
-                        systemName: model.accessibilityTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
-                    )
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(model.accessibilityTrusted ? ReedTheme.accent : ReedTheme.butter)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(
-                            model.accessibilityTrusted ? "Accessibility access granted" : "Accessibility access needed"
-                        )
-                        .font(ReedTheme.Fonts.body(13, weight: .semibold))
-                        .foregroundStyle(ReedTheme.ink)
-                        Text("Watches editable fields and applies accepted replacements.")
-                            .font(ReedTheme.Fonts.body(12))
-                            .foregroundStyle(ReedTheme.secondaryInk)
-                    }
-                    Spacer(minLength: 8)
-                    if !model.accessibilityTrusted {
-                        Button("Request access") {
-                            model.requestAccessibilityPermission()
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: permission.symbolName)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.butter)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(permission.title)
+                                .font(ReedTheme.Fonts.body(13, weight: .semibold))
+                                .foregroundStyle(ReedTheme.ink)
+                            Text(permission.detail)
+                                .font(ReedTheme.Fonts.body(12))
+                                .foregroundStyle(ReedTheme.secondaryInk)
                         }
-                        .buttonStyle(ReedSecondaryButtonStyle())
+                        Spacer(minLength: 8)
+                        if permission.showsRequestAction {
+                            Button("Request access") {
+                                model.requestAccessibilityPermission()
+                            }
+                            .buttonStyle(ReedSecondaryButtonStyle())
+                        }
+                        if permission.showsSystemSettingsAction {
+                            Button("System Settings") {
+                                model.openAccessibilitySettings()
+                            }
+                            .buttonStyle(ReedSecondaryButtonStyle())
+                        }
                     }
-                    Button("System Settings") {
-                        model.openAccessibilitySettings()
+                    if let recoveryHint = permission.recoveryHint {
+                        Text(recoveryHint)
+                            .font(ReedTheme.Fonts.body(11.5))
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(ReedSecondaryButtonStyle())
                 }
 
                 Divider().overlay(ReedTheme.border)
