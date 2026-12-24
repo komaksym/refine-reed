@@ -306,6 +306,16 @@ private func walkAX(
     }
 }
 
+private func axTextCandidates(_ element: AXUIElement) -> [String] {
+    var values: [String] = []
+    for attribute in ["AXTitle", "AXDescription", "AXValue", "AXHelp", "AXPlaceholderValue"] {
+        if let value = axString(element, attribute), !value.isEmpty {
+            values.append(value)
+        }
+    }
+    return values
+}
+
 private func findSettingsUI(_ app: AXUIElement, timeout: TimeInterval = 0) -> SettingsUI? {
     let deadline = Date().addingTimeInterval(timeout)
     while true {
@@ -314,6 +324,11 @@ private func findSettingsUI(_ app: AXUIElement, timeout: TimeInterval = 0) -> Se
             var saveButton: AXUIElement?
             var texts = Set<String>()
             walkAX(window) { element, role in
+                // SwiftUI merges accessibility labels on grouped elements, so
+                // the key-status badge can expose its label without AXStaticText children.
+                for text in axTextCandidates(element) {
+                    texts.insert(text)
+                }
                 switch role {
                 case "AXSecureTextField":
                     if field == nil { field = element }
@@ -329,10 +344,6 @@ private func findSettingsUI(_ app: AXUIElement, timeout: TimeInterval = 0) -> Se
                         if label == "Save key" || label == "Replace key" {
                             saveButton = element
                         }
-                    }
-                case "AXStaticText":
-                    if let value = axString(element, "AXValue") ?? axString(element, "AXTitle") {
-                        texts.insert(value)
                     }
                 default:
                     break
@@ -355,6 +366,12 @@ private func findSettingsUI(_ app: AXUIElement, timeout: TimeInterval = 0) -> Se
         usleep(100_000)
     }
     return nil
+}
+
+private func showsBlankKeyStatus(_ ui: SettingsUI) -> Bool {
+    let hasBlankLabel = ui.texts.contains("No key saved") || ui.texts.contains("No API key saved")
+    let savedLabels: Set<String> = ["Saved in Keychain", "Saved in macOS Keychain", "API key saved in Keychain"]
+    return hasBlankLabel && ui.texts.isDisjoint(with: savedLabels)
 }
 
 private func editPasteMenuItemPresent(_ app: AXUIElement) -> Bool {
@@ -611,7 +628,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                 message: "expected a blank key with a Save key button, found button \(initialUI.buttonTitle)"
             )
         }
-        guard initialUI.texts.contains("No key saved") else {
+        guard showsBlankKeyStatus(initialUI) else {
             throw VerificationFailure(message: "Settings did not show the blank No key saved state")
         }
         let initialValue = axString(initialUI.field, "AXValue") ?? ""
@@ -723,8 +740,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
             representation = "hidden"
             observedLength = -1
         }
-        let noKeySavedAfterPaste = afterPasteUI.texts.contains("No key saved")
-            && !afterPasteUI.texts.contains(where: { $0.contains("Saved in Keychain") || $0.contains("Saved in macOS Keychain") })
+        let noKeySavedAfterPaste = showsBlankKeyStatus(afterPasteUI)
         guard noKeySavedAfterPaste, afterPasteUI.buttonTitle == "Save key" else {
             throw VerificationFailure(message: "Settings state changed as if the key had been saved during paste")
         }
@@ -765,8 +781,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                 message: "CGEvent Command-A then Delete did not clear the SecureField and disable Save key"
             )
         }
-        let noKeySavedAfterClear = afterClearUI.texts.contains("No key saved")
-            && !afterClearUI.texts.contains(where: { $0.contains("Saved in Keychain") || $0.contains("Saved in macOS Keychain") })
+        let noKeySavedAfterClear = showsBlankKeyStatus(afterClearUI)
         guard noKeySavedAfterClear, afterClearUI.buttonTitle == "Save key" else {
             throw VerificationFailure(message: "Settings state changed as if the key had been saved after clearing")
         }

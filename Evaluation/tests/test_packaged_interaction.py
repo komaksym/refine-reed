@@ -64,6 +64,11 @@ class PackagedInteractionVerificationTest(unittest.TestCase):
             "copyToPasteboard(marker)",
             "stdoutText.contains(marker)",
             "raw_secret_logged=false",
+            "showsBlankKeyStatus(initialUI)",
+            "showsBlankKeyStatus(afterPasteUI)",
+            "showsBlankKeyStatus(afterClearUI)",
+            '"No API key saved"',
+            "axTextCandidates",
         ):
             self.assertIn(token, source)
         self.assertNotIn("REED_PASTE_PROBE_EXPECTED", source)
