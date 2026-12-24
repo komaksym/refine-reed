@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import ReedCore
 import SwiftUI
@@ -223,20 +224,17 @@ public struct SettingsView: View {
                 .foregroundStyle(ReedTheme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
                 ZStack(alignment: .topLeading) {
-                    TextEditor(
+                    ReedPlainTextEditor(
                         text: Binding(
                             get: { model.config.promptOverride },
                             set: { model.updatePromptOverride($0) }
-                        )
+                        ),
+                        font: .systemFont(ofSize: 13.5),
+                        accessibilityLabel: "Prompt override"
                     )
-                    .font(ReedTheme.Fonts.promptInput)
-                    .foregroundStyle(ReedTheme.ink)
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.hidden)
                     .padding(9)
                     .frame(minHeight: 96, maxHeight: 140)
                     .reedInputWell(cornerRadius: 7)
-                    .accessibilityLabel("Prompt override")
                     if model.config.promptOverride.isEmpty {
                         Text("Leave empty to use the built-in proofreading prompt.")
                             .font(ReedTheme.Fonts.helper)
@@ -313,20 +311,17 @@ public struct SettingsView: View {
                 .foregroundStyle(ReedTheme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
                 ZStack(alignment: .topLeading) {
-                    TextEditor(
+                    ReedPlainTextEditor(
                         text: Binding(
                             get: { model.excludedBundleIDsText() },
                             set: { model.updateExcludedBundleIDs(text: $0) }
-                        )
+                        ),
+                        font: .monospacedSystemFont(ofSize: 13, weight: .regular),
+                        accessibilityLabel: "Excluded app bundle identifiers"
                     )
-                    .font(ReedTheme.Fonts.monoInput)
-                    .foregroundStyle(ReedTheme.ink)
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.hidden)
                     .padding(9)
                     .frame(minHeight: 100, maxHeight: 170)
                     .reedInputWell(cornerRadius: 7)
-                    .accessibilityLabel("Excluded app bundle identifiers")
                     if model.config.excludedBundleIDs.isEmpty {
                         Text("Empty list uses the default exclusions.")
                             .font(ReedTheme.Fonts.helper)
@@ -448,6 +443,83 @@ public struct SettingsView: View {
                 .foregroundStyle(ReedTheme.ink)
                 .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct ReedPlainTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    let font: NSFont
+    let accessibilityLabel: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        textView.delegate = context.coordinator
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 0, height: 0)
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: .greatestFiniteMagnitude)
+        textView.font = font
+        textView.textColor = ReedTheme.inkNS
+        textView.string = text
+        textView.setAccessibilityLabel(accessibilityLabel)
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        if textView.string != text {
+            textView.string = text
+        }
+        textView.font = font
+        textView.textColor = ReedTheme.inkNS
+        textView.setAccessibilityLabel(accessibilityLabel)
+        let width = max(1, scrollView.contentSize.width)
+        if abs(textView.frame.width - width) > 0.5 {
+            textView.setFrameSize(NSSize(width: width, height: max(100, textView.frame.height)))
+        }
+        if abs((textView.textContainer?.containerSize.width ?? 0) - width) > 0.5 {
+            textView.textContainer?.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ReedPlainTextEditor
+
+        init(_ parent: ReedPlainTextEditor) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            if parent.text != textView.string {
+                parent.text = textView.string
+            }
         }
     }
 }
