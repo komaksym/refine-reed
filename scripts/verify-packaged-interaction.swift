@@ -748,6 +748,8 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                 message: "CGEvent Command-V did not enable Save key in the SecureField"
             )
         }
+        var representation = "hidden"
+        var observedLength = -1
         if pastedValue == marker {
             representation = "exact"
             observedLength = pastedValue.count
