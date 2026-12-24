@@ -41,6 +41,88 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("Добрий день, як справи?") == .suppress(.pureUkrainian))
     }
 
+    @Test("Multi-sentence pure English paragraphs are suppressed locally")
+    func pureEnglishParagraphsSuppressed() {
+        let paragraph = [
+            "I have ten tasks to finish today.",
+            "We need to review the changes before the meeting tomorrow.",
+            "Please send your feedback by Friday.",
+            "The team will ship the release after lunch.",
+        ].joined(separator: " ")
+        #expect(LanguageGate.evaluate(paragraph) == .suppress(.pureEnglish))
+
+        let narrative = [
+            "Yesterday I went to the store and bought bread.",
+            "Then I came home and made coffee.",
+            "I think this looks good.",
+        ].joined(separator: " ")
+        #expect(LanguageGate.evaluate(narrative) == .suppress(.pureEnglish))
+    }
+
+    @Test("Short pure English sentences are suppressed locally")
+    func shortPureEnglishSuppressed() {
+        let sentences = [
+            "I think this looks good.",
+            "Can we ship this today?",
+            "Let's check the logs and fix the bug.",
+            "I thinks this look gud and we can ship it tomorow.",
+        ]
+        for sentence in sentences {
+            #expect(LanguageGate.evaluate(sentence) == .suppress(.pureEnglish), "Expected English: \(sentence)")
+        }
+    }
+
+    @Test("Mostly English text with one Polish name or word is suppressed")
+    func mostlyEnglishSuppressed() {
+        #expect(
+            LanguageGate.evaluate("Please send the invoice to Łukasz by Friday morning.") == .suppress(.pureEnglish))
+        #expect(
+            LanguageGate.evaluate("We need to discuss the budget with Kowalski before Friday.")
+                == .suppress(.pureEnglish))
+        #expect(
+            LanguageGate.evaluate("I think jutro will be a good day for the team.") == .suppress(.pureEnglish))
+    }
+
+    @Test("Multi-sentence pure Ukrainian is suppressed locally")
+    func pureUkrainianParagraphSuppressed() {
+        let paragraph = [
+            "Добрий день!",
+            "Я хочу замовити квиток на завтра.",
+            "Дякую за допомогу.",
+        ].joined(separator: " ")
+        #expect(LanguageGate.evaluate(paragraph) == .suppress(.pureUkrainian))
+    }
+
+    @Test("Predominantly Polish sentences with stray English words pass")
+    func polishWithStrayEnglishPasses() {
+        let sentences = [
+            "Jutro mamy ważny meeting w biurze.",
+            "Muszę jeszcze zdeployować ten feature przed weekendem.",
+            "Wczoraj kupiłem nowy laptop ale nie wiem jak go skonfigurować.",
+            "To jest bardzo ważne, ale mam problem z deadline.",
+        ]
+        for sentence in sentences {
+            #expect(LanguageGate.evaluate(sentence) == .allow(.codeSwitchedPolish))
+        }
+    }
+
+    @Test("Predominantly Polish sentences with stray Ukrainian words pass")
+    func polishWithStrayUkrainianPasses() {
+        let sentences = [
+            "Idę dzisiaj do sklepu kupić хліб.",
+            "Dzisiaj mam ważne spotkanie z клиентом i muszę wysłać raport.",
+            "Dzisiaj mam ważne spotkanie z клиентом, дякую i muszę wysłać raport.",
+        ]
+        for sentence in sentences {
+            #expect(LanguageGate.evaluate(sentence) == .allow(.codeSwitchedPolish))
+        }
+    }
+
+    @Test("Predominantly Polish text without diacritics passes")
+    func polishWithoutDiacriticsPasses() {
+        #expect(LanguageGate.evaluate("Wczoraj poszlem do sklepu i kupilem chleb.") == .allow(.polish))
+    }
+
     @Test("Code and shell fragments are suppressed locally")
     func codeSuppressed() {
         let snippets = [

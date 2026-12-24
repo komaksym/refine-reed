@@ -362,7 +362,7 @@ private struct InsightRangePicker: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             ForEach(Array(InsightRange.allCases.enumerated()), id: \.element) { index, range in
                 if index > 0 && selection != range && selection != InsightRange.allCases[index - 1] {
                     Rectangle()
@@ -375,7 +375,9 @@ private struct InsightRangePicker: View {
                     Text(range.title)
                         .font(ReedTheme.Fonts.control)
                         .foregroundStyle(selection == range ? ReedTheme.ink : ReedTheme.secondaryInk)
-                        .frame(width: 84, height: 24)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: 84, minHeight: 24)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(selection == range ? ReedTheme.segmentSelected : Color.clear)

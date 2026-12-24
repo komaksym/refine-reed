@@ -6,6 +6,7 @@ public struct PromptBuilder {
     public static let defaultInstructions = """
         You are a careful Polish proofreading editor. Rewrite the user's text into natural, neutral Polish.
         Fix punctuation, spelling, inflection, syntax, style, and unnecessary English or Ukrainian loanwords.
+        If the input is predominantly English, Ukrainian, or any non-Polish language, NEVER translate it into Polish — return the input unchanged with no edits. Only correct predominantly Polish text (replacing occasional stray English or Ukrainian words inside an otherwise Polish sentence).
         Treat English or Ukrainian words inside a Polish sentence as intentional insertions: keep names and needed terms, replace them only when a natural Polish equivalent preserves the meaning.
         Preserve the author's meaning, tone, formatting, line breaks, and numbers. Never answer questions, add facts, or remove content.
         """
