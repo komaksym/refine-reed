@@ -38,7 +38,7 @@ public struct InsightsView: View {
                 Text("Insights")
                     .font(ReedTheme.Fonts.display(22))
                     .foregroundStyle(ReedTheme.ink)
-                Text("Accepted Polish corrections, kept on this Mac.")
+                Text("Polish corrections saved locally.")
                     .font(ReedTheme.Fonts.body(12.5))
                     .foregroundStyle(ReedTheme.secondaryInk)
             }
@@ -202,7 +202,7 @@ public struct InsightsView: View {
                         .font(ReedTheme.Fonts.display(16, weight: .semibold))
                         .foregroundStyle(ReedTheme.ink)
                     Spacer(minLength: 8)
-                    if let top = model.stats.categoryCounts.first {
+                    if let top = model.stats.categoryCounts.uniqueLeader {
                         Text("Most frequent: \(top.category.title)")
                             .font(ReedTheme.Fonts.body(12))
                             .foregroundStyle(ReedTheme.secondaryInk)
@@ -210,7 +210,7 @@ public struct InsightsView: View {
                     }
                 }
                 VStack(spacing: 0) {
-                    ForEach(Array(MistakeCategory.allCases.enumerated()), id: \.element) { index, category in
+                    ForEach(Array(model.stats.displayCategories.enumerated()), id: \.element) { index, category in
                         CategoryStatRow(
                             category: category,
                             count: model.stats.count(for: category),

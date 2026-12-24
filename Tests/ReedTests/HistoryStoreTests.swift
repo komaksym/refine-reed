@@ -174,6 +174,8 @@ struct HistoryStoreTests {
         let stats = try store.stats(range: .last7Days, now: now, calendar: fixedCalendar())
         #expect(stats.totalAccepted == 4)
         #expect(stats.categoryCounts.first?.category == .inflection)
+        #expect(stats.displayCategories.first == .inflection)
+        #expect(stats.displayCategories.map { stats.count(for: $0) } == [2, 1, 1, 0, 0, 0])
         #expect(stats.count(for: .inflection) == 2)
         #expect(stats.count(for: .loanword) == 1)
         #expect(stats.count(for: .spelling) == 1)

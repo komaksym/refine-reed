@@ -165,7 +165,7 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         categoryExamples.first { $0.category == category }?.examples ?? []
     }
 
-    public var topCategory: CategoryCount? { categoryCounts.first }
+    public var topCategory: CategoryCount? { categoryCounts.uniqueLeader }
 }
 
 public enum CoachingReportGenerator {
@@ -269,6 +269,13 @@ public enum CoachingReportGenerator {
     }
 }
 
+extension Array where Element == CategoryCount {
+    public var uniqueLeader: CategoryCount? {
+        guard let top = first, dropFirst().first?.count != top.count else { return nil }
+        return top
+    }
+}
+
 enum CoachingReportCopy {
     static func summary(
         totalAccepted: Int,
@@ -281,7 +288,7 @@ enum CoachingReportCopy {
         }
         let correctionWord = totalAccepted == 1 ? "correction" : "corrections"
         var text = "You accepted \(totalAccepted) Polish \(correctionWord) in the last 7 days."
-        if let top = categoryCounts.first {
+        if let top = categoryCounts.uniqueLeader {
             text += " The most frequent category was \(top.category.title) (\(top.count))."
         }
         if let repeated = recurringEdits.first {

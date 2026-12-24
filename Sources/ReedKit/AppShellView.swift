@@ -98,7 +98,7 @@ struct SidebarView: View {
                 .fill(ReedTheme.sidebarDivider)
                 .frame(height: 1)
 
-            if !model.accessibilityTrusted {
+            if !model.accessibilityTrusted && model.section != .settings {
                 Button {
                     model.openSection(.settings)
                 } label: {

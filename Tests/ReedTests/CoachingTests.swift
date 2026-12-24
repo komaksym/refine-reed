@@ -8,6 +8,16 @@ import Testing
 struct CoachingTests {
     private let calendar = fixedCalendar()
 
+    @Test("Equal category counts do not name a single winner")
+    func tiedCategories() {
+        let counts = [
+            CategoryCount(category: .spelling, count: 3),
+            CategoryCount(category: .inflection, count: 3),
+        ]
+        let summary = CoachingReportCopy.summary(totalAccepted: 6, categoryCounts: counts, recurringEdits: [])
+        #expect(summary == "You accepted 6 Polish corrections in the last 7 days.")
+    }
+
     private func correction(
         _ original: String,
         _ suggestion: String,

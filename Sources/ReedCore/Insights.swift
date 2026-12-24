@@ -129,6 +129,10 @@ public struct InsightStats: Equatable, Sendable {
         self.checkedBuckets = checkedBuckets
     }
 
+    public var displayCategories: [MistakeCategory] {
+        categoryCounts.map(\.category) + MistakeCategory.allCases.filter { count(for: $0) == 0 }
+    }
+
     public func count(for category: MistakeCategory) -> Int {
         categoryCounts.first { $0.category == category }?.count ?? 0
     }

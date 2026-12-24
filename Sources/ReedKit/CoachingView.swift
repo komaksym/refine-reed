@@ -22,7 +22,7 @@ public struct CoachingView: View {
                 }
             }
             .padding(.horizontal, 26)
-            .padding(.top, 42)
+            .padding(.top, 28)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -34,7 +34,7 @@ public struct CoachingView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 12) {
                 Text("Weekly coaching")
-                    .font(ReedTheme.Fonts.display(34))
+                    .font(ReedTheme.Fonts.display(22))
                     .foregroundStyle(ReedTheme.ink)
                 Spacer(minLength: 8)
                 Button {
@@ -86,10 +86,6 @@ public struct CoachingView: View {
                             .multilineTextAlignment(.trailing)
                     }
                     .foregroundStyle(model.coachingMessageIsError ? ReedTheme.removed : ReedTheme.secondaryInk)
-                } else {
-                    Text("Sunday · 19:00 local time")
-                        .font(ReedTheme.Fonts.body(11.5))
-                        .foregroundStyle(ReedTheme.secondaryInk)
                 }
             }
             .padding(13)
@@ -138,7 +134,7 @@ public struct CoachingView: View {
                         .monospacedDigit()
                     Text(
                         report.totalAccepted == 1
-                            ? "correction accepted in this window" : "corrections accepted in this window"
+                            ? "correction applied in this period" : "corrections applied in this period"
                     )
                     .font(ReedTheme.Fonts.body(12.5))
                     .foregroundStyle(ReedTheme.secondaryInk)

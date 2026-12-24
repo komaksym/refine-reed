@@ -169,7 +169,7 @@ public struct SettingsView: View {
                 sectionHeading(
                     "Prompt override",
                     subtitle:
-                        "Keep neutral Polish, English/Ukrainian insertions, and no added content. The JSON format is always appended."
+                        "Use neutral Polish. Replace stray English or Ukrainian words without adding new content."
                 )
                 ZStack(alignment: .topLeading) {
                     TextEditor(
@@ -226,7 +226,7 @@ public struct SettingsView: View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .center, spacing: 12) {
-                    sectionHeading("Open at login", subtitle: "Start in the menu bar after you sign in.")
+                    sectionHeading("Open at login", subtitle: "Start Refine Reed when you sign in.")
                     Spacer(minLength: 8)
                     Toggle(
                         "",
@@ -317,7 +317,8 @@ public struct SettingsView: View {
                             .font(ReedTheme.Fonts.body(12))
                             .foregroundStyle(ReedTheme.secondaryInk)
                     }
-                    Spacer(minLength: 8)
+                }
+                HStack(spacing: 10) {
                     if permission.showsRequestAction {
                         Button("Request access") {
                             model.requestAccessibilityPermission()
