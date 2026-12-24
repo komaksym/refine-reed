@@ -133,7 +133,7 @@ if ! "$ROOT/.build/release/ReedSnapshots" "$ART" > "$ART/snapshots.log" 2>&1; th
 fi
 cat "$ART/snapshots.log" >> "$LOG"
 SNAPSHOT_NOTES=""
-for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png; do
+for image in insights.png coaching.png settings.png insights-light.png card.png card-dark.png card-why.png card-long.png first-run.png first-run-granted.png; do
     require_file "$ART/$image"
     dims="$(sips -g pixelWidth -g pixelHeight "$ART/$image" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w"x"h}')"
     SNAPSHOT_NOTES="$SNAPSHOT_NOTES $image=$dims"

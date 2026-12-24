@@ -426,9 +426,51 @@ enum ReedSnapshotRenderer {
             to: directory.appendingPathComponent("card-long.png")
         )
 
+        var firstRunAccessibilityTrusted = false
+        let firstRunStore = try HistoryStore(path: ":memory:")
+        let firstRunConfigStore = SnapshotConfigStore(config: AppConfig(modelID: config.modelID))
+        let firstRunSecretStore = SnapshotSecretStore(key: nil)
+        let firstRunCoordinator = SuggestionCoordinator(
+            client: SnapshotClient(),
+            configProvider: { firstRunConfigStore.load() },
+            apiKeyProvider: { try firstRunSecretStore.readAPIKey() },
+            surface: SnapshotSurface(),
+            history: firstRunStore,
+            now: { now },
+            debounceNanoseconds: 1_000_000_000
+        )
+        let firstRunModel = AppModel(
+            historyStore: firstRunStore,
+            configStore: firstRunConfigStore,
+            secretStore: firstRunSecretStore,
+            coordinator: firstRunCoordinator,
+            launchAtLoginController: SnapshotLaunchAtLogin(enabled: false),
+            calendar: calendar,
+            now: { now },
+            accessibilityProvider: { firstRunAccessibilityTrusted }
+        )
+        firstRunModel.openSection(.settings)
+        let minimumWindowSize = CGSize(width: 760, height: 620)
+        try render(
+            AppShellView(model: firstRunModel),
+            size: minimumWindowSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("first-run.png")
+        )
+        firstRunAccessibilityTrusted = true
+        firstRunModel.refreshAccessibilityStatus()
+        try render(
+            AppShellView(model: firstRunModel),
+            size: minimumWindowSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("first-run-granted.png")
+        )
+
         let summary = """
-            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png
-            Window: 800x735pt (insights 800x992pt) · Sidebar: 220pt · Model: \(config.modelID)
+            Snapshots: insights.png, coaching.png, settings.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png, first-run.png, first-run-granted.png
+            Window: 800x735pt (insights 800x992pt, first-run 760x620pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
             to: directory.appendingPathComponent("snapshots.txt"),
