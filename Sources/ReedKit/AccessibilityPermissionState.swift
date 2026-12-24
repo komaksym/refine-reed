@@ -33,7 +33,7 @@ public struct AccessibilityPermissionState: Equatable, Sendable {
     public var recoveryHint: String? {
         guard !isTrusted else { return nil }
         return
-            "Already enabled? Select Refine Reed in Accessibility, click − to remove the old entry, "
-            + "then click + to re-add it. Quit and reopen Refine Reed if it still shows needed."
+            "In System Settings → Privacy & Security → Accessibility, click − to remove Refine Reed, "
+            + "then click + to add it back. Quit and reopen Refine Reed if this screen still shows needed."
     }
 }

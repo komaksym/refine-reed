@@ -22,7 +22,6 @@ public struct ReedMark: View {
 }
 
 public struct ReedPanel<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
     private let content: Content
 
     public init(@ViewBuilder content: () -> Content) {
@@ -38,7 +37,7 @@ public struct ReedPanel<Content: View>: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(ReedTheme.border, lineWidth: colorScheme == .dark ? 0.5 : 1)
+                    .stroke(ReedTheme.border, lineWidth: 1)
             )
     }
 }
@@ -54,8 +53,7 @@ public struct ReedSectionHeader: View {
         Text(title)
             .font(ReedTheme.Fonts.sectionHeader)
             .foregroundStyle(ReedTheme.ink)
-            .padding(.leading, 4)
-            .padding(.bottom, 6)
+            .padding(.bottom, 7)
     }
 }
 
@@ -136,7 +134,7 @@ public struct RangeSegmentedControl: View {
                 if index > 0 && selection != range && selection != InsightRange.allCases[index - 1] {
                     Rectangle()
                         .fill(ReedTheme.border)
-                        .frame(width: 1, height: 12)
+                        .frame(width: 1, height: 14)
                 }
                 Button {
                     selection = range
@@ -145,7 +143,7 @@ public struct RangeSegmentedControl: View {
                         .font(ReedTheme.Fonts.control)
                         .foregroundStyle(selection == range ? ReedTheme.ink : ReedTheme.secondaryInk)
                         .padding(.horizontal, 12)
-                        .frame(height: 20)
+                        .frame(height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(selection == range ? ReedTheme.segmentSelected : Color.clear)
@@ -158,7 +156,7 @@ public struct RangeSegmentedControl: View {
         }
         .padding(2)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(ReedTheme.segmentTrack)
         )
         .fixedSize()
@@ -175,29 +173,29 @@ public struct ReedSearchField: View {
     }
 
     public var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(ReedTheme.tertiaryInk)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
                 .foregroundStyle(ReedTheme.ink)
             if !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(ReedTheme.tertiaryInk)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 8)
-        .frame(width: 190, height: 26)
-        .reedInputWell()
+        .padding(.horizontal, 10)
+        .frame(width: 220, height: 32)
+        .reedInputWell(cornerRadius: 7)
     }
 }
 
@@ -209,18 +207,18 @@ public struct ReedPrimaryButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(ReedTheme.Fonts.control)
-            .foregroundStyle(isEnabled ? ReedTheme.accentContrast : ReedTheme.tertiaryInk)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
+            .foregroundStyle(isEnabled ? ReedTheme.accentContrast : ReedTheme.secondaryInk)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(fillColor(isPressed: configuration.isPressed))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(isEnabled ? Color.clear : ReedTheme.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(isEnabled ? Color.clear : ReedTheme.controlStroke, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private func fillColor(isPressed: Bool) -> Color {
@@ -236,17 +234,17 @@ public struct ReedSecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(ReedTheme.Fonts.control)
             .foregroundStyle(ReedTheme.ink)
-            .padding(.horizontal, 11)
-            .frame(height: 26)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(configuration.isPressed ? ReedTheme.panelSoft : ReedTheme.controlFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .stroke(ReedTheme.controlStroke, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 
@@ -257,17 +255,17 @@ public struct ReedDestructiveButtonStyle: ButtonStyle {
         configuration.label
             .font(ReedTheme.Fonts.control)
             .foregroundStyle(ReedTheme.removed)
-            .padding(.horizontal, 11)
-            .frame(height: 26)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(configuration.isPressed ? ReedTheme.removedWash : ReedTheme.removedWash.opacity(0.55))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(configuration.isPressed ? ReedTheme.removedWash.opacity(0.72) : ReedTheme.removedWash)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(ReedTheme.removed.opacity(0.3), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(ReedTheme.removed.opacity(0.42), lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 
@@ -292,27 +290,39 @@ public struct StatusDot: View {
 }
 
 public enum DiffTextBuilder {
-    public static func text(from segments: [DiffSegment], fontSize: CGFloat = 13) -> Text {
-        segments.reduce(Text("")) { partial, segment in
+    public static func text(from segments: [DiffSegment], fontSize: CGFloat = 13.5) -> Text {
+        var output = Text("")
+        for (index, segment) in segments.enumerated() {
             switch segment {
             case .equal(let value):
-                return partial
+                output =
+                    output
                     + Text(value)
                     .font(ReedTheme.Fonts.body(fontSize))
                     .foregroundColor(ReedTheme.ink)
             case .removed(let value):
-                return partial
+                output =
+                    output
                     + Text(value)
                     .font(ReedTheme.Fonts.body(fontSize))
                     .foregroundColor(ReedTheme.removed)
                     .strikethrough(true, color: ReedTheme.removed)
+                if index + 1 < segments.count, case .inserted = segments[index + 1] {
+                    output =
+                        output
+                        + Text(" ")
+                        .font(ReedTheme.Fonts.body(fontSize))
+                        .foregroundColor(ReedTheme.ink)
+                }
             case .inserted(let value):
-                return partial
+                output =
+                    output
                     + Text(value)
                     .font(ReedTheme.Fonts.body(fontSize, weight: .medium))
                     .foregroundColor(ReedTheme.inserted)
                     .underline(true, color: ReedTheme.inserted)
             }
         }
+        return output
     }
 }

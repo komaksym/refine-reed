@@ -32,19 +32,19 @@ public struct SuggestionCardView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 10) {
                 Text(presentation.headerTitle)
-                    .font(ReedTheme.Fonts.label(12.5, weight: .medium))
+                    .font(ReedTheme.Fonts.label(13, weight: .medium))
                     .foregroundStyle(ReedTheme.secondaryInk)
                 Spacer(minLength: 8)
                 Button(action: onToggleWhy) {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 11.5, weight: .medium))
                         Text(presentation.whyButtonTitle)
-                            .font(ReedTheme.Fonts.label(12.5, weight: .semibold))
+                            .font(ReedTheme.Fonts.label(13, weight: .semibold))
                     }
                     .foregroundStyle(ReedTheme.ink)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(ReedTheme.ink.opacity(presentation.explanationVisible ? 0.11 : 0.055))
@@ -75,12 +75,12 @@ public struct SuggestionCardView: View {
                 Button(action: onDismiss) {
                     HStack(spacing: 5) {
                         Image(systemName: "trash")
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.system(size: 11.5, weight: .regular))
                         Text("\(presentation.dismissTitle) (\(presentation.dismissHint))")
                             .font(ReedTheme.Fonts.body(12.5))
                     }
                     .foregroundStyle(ReedTheme.secondaryInk)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -91,23 +91,22 @@ public struct SuggestionCardView: View {
                 Button(action: onApply) {
                     HStack(spacing: 4) {
                         Text(presentation.applyTitle)
-                            .font(ReedTheme.Fonts.body(12.5, weight: .medium))
-                            .foregroundStyle(ReedTheme.ink)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ReedTheme.onInk)
                         Text("(\(presentation.applyHint))")
-                            .font(ReedTheme.Fonts.body(12.5))
-                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(ReedTheme.onInk.opacity(0.72))
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(ReedTheme.panel)
+                            .fill(ReedTheme.ink)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(ReedTheme.border, lineWidth: 0.8)
+                            .stroke(ReedTheme.ink.opacity(0.18), lineWidth: 1)
                     )
-                    .shadow(color: ReedTheme.ink.opacity(0.08), radius: 1.5, x: 0, y: 1)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -116,8 +115,12 @@ public struct SuggestionCardView: View {
                 .accessibilityLabel("Apply suggestion")
             }
         }
-        .padding(EdgeInsets(top: 13, leading: 15, bottom: 12, trailing: 15))
+        .padding(EdgeInsets(top: 14, leading: 16, bottom: 13, trailing: 16))
         .frame(width: cardWidth, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ReedTheme.panel)
+        )
     }
 
     @ViewBuilder private var diffView: some View {
@@ -140,25 +143,25 @@ public struct SuggestionCardView: View {
                 Button {
                     onToggleEdit(edit.id)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(enabled ? ReedTheme.accent : ReedTheme.tertiaryInk)
                         Text(editChipLabel(edit))
-                            .font(ReedTheme.Fonts.body(11.5, weight: enabled ? .medium : .regular))
+                            .font(.system(size: 12.5, weight: enabled ? .medium : .regular))
                             .foregroundStyle(enabled ? ReedTheme.ink : ReedTheme.secondaryInk)
                             .strikethrough(!enabled, color: ReedTheme.tertiaryInk)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(enabled ? ReedTheme.accentWash : Color.clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(enabled ? ReedTheme.accent.opacity(0.28) : ReedTheme.border, lineWidth: 0.8)
+                            .stroke(enabled ? ReedTheme.accent.opacity(0.36) : ReedTheme.controlStroke, lineWidth: 1)
                     )
                     .fixedSize(horizontal: true, vertical: false)
                     .contentShape(Rectangle())
@@ -272,7 +275,7 @@ public struct SuggestionErrorCardView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(ReedTheme.butter)
                 Text("Could not check Polish")
-                    .font(ReedTheme.Fonts.label(12.5, weight: .medium))
+                    .font(ReedTheme.Fonts.label(13, weight: .medium))
                     .foregroundStyle(ReedTheme.secondaryInk)
             }
             Text(message)
@@ -300,11 +303,11 @@ public struct SuggestionErrorCardView: View {
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(ReedTheme.panel)
+                                    .fill(ReedTheme.controlFill)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(ReedTheme.border, lineWidth: 0.8)
+                                    .stroke(ReedTheme.controlStroke, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -317,19 +320,23 @@ public struct SuggestionErrorCardView: View {
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(ReedTheme.panel)
+                                    .fill(ReedTheme.controlFill)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(ReedTheme.border, lineWidth: 0.8)
+                                    .stroke(ReedTheme.controlStroke, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(EdgeInsets(top: 14, leading: 15, bottom: 12, trailing: 15))
+        .padding(EdgeInsets(top: 14, leading: 16, bottom: 13, trailing: 16))
         .frame(width: cardWidth, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ReedTheme.panel)
+        )
     }
 }
 

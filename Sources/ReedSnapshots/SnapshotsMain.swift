@@ -544,12 +544,8 @@ private struct CardScenarioView: View {
     let canvasHeight: CGFloat
     let scheme: ColorScheme
 
-    private var cardUnderlay: Color {
-        scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.55)
-    }
-
     private var cardBorder: Color {
-        scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
+        Color(nsColor: ReedTheme.borderNS)
     }
 
     private var editorChrome: Color {
@@ -605,18 +601,14 @@ private struct CardScenarioView: View {
                     onToggleEdit: { _ in }
                 )
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.regularMaterial)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(ReedTheme.panel)
                 )
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(cardUnderlay)
-                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(cardBorder, lineWidth: 0.9)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color(nsColor: ReedTheme.borderNS), lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .shadow(color: Color.black.opacity(0.26), radius: 22, x: 0, y: 12)
                 .environment(\.colorScheme, scheme)
 

@@ -14,12 +14,8 @@ final class SuggestionCardEffectView: NSVisualEffectView {
     }
 
     func updateBorderColor() {
-        let color = ReedTheme.dynamicNSColor(
-            light: NSColor(white: 0.0, alpha: 0.12),
-            dark: NSColor(white: 1.0, alpha: 0.16)
-        )
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = color.cgColor
+            layer?.borderColor = ReedTheme.borderNS.cgColor
         }
     }
 }
@@ -237,7 +233,7 @@ public final class SuggestionCardController {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 14
+        effect.layer?.cornerRadius = 10
         effect.layer?.masksToBounds = true
         effect.layer?.borderWidth = 1
         effect.updateBorderColor()

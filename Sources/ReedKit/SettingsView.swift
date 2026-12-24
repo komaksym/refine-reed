@@ -60,11 +60,11 @@ public struct SettingsView: View {
                 HStack(spacing: 8) {
                     SecureField("Paste a new key", text: $model.apiKeyDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(ReedTheme.ink)
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
-                        .reedInputWell()
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .reedInputWell(cornerRadius: 7)
                         .accessibilityLabel("OpenRouter API key")
                         .onSubmit { model.saveAPIKey() }
                     Button(model.hasAPIKey ? "Replace key" : "Save key") {
@@ -126,12 +126,12 @@ public struct SettingsView: View {
     private var permissionPanel: some View {
         let permission = model.accessibilityPermission
         return ReedPanel {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: permission.symbolName)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.butter)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 20, height: 20)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(permission.title)
                             .font(ReedTheme.Fonts.rowTitleMedium)
@@ -143,35 +143,37 @@ public struct SettingsView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                HStack(spacing: 8) {
-                    if permission.showsRequestAction {
-                        Button("Request access") {
-                            model.requestAccessibilityPermission()
+                if !permission.isTrusted {
+                    HStack(spacing: 8) {
+                        if permission.showsRequestAction {
+                            Button("Request access") {
+                                model.requestAccessibilityPermission()
+                            }
+                            .buttonStyle(ReedPrimaryButtonStyle())
+                        }
+                        if permission.showsSystemSettingsAction {
+                            Button("System Settings") {
+                                model.openAccessibilitySettings()
+                            }
+                            .buttonStyle(ReedSecondaryButtonStyle())
+                        }
+                        Button("Re-check") {
+                            model.refreshAccessibilityStatus()
                         }
                         .buttonStyle(ReedSecondaryButtonStyle())
+                        Spacer(minLength: 0)
                     }
-                    if permission.showsSystemSettingsAction {
-                        Button("System Settings") {
-                            model.openAccessibilitySettings()
-                        }
-                        .buttonStyle(ReedSecondaryButtonStyle())
+                    if let recoveryHint = permission.recoveryHint {
+                        Text(recoveryHint)
+                            .font(ReedTheme.Fonts.helper)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .lineSpacing(1.5)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button("Re-check") {
-                        model.refreshAccessibilityStatus()
-                    }
-                    .buttonStyle(ReedSecondaryButtonStyle())
-                    Spacer(minLength: 0)
-                }
-                if let recoveryHint = permission.recoveryHint {
-                    Text(recoveryHint)
-                        .font(ReedTheme.Fonts.helper)
-                        .foregroundStyle(ReedTheme.secondaryInk)
-                        .lineSpacing(1.5)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.vertical, permission.isTrusted ? 12 : 14)
         }
     }
 
@@ -179,7 +181,7 @@ public struct SettingsView: View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 8) {
                 Text("OpenRouter model ID")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(ReedTheme.secondaryInk)
                 TextField(
                     "google/gemma-4-26b-a4b-it",
@@ -191,9 +193,9 @@ public struct SettingsView: View {
                 .textFieldStyle(.plain)
                 .font(ReedTheme.Fonts.monoInput)
                 .foregroundStyle(ReedTheme.ink)
-                .padding(.horizontal, 9)
-                .frame(height: 26)
-                .reedInputWell()
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .reedInputWell(cornerRadius: 7)
                 .accessibilityLabel("OpenRouter model ID")
                 if model.config.normalizedModelID.isEmpty {
                     Text("Model ID cannot be empty. Checks fail locally until you enter one.")
@@ -227,19 +229,20 @@ public struct SettingsView: View {
                             set: { model.updatePromptOverride($0) }
                         )
                     )
-                    .font(ReedTheme.Fonts.monoInput)
+                    .font(ReedTheme.Fonts.promptInput)
                     .foregroundStyle(ReedTheme.ink)
                     .scrollContentBackground(.hidden)
-                    .padding(7)
-                    .frame(minHeight: 92, maxHeight: 140)
-                    .reedInputWell()
+                    .scrollIndicators(.hidden)
+                    .padding(9)
+                    .frame(minHeight: 96, maxHeight: 140)
+                    .reedInputWell(cornerRadius: 7)
                     .accessibilityLabel("Prompt override")
                     if model.config.promptOverride.isEmpty {
                         Text("Leave empty to use the built-in proofreading prompt.")
                             .font(ReedTheme.Fonts.helper)
                             .foregroundStyle(ReedTheme.tertiaryInk)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
                             .allowsHitTesting(false)
                     }
                 }
@@ -319,16 +322,17 @@ public struct SettingsView: View {
                     .font(ReedTheme.Fonts.monoInput)
                     .foregroundStyle(ReedTheme.ink)
                     .scrollContentBackground(.hidden)
-                    .padding(7)
+                    .scrollIndicators(.hidden)
+                    .padding(9)
                     .frame(minHeight: 100, maxHeight: 170)
-                    .reedInputWell()
+                    .reedInputWell(cornerRadius: 7)
                     .accessibilityLabel("Excluded app bundle identifiers")
                     if model.config.excludedBundleIDs.isEmpty {
                         Text("Empty list uses the default exclusions.")
                             .font(ReedTheme.Fonts.helper)
                             .foregroundStyle(ReedTheme.tertiaryInk)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
                             .allowsHitTesting(false)
                     }
                 }

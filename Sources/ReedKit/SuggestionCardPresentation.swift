@@ -77,7 +77,7 @@ public enum SuggestionCardBuilder {
                 result.append(piece)
                 if index + 1 < segments.count, case .inserted = segments[index + 1] {
                     var separator = baseAttributes
-                    separator[.kern] = NSNumber(value: 1.5)
+                    separator[.kern] = NSNumber(value: 4.5)
                     result.append(NSAttributedString(string: "\u{2009}", attributes: separator))
                 }
             case .inserted(let text):

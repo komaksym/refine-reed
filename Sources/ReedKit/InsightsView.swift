@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct InsightsView: View {
     @ObservedObject public var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(model: AppModel) {
         self.model = model
@@ -31,7 +32,7 @@ public struct InsightsView: View {
 
     private var statsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ReedSectionHeader("Stats")
+            ReedSectionHeader("Overview")
             VStack(alignment: .leading, spacing: 10) {
                 timeRangePanel
                 activityPanel
@@ -87,8 +88,9 @@ public struct InsightsView: View {
                     )
                 )
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .frame(minHeight: 76)
         }
     }
 
@@ -113,9 +115,9 @@ public struct InsightsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
         }
     }
 
@@ -127,11 +129,11 @@ public struct InsightsView: View {
                     .frame(width: 12, height: 2.5)
             } else {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(color)
+                    .fill(color.opacity(colorScheme == .light ? 0.65 : 1))
                     .frame(width: 8, height: 8)
             }
             Text(title)
-                .font(ReedTheme.Fonts.helper)
+                .font(.system(size: 12.5, weight: .regular))
                 .foregroundStyle(ReedTheme.secondaryInk)
         }
     }
@@ -196,7 +198,6 @@ public struct InsightsView: View {
                         }
                     }
                 }
-                .padding(.vertical, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -233,7 +234,7 @@ public struct InsightsView: View {
                             }
                             RecurringEditRow(item: item)
                                 .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 10)
                         }
                     }
                     .padding(.vertical, 4)
@@ -249,6 +250,16 @@ public struct InsightsView: View {
                 Text(historyCountLabel)
                     .lineLimit(1)
             }
+            HStack(spacing: 8) {
+                ReedSearchField(
+                    text: Binding(
+                        get: { model.searchText },
+                        set: { model.setSearchText($0) }
+                    )
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, 8)
             ReedPanel {
                 if model.corrections.isEmpty {
                     emptyHistory
@@ -338,9 +349,7 @@ public struct InsightsView: View {
                 .font(ReedTheme.Fonts.helper)
                 .foregroundStyle(ReedTheme.secondaryInk)
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 4)
-        .padding(.bottom, 6)
+        .padding(.bottom, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -354,7 +363,7 @@ private struct InsightRangePicker: View {
                 if index > 0 && selection != range && selection != InsightRange.allCases[index - 1] {
                     Rectangle()
                         .fill(ReedTheme.border)
-                        .frame(width: 1, height: 12)
+                        .frame(width: 1, height: 14)
                 }
                 Button {
                     selection = range
@@ -362,7 +371,7 @@ private struct InsightRangePicker: View {
                     Text(range.title)
                         .font(ReedTheme.Fonts.control)
                         .foregroundStyle(selection == range ? ReedTheme.ink : ReedTheme.secondaryInk)
-                        .frame(width: 84, height: 20)
+                        .frame(width: 84, height: 24)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(selection == range ? ReedTheme.segmentSelected : Color.clear)
@@ -375,7 +384,7 @@ private struct InsightRangePicker: View {
         }
         .padding(2)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(ReedTheme.segmentTrack)
         )
         .fixedSize()
@@ -396,7 +405,7 @@ private struct InsightSummaryRow: View {
             Spacer(minLength: 8)
             Text("\(value)")
                 .font(ReedTheme.Fonts.metric)
-                .foregroundStyle(ReedTheme.secondaryInk)
+                .foregroundStyle(ReedTheme.ink)
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
@@ -410,32 +419,39 @@ struct CategoryStatRow: View {
     let count: Int
     let total: Int
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Image(systemName: category.symbolName)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(count > 0 ? ReedTheme.accent : ReedTheme.tertiaryInk)
-                .frame(width: 16)
+                .frame(width: 18)
             Text(category.title)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.secondaryInk)
             Spacer(minLength: 8)
-            if total > 0 && count > 0 {
+            if total > 0 {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(ReedTheme.chartBarSoft.opacity(0.55))
-                        Capsule().fill(ReedTheme.chartBar)
-                            .frame(width: max(3, proxy.size.width * CGFloat(count) / CGFloat(max(1, total))))
+                        Capsule().fill(ReedTheme.chartBarSoft.opacity(0.65))
+                        if count > 0 {
+                            Capsule()
+                                .fill(ReedTheme.chartBar.opacity(colorScheme == .light ? 0.65 : 1))
+                                .frame(
+                                    width: max(8, proxy.size.width * CGFloat(count) / CGFloat(max(1, total)))
+                                )
+                        }
                     }
                 }
-                .frame(width: 88, height: 5)
+                .frame(width: 110, height: 5)
             }
             Text("\(count)")
                 .font(ReedTheme.Fonts.metric)
-                .foregroundStyle(count > 0 ? ReedTheme.secondaryInk : ReedTheme.tertiaryInk)
+                .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.tertiaryInk)
                 .frame(width: 28, alignment: .trailing)
         }
-        .frame(height: 32)
+        .frame(height: 44)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(category.title): \(count)")
     }
@@ -443,23 +459,26 @@ struct CategoryStatRow: View {
 
 struct RecurringEditRow: View {
     let item: RecurringEdit
+    var showsCount: Bool = true
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             DiffTextBuilder.text(
                 from: TextDiff.segments(original: item.original, suggestion: item.suggestion),
-                fontSize: 13
+                fontSize: 13.5
             )
             .lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 5) {
-                Text("×\(item.count)")
-                    .font(ReedTheme.Fonts.mono(11.5, weight: .semibold))
-                    .foregroundStyle(ReedTheme.butter)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(ReedTheme.butterWash))
+                if showsCount {
+                    Text("×\(item.count)")
+                        .font(ReedTheme.Fonts.mono(12, weight: .semibold))
+                        .foregroundStyle(ReedTheme.butter)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(ReedTheme.butterWash))
+                }
                 CategoryBadge(category: item.category, compact: true)
             }
         }
@@ -489,7 +508,7 @@ struct HistoryRow: View {
             }
             DiffTextBuilder.text(
                 from: TextDiff.segments(original: correction.original, suggestion: correction.suggestion),
-                fontSize: 13
+                fontSize: 13.5
             )
             .lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -515,12 +534,13 @@ struct ActivityChart: View {
     let checkedBuckets: [InsightBucket]
     let range: InsightRange
     let calendar: Calendar
+    @Environment(\.colorScheme) private var colorScheme
 
     private let plotLeft: CGFloat = 42
     private let plotRight: CGFloat = 30
     private let plotTop: CGFloat = 12
-    private let plotBottom: CGFloat = 24
-    private let chartHeight: CGFloat = 180
+    private let plotBottom: CGFloat = 26
+    private let chartHeight: CGFloat = 205
 
     var body: some View {
         GeometryReader { proxy in
@@ -577,7 +597,7 @@ struct ActivityChart: View {
             if checkedCount > 0 && centers.indices.contains(index) {
                 let barHeight = max(3, plotHeight * CGFloat(checkedCount) / scale)
                 RoundedRectangle(cornerRadius: min(3, barWidth / 2), style: .continuous)
-                    .fill(ReedTheme.chartBar)
+                    .fill(ReedTheme.chartBar.opacity(colorScheme == .light ? 0.65 : 1))
                     .frame(width: barWidth, height: barHeight)
                     .offset(
                         x: centers[index] - barWidth / 2,
@@ -590,7 +610,7 @@ struct ActivityChart: View {
     @ViewBuilder
     private func appliedLine(centers: [CGFloat], plotHeight: CGFloat, top: Int) -> some View {
         let scale = CGFloat(max(1, top))
-        let dotSize: CGFloat = buckets.count > 16 ? 4.5 : 6.5
+        let dotSize: CGFloat = 5
         let points: [CGPoint] = buckets.enumerated().compactMap { index, bucket in
             guard centers.indices.contains(index) else { return nil }
             let value = min(bucket.count, max(1, top))
@@ -606,7 +626,7 @@ struct ActivityChart: View {
             }
             .stroke(
                 ReedTheme.chartLine,
-                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
             )
         }
         ForEach(Array(points.enumerated()), id: \.offset) { _, point in
@@ -615,7 +635,7 @@ struct ActivityChart: View {
                 .frame(width: dotSize, height: dotSize)
                 .overlay(
                     Circle()
-                        .strokeBorder(ReedTheme.chartLine, lineWidth: dotSize >= 6 ? 1.6 : 1.1)
+                        .strokeBorder(ReedTheme.chartLine, lineWidth: 1.3)
                 )
                 .offset(x: point.x - dotSize / 2, y: point.y - dotSize / 2)
         }
@@ -631,18 +651,18 @@ struct ActivityChart: View {
         ForEach(Array(leftTicks.enumerated()), id: \.offset) { index, tick in
             let y = plotTop + plotHeight * CGFloat(index) / CGFloat(max(1, leftTicks.count - 1))
             Text("\(tick)")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(ReedTheme.accent)
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(ReedTheme.secondaryInk)
                 .monospacedDigit()
                 .frame(width: plotLeft - 10, alignment: .trailing)
-                .offset(x: 0, y: y - 7)
+                .offset(x: 0, y: y - 8)
             if let rightValue = rightTickLabel(index: index, rightTop: rightTop, tickCount: leftTicks.count) {
                 Text(rightValue)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(ReedTheme.chartLine)
                     .monospacedDigit()
                     .frame(width: plotRight - 8, alignment: .leading)
-                    .offset(x: plotLeft + plotWidth + 6, y: y - 7)
+                    .offset(x: plotLeft + plotWidth + 6, y: y - 8)
             }
         }
     }
@@ -654,7 +674,7 @@ struct ActivityChart: View {
             if !label.isEmpty && centers.indices.contains(index) {
                 let labelWidth = max(44, slot + 16)
                 Text(label)
-                    .font(ReedTheme.Fonts.helper)
+                    .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(ReedTheme.secondaryInk)
                     .frame(width: labelWidth, alignment: .center)
                     .offset(

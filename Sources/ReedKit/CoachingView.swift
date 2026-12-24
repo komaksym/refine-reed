@@ -129,27 +129,30 @@ public struct CoachingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 520, alignment: .leading)
             cardDivider
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(report.totalAccepted)")
-                    .font(ReedTheme.Fonts.heroMetric)
-                    .foregroundStyle(ReedTheme.ink)
-                Text(
-                    report.totalAccepted == 1
-                        ? "correction applied in this period" : "corrections applied in this period"
-                )
-                .font(ReedTheme.Fonts.helper)
-                .foregroundStyle(ReedTheme.secondaryInk)
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(report.totalAccepted)")
+                        .font(ReedTheme.Fonts.heroMetric)
+                        .foregroundStyle(ReedTheme.ink)
+                    Text(
+                        report.totalAccepted == 1
+                            ? "correction applied in this period" : "corrections applied in this period"
+                    )
+                    .font(ReedTheme.Fonts.helper)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                }
                 Spacer(minLength: 8)
                 if let top = report.topCategory {
                     Text("Top: \(top.category.title)")
                         .font(ReedTheme.Fonts.helper)
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .lineLimit(1)
+                        .padding(.bottom, 2)
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
     }
 
     private func categoryBreakdown(_ report: WeeklyCoachingReport) -> some View {
@@ -176,63 +179,54 @@ public struct CoachingView: View {
                         .padding(.horizontal, 16)
                     }
                 }
-                .padding(.vertical, 4)
             }
         }
     }
 
     private func examplesView(_ report: WeeklyCoachingReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(report.categoryExamples.enumerated()), id: \.element.id) { index, group in
                 if index > 0 {
-                    cardDivider
+                    rowDivider
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: group.category.symbolName)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(ReedTheme.accent)
-                            .frame(width: 14)
+                            .frame(width: 16)
                         Text(group.category.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(ReedTheme.accent)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(ReedTheme.secondaryInk)
                     }
-                    ForEach(group.examples) { example in
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(ReedTheme.secondaryInk)
-                                .frame(width: 12)
-                            DiffTextBuilder.text(
-                                from: TextDiff.segments(
-                                    original: example.original,
-                                    suggestion: example.suggestion
-                                ),
-                                fontSize: 13
-                            )
-                            .lineSpacing(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(group.examples) { example in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(ReedTheme.secondaryInk)
+                                    .frame(width: 12)
+                                DiffTextBuilder.text(
+                                    from: TextDiff.segments(
+                                        original: example.original,
+                                        suggestion: example.suggestion
+                                    ),
+                                    fontSize: 13.5
+                                )
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("„\(example.original)” → „\(example.suggestion)”")
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(ReedTheme.panelSoft)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(ReedTheme.hairline, lineWidth: 1)
-                        )
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("„\(example.original)” → „\(example.suggestion)”")
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
     }
 
     private func recurringView(_ report: WeeklyCoachingReport) -> some View {
@@ -241,9 +235,9 @@ public struct CoachingView: View {
                 if index > 0 {
                     rowDivider
                 }
-                RecurringEditRow(item: item)
+                RecurringEditRow(item: item, showsCount: false)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 10)
             }
         }
         .padding(.vertical, 4)
@@ -282,7 +276,7 @@ public struct CoachingView: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 10)
                     }
                 }
                 .padding(.vertical, 4)
@@ -293,15 +287,15 @@ public struct CoachingView: View {
     private var reportFooter: some View {
         HStack(spacing: 5) {
             Image(systemName: "lock")
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 10.5, weight: .medium))
             Text("Generated locally from Correction History on this Mac.")
-                .font(.system(size: 11, weight: .regular))
+                .font(ReedTheme.Fonts.helper)
             Spacer(minLength: 8)
             Text("Last 7 days")
-                .font(.system(size: 11, weight: .regular))
+                .font(ReedTheme.Fonts.helper)
         }
         .foregroundStyle(ReedTheme.tertiaryInk)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 2)
         .padding(.top, 2)
     }
 
@@ -450,9 +444,7 @@ public struct CoachingView: View {
                 Spacer(minLength: 8)
                 accessory()
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 4)
-            .padding(.bottom, 6)
+            .padding(.bottom, 7)
             card()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
