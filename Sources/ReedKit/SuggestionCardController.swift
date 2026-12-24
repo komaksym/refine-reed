@@ -22,7 +22,7 @@ final class SuggestionCardEffectView: NSVisualEffectView {
 
 public enum SuggestionCardLayout {
     public static let preferredWidth: CGFloat = 420
-    public static let gap: CGFloat = 9
+    public static let gap: CGFloat = 8
     public static let margin: CGFloat = 8
 
     public static func fittedSize(
@@ -287,7 +287,7 @@ public final class SuggestionCardController {
         }
         let maxHeight = max(120, visible.height - 2 * SuggestionCardLayout.margin)
         if ceil(naturalHeight) > maxHeight {
-            let diffCap = max(72, maxHeight - 170)
+            let diffCap = max(72, maxHeight - 168)
             hosting.rootView = builder(width, diffCap)
             hosting.frame = NSRect(x: 0, y: 0, width: width, height: 10)
             hosting.layoutSubtreeIfNeeded()

@@ -25,7 +25,7 @@ final class WavyLayoutManager: NSLayoutManager {
                 let endX = bounds.maxX + origin.x
                 guard endX > startX else { return }
                 let path = NSBezierPath()
-                path.lineWidth = 1.35
+                path.lineWidth = ReedTheme.Stroke.wavy
                 path.lineJoinStyle = .round
                 path.lineCapStyle = .round
                 path.move(to: NSPoint(x: startX, y: baseY))
@@ -103,7 +103,7 @@ public final class WavyContainerView: NSView {
         textContainer.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         wavyLayoutManager.ensureLayout(for: textContainer)
         let used = wavyLayoutManager.usedRect(for: textContainer)
-        return ceil(used.height) + 5
+        return ceil(used.height) + 4
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -137,26 +137,5 @@ public struct WavyDiffView: NSViewRepresentable {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
         let height = nsView.fittingHeight(for: width)
         return CGSize(width: width, height: height)
-    }
-}
-
-/// Reusable non-interactive wavy stroke used by the single-line overlay.
-struct WavyStrokeShape: Shape {
-    var amplitude: CGFloat = 1.3
-    var wavelength: CGFloat = 6
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let midY = rect.midY
-        let step: CGFloat = max(1, wavelength / 2)
-        var x = rect.minX
-        var up = true
-        path.move(to: CGPoint(x: x, y: midY))
-        while x < rect.maxX {
-            x = min(x + step, rect.maxX)
-            path.addLine(to: CGPoint(x: x, y: midY + (up ? amplitude : -amplitude)))
-            up.toggle()
-        }
-        return path
     }
 }

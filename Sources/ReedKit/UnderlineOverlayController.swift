@@ -110,7 +110,7 @@ final class WavyLineOverlayView: NSView {
         super.draw(dirtyRect)
         guard bounds.width > 2, bounds.height > 0 else { return }
         let path = NSBezierPath()
-        path.lineWidth = 1.5
+        path.lineWidth = ReedTheme.Stroke.wavy
         path.lineJoinStyle = .round
         path.lineCapStyle = .round
         let midY = bounds.midY

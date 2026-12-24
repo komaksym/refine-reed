@@ -32,28 +32,73 @@ public struct ReedPanel<Content: View>: View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
                     .fill(ReedTheme.panel)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(ReedTheme.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                    .stroke(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
             )
     }
 }
 
-public struct ReedSectionHeader: View {
+public struct ReedSectionHeader<Accessory: View>: View {
     public let title: String
+    private let accessory: Accessory
 
-    public init(_ title: String) {
+    public init(_ title: String, @ViewBuilder accessory: () -> Accessory) {
         self.title = title
+        self.accessory = accessory()
     }
 
     public var body: some View {
-        Text(title)
-            .font(ReedTheme.Fonts.sectionHeader)
-            .foregroundStyle(ReedTheme.ink)
-            .padding(.bottom, 7)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(ReedTheme.Fonts.sectionHeader)
+                .foregroundStyle(ReedTheme.ink)
+            Spacer(minLength: 8)
+            accessory
+                .font(ReedTheme.Fonts.caption)
+                .foregroundStyle(ReedTheme.secondaryInk)
+        }
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension ReedSectionHeader where Accessory == EmptyView {
+    public init(_ title: String) {
+        self.init(title) { EmptyView() }
+    }
+}
+
+public struct ReedSection<Accessory: View, Content: View>: View {
+    private let title: String
+    private let accessory: Accessory
+    private let content: Content
+
+    public init(
+        _ title: String,
+        @ViewBuilder accessory: () -> Accessory,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.accessory = accessory()
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ReedSectionHeader(title) { accessory }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension ReedSection where Accessory == EmptyView {
+    public init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.init(title, accessory: { EmptyView() }, content: content)
     }
 }
 
@@ -67,166 +112,223 @@ public struct ReedCardSection<Content: View>: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ReedSectionHeader(title)
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ReedSection(title, accessory: { EmptyView() }, content: { content })
     }
 }
 
 struct ReedInputWell: ViewModifier {
-    let cornerRadius: CGFloat
+    let isFocused: Bool
 
     func body(content: Content) -> some View {
         content
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                     .fill(ReedTheme.controlFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(ReedTheme.controlStroke, lineWidth: 1)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                    .stroke(ReedTheme.controlStroke, lineWidth: ReedTheme.Stroke.ui)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                    .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+                    .opacity(isFocused ? 1 : 0)
             )
     }
 }
 
 extension View {
-    func reedInputWell(cornerRadius: CGFloat = 6) -> some View {
-        modifier(ReedInputWell(cornerRadius: cornerRadius))
+    func reedInputWell(isFocused: Bool = false) -> some View {
+        modifier(ReedInputWell(isFocused: isFocused))
+    }
+}
+
+struct ReedBadge<Content: View>: View {
+    private let fill: Color
+    private let stroke: Color
+    private let foreground: Color
+    private let content: Content
+
+    init(
+        fill: Color = ReedTheme.panelSoft,
+        stroke: Color = ReedTheme.border,
+        foreground: Color = ReedTheme.secondaryInk,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.fill = fill
+        self.stroke = stroke
+        self.foreground = foreground
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .font(ReedTheme.Fonts.badge)
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Capsule(style: .continuous).fill(fill))
+            .overlay(Capsule(style: .continuous).stroke(stroke, lineWidth: ReedTheme.Stroke.ui))
     }
 }
 
 public struct CategoryBadge: View {
     public let category: MistakeCategory
-    public var compact: Bool = false
 
-    public init(category: MistakeCategory, compact: Bool = false) {
+    public init(category: MistakeCategory) {
         self.category = category
-        self.compact = compact
     }
 
     public var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: category.symbolName)
-                .font(.system(size: compact ? 9.5 : 10, weight: .medium))
-            Text(category.title)
-                .font(.system(size: compact ? 10.5 : 11, weight: .medium))
+        ReedBadge {
+            HStack(spacing: 4) {
+                Image(systemName: category.symbolName)
+                    .font(ReedTheme.Fonts.captionMedium)
+                Text(category.title)
+                    .font(ReedTheme.Fonts.captionMedium)
+            }
         }
-        .foregroundStyle(ReedTheme.secondaryInk)
-        .padding(.horizontal, compact ? 6 : 7)
-        .padding(.vertical, compact ? 2.5 : 3)
-        .background(Capsule(style: .continuous).fill(ReedTheme.panelSoft))
-        .overlay(Capsule(style: .continuous).stroke(ReedTheme.border, lineWidth: 0.5))
     }
 }
 
-public struct RangeSegmentedControl: View {
-    @Binding public var selection: InsightRange
+private struct ReedButtonChrome: View {
+    let configuration: ButtonStyleConfiguration
+    let variant: ReedButtonVariant
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+    @State private var isHovering = false
 
-    public init(selection: Binding<InsightRange>) {
-        self._selection = selection
+    var body: some View {
+        configuration.label
+            .font(font)
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .padding(.horizontal, horizontalPadding)
+            .frame(width: fixedWidth, height: 32)
+            .frame(maxWidth: expandsWidth ? CGFloat.infinity : nil)
+            .background(shape.fill(fill))
+            .overlay(shape.stroke(stroke, lineWidth: ReedTheme.Stroke.ui))
+            .overlay(focusRing)
+            .contentShape(shape)
+            .onHover { isHovering = $0 }
+            .opacity(isEnabled ? 1 : 0.45)
     }
 
-    public var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(InsightRange.allCases.enumerated()), id: \.element) { index, range in
-                if index > 0 && selection != range && selection != InsightRange.allCases[index - 1] {
-                    Rectangle()
-                        .fill(ReedTheme.border)
-                        .frame(width: 1, height: 14)
-                }
-                Button {
-                    selection = range
-                } label: {
-                    Text(range.title)
-                        .font(ReedTheme.Fonts.control)
-                        .foregroundStyle(selection == range ? ReedTheme.ink : ReedTheme.secondaryInk)
-                        .padding(.horizontal, 12)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(selection == range ? ReedTheme.segmentSelected : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == range ? [.isSelected] : [])
-            }
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+    }
+
+    private var focusRing: some View {
+        RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+            .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+            .opacity(isFocused && isEnabled ? 1 : 0)
+    }
+
+    private var font: Font {
+        if case .primary = variant { return ReedTheme.Fonts.controlSemibold }
+        return ReedTheme.Fonts.control
+    }
+
+    private var foreground: Color {
+        switch variant {
+        case .primary:
+            return ReedTheme.accentContrast
+        case .secondary:
+            return ReedTheme.ink
+        case .destructive:
+            return ReedTheme.removed
+        case .quiet, .icon, .navigation:
+            return isHovering || configuration.isPressed ? ReedTheme.ink : ReedTheme.secondaryInk
+        case .toggleChip(let isOn):
+            return isOn ? ReedTheme.ink : ReedTheme.secondaryInk
         }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(ReedTheme.segmentTrack)
-        )
-        .fixedSize()
+    }
+
+    private var fill: Color {
+        let pressed = configuration.isPressed && isEnabled
+        let hovering = isHovering && isEnabled
+        switch variant {
+        case .primary:
+            return ReedTheme.accent.opacity(pressed ? 0.82 : hovering ? 0.92 : 1)
+        case .secondary:
+            return pressed ? ReedTheme.panelSoft : hovering ? ReedTheme.rowHover : ReedTheme.controlFill
+        case .destructive:
+            if pressed { return ReedTheme.removed.opacity(0.22) }
+            if hovering { return ReedTheme.removed.opacity(0.12) }
+            return ReedTheme.removedWash
+        case .quiet, .icon:
+            return pressed ? ReedTheme.accentWash : hovering ? ReedTheme.rowHover : Color.clear
+        case .navigation:
+            return pressed ? ReedTheme.panelSoft : hovering ? ReedTheme.rowHover : Color.clear
+        case .toggleChip(let isOn):
+            if isOn {
+                return pressed
+                    ? ReedTheme.accentWash.opacity(0.75)
+                    : hovering
+                        ? ReedTheme.accentWash.opacity(0.88)
+                        : ReedTheme.accentWash
+            }
+            return pressed ? ReedTheme.panelSoft : hovering ? ReedTheme.rowHover : ReedTheme.controlFill
+        }
+    }
+
+    private var stroke: Color {
+        switch variant {
+        case .primary, .quiet, .icon, .navigation:
+            return Color.clear
+        case .secondary:
+            return ReedTheme.controlStroke
+        case .destructive:
+            return ReedTheme.removed.opacity(0.35)
+        case .toggleChip(let isOn):
+            return isOn ? ReedTheme.accent : ReedTheme.controlStroke
+        }
+    }
+
+    private var horizontalPadding: CGFloat {
+        switch variant {
+        case .icon, .navigation:
+            return 0
+        case .primary, .secondary, .destructive, .quiet, .toggleChip:
+            return 12
+        }
+    }
+
+    private var fixedWidth: CGFloat? {
+        switch variant {
+        case .icon:
+            return 32
+        default:
+            return nil
+        }
+    }
+
+    private var expandsWidth: Bool {
+        isNavigation
+    }
+
+    private var isNavigation: Bool {
+        if case .navigation = variant { return true }
+        return false
     }
 }
 
-public struct ReedSearchField: View {
-    @Binding public var text: String
-    public var placeholder: String = "Search history"
-
-    public init(text: Binding<String>, placeholder: String = "Search history") {
-        self._text = text
-        self.placeholder = placeholder
-    }
-
-    public var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(ReedTheme.tertiaryInk)
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(ReedTheme.ink)
-                .accessibilityLabel(placeholder)
-                .accessibilityIdentifier("insights.searchField")
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(ReedTheme.tertiaryInk)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-                .accessibilityIdentifier("insights.clearSearchButton")
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(width: 220, height: 32)
-        .reedInputWell(cornerRadius: 7)
-    }
+private enum ReedButtonVariant {
+    case primary
+    case secondary
+    case destructive
+    case quiet
+    case toggleChip(isOn: Bool)
+    case icon
+    case navigation
 }
 
 public struct ReedPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(ReedTheme.Fonts.control)
-            .foregroundStyle(isEnabled ? ReedTheme.accentContrast : ReedTheme.secondaryInk)
-            .padding(.horizontal, 14)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(fillColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(isEnabled ? Color.clear : ReedTheme.controlStroke, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-    }
-
-    private func fillColor(isPressed: Bool) -> Color {
-        guard isEnabled else { return ReedTheme.controlFill }
-        return isPressed ? ReedTheme.accent.opacity(0.82) : ReedTheme.accent
+        ReedButtonChrome(configuration: configuration, variant: .primary)
     }
 }
 
@@ -234,20 +336,7 @@ public struct ReedSecondaryButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(ReedTheme.Fonts.control)
-            .foregroundStyle(ReedTheme.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(configuration.isPressed ? ReedTheme.panelSoft : ReedTheme.controlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(ReedTheme.controlStroke, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        ReedButtonChrome(configuration: configuration, variant: .secondary)
     }
 }
 
@@ -255,28 +344,376 @@ public struct ReedDestructiveButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
+        ReedButtonChrome(configuration: configuration, variant: .destructive)
+    }
+}
+
+public struct ReedQuietButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ReedButtonChrome(configuration: configuration, variant: .quiet)
+    }
+}
+
+public struct ReedQuietIconButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ReedButtonChrome(configuration: configuration, variant: .icon)
+    }
+}
+
+public struct ReedToggleChipButtonStyle: ButtonStyle {
+    public let isOn: Bool
+
+    public init(isOn: Bool) {
+        self.isOn = isOn
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ReedButtonChrome(configuration: configuration, variant: .toggleChip(isOn: isOn))
+    }
+}
+
+public struct ReedNavigationButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ReedButtonChrome(configuration: configuration, variant: .navigation)
+    }
+}
+
+struct ReedRowButtonStyle: ButtonStyle {
+    enum Kind {
+        case sidebar
+        case archive
+    }
+
+    let kind: Kind
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ReedRowButtonChrome(configuration: configuration, kind: kind, selected: selected)
+    }
+}
+
+private struct ReedRowButtonChrome: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: ReedRowButtonStyle.Kind
+    let selected: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+    @State private var isHovering = false
+
+    var body: some View {
+        configuration.label
+            .font(font)
+            .foregroundStyle(ReedTheme.ink)
+            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: minHeight, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                    .fill(fill)
+            )
+            .overlay(selectedStroke)
+            .overlay(focusRing)
+            .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous))
+            .onHover { isHovering = $0 }
+            .opacity(isEnabled ? 1 : 0.45)
+    }
+
+    private var font: Font {
+        switch kind {
+        case .sidebar:
+            return selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem
+        case .archive:
+            return selected ? ReedTheme.Fonts.rowTitleMedium : ReedTheme.Fonts.rowTitle
+        }
+    }
+
+    private var horizontalPadding: CGFloat {
+        switch kind {
+        case .sidebar:
+            return 12
+        case .archive:
+            return 16
+        }
+    }
+
+    private var minHeight: CGFloat {
+        switch kind {
+        case .sidebar:
+            return 36
+        case .archive:
+            return 44
+        }
+    }
+
+    private var fill: Color {
+        if selected {
+            switch kind {
+            case .sidebar:
+                return ReedTheme.sidebarSelection
+            case .archive:
+                return ReedTheme.accentWash
+            }
+        }
+        if configuration.isPressed { return ReedTheme.panelSoft }
+        return isHovering ? ReedTheme.rowHover : Color.clear
+    }
+
+    @ViewBuilder private var selectedStroke: some View {
+        if case .archive = kind, selected {
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .stroke(ReedTheme.accent.opacity(0.35), lineWidth: ReedTheme.Stroke.ui)
+        }
+    }
+
+    private var focusRing: some View {
+        RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+            .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+            .opacity(isFocused && isEnabled ? 1 : 0)
+    }
+}
+
+private struct ReedSegmentButtonChrome: View {
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+    @State private var isHovering = false
+
+    var body: some View {
         configuration.label
             .font(ReedTheme.Fonts.control)
-            .foregroundStyle(ReedTheme.removed)
+            .foregroundStyle(isSelected ? ReedTheme.ink : ReedTheme.secondaryInk)
+            .lineLimit(1)
             .padding(.horizontal, 12)
-            .frame(height: 32)
+            .frame(minWidth: 84, minHeight: 28)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(configuration.isPressed ? ReedTheme.removedWash.opacity(0.72) : ReedTheme.removedWash)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
+                    .fill(fill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(ReedTheme.removed.opacity(0.42), lineWidth: 1)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
+                    .stroke(isSelected ? ReedTheme.border : Color.clear, lineWidth: ReedTheme.Stroke.ui)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
+                    .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+                    .opacity(isFocused && isEnabled ? 1 : 0)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous))
+            .onHover { isHovering = $0 }
+    }
+
+    private var fill: Color {
+        if isSelected {
+            return configuration.isPressed ? ReedTheme.segmentSelected.opacity(0.85) : ReedTheme.segmentSelected
+        }
+        if configuration.isPressed { return ReedTheme.panelSoft }
+        return isHovering ? ReedTheme.rowHover : Color.clear
+    }
+}
+
+struct ReedSegmentButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ReedSegmentButtonChrome(configuration: configuration, isSelected: isSelected)
+    }
+}
+
+public struct ReedSegmentedControl: View {
+    @Binding public var selection: InsightRange
+
+    public init(selection: Binding<InsightRange>) {
+        self._selection = selection
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(InsightRange.allCases.enumerated()), id: \.offset) { _, range in
+                Button {
+                    selection = range
+                } label: {
+                    Text(range.title)
+                }
+                .buttonStyle(ReedSegmentButtonStyle(isSelected: selection == range))
+                .accessibilityLabel(range.title)
+                .accessibilityIdentifier("insights.range.\(range.rawValue)")
+                .accessibilityAddTraits(selection == range ? [.isSelected] : [])
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .fill(ReedTheme.segmentTrack)
+        )
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Time range")
+    }
+}
+
+public struct ReedSearchField: View {
+    @Binding public var text: String
+    public var placeholder: String = "Search history"
+    @FocusState private var isFocused: Bool
+
+    public init(text: Binding<String>, placeholder: String = "Search history") {
+        self._text = text
+        self.placeholder = placeholder
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.tertiaryInk)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(ReedTheme.Fonts.controlRegular)
+                .foregroundStyle(ReedTheme.ink)
+                .focused($isFocused)
+                .accessibilityLabel(placeholder)
+                .accessibilityIdentifier("insights.searchField")
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(ReedTheme.Fonts.captionMedium)
+                }
+                .buttonStyle(ReedQuietIconButtonStyle())
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("insights.clearSearchButton")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 220, height: 32)
+        .reedInputWell(isFocused: isFocused)
+    }
+}
+
+struct ReedLockFooter: View {
+    let text: String
+    var trailing: String?
+    var symbol: String
+
+    init(text: String, trailing: String? = nil, symbol: String = "lock") {
+        self.text = text
+        self.trailing = trailing
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: symbol)
+                .font(ReedTheme.Fonts.captionMedium)
+                .frame(width: 12, height: 12)
+            Text(text)
+                .font(ReedTheme.Fonts.caption)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(ReedTheme.Fonts.caption)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(ReedTheme.secondaryInk)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}
+
+public struct ReedEmptyState<Action: View>: View {
+    public let icon: String
+    public let title: String
+    public let message: String
+    private let titleIdentifier: String
+    private let action: Action
+
+    public init(
+        icon: String,
+        title: String,
+        message: String,
+        titleIdentifier: String = "reed.emptyState.title",
+        @ViewBuilder action: () -> Action
+    ) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.titleIdentifier = titleIdentifier
+        self.action = action()
+    }
+
+    public var body: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                    .fill(ReedTheme.accentWash)
+                    .frame(width: 32, height: 32)
+                Image(systemName: icon)
+                    .font(ReedTheme.Fonts.iconTile)
+                    .foregroundStyle(ReedTheme.accent)
+            }
+            Text(title)
+                .font(ReedTheme.Fonts.paneTitle)
+                .foregroundStyle(ReedTheme.ink)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier(titleIdentifier)
+            Text(message)
+                .font(ReedTheme.Fonts.body)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .multilineTextAlignment(.center)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 340)
+            action
+        }
+        .frame(maxWidth: .infinity)
+        .multilineTextAlignment(.center)
+    }
+}
+
+extension ReedEmptyState where Action == EmptyView {
+    public init(
+        icon: String,
+        title: String,
+        message: String,
+        titleIdentifier: String = "reed.emptyState.title"
+    ) {
+        self.init(icon: icon, title: title, message: message, titleIdentifier: titleIdentifier) {
+            EmptyView()
+        }
+    }
+}
+
+public struct ReedDiffText: View {
+    private let attributedText: NSAttributedString
+
+    public init(segments: [DiffSegment]) {
+        self.attributedText = SuggestionCardBuilder.attributedDiff(segments: segments)
+    }
+
+    public var body: some View {
+        WavyDiffView(attributedText: attributedText)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 public struct StatusDot: View {
     public let color: Color
-    public var size: CGFloat = 7
+    public var size: CGFloat = 8
 
-    public init(color: Color, size: CGFloat = 7) {
+    public init(color: Color, size: CGFloat = 8) {
         self.color = color
         self.size = size
     }
@@ -287,45 +724,7 @@ public struct StatusDot: View {
             .frame(width: size, height: size)
             .overlay(
                 Circle()
-                    .stroke(color.opacity(0.25), lineWidth: 2)
+                    .stroke(color.opacity(0.25), lineWidth: ReedTheme.Stroke.ui)
             )
-    }
-}
-
-public enum DiffTextBuilder {
-    public static func text(from segments: [DiffSegment], fontSize: CGFloat = 13.5) -> Text {
-        var output = Text("")
-        for (index, segment) in segments.enumerated() {
-            switch segment {
-            case .equal(let value):
-                output =
-                    output
-                    + Text(value)
-                    .font(ReedTheme.Fonts.body(fontSize))
-                    .foregroundColor(ReedTheme.ink)
-            case .removed(let value):
-                output =
-                    output
-                    + Text(value)
-                    .font(ReedTheme.Fonts.body(fontSize))
-                    .foregroundColor(ReedTheme.removed)
-                    .strikethrough(true, color: ReedTheme.removed)
-                if index + 1 < segments.count, case .inserted = segments[index + 1] {
-                    output =
-                        output
-                        + Text(" ")
-                        .font(ReedTheme.Fonts.body(fontSize))
-                        .foregroundColor(ReedTheme.ink)
-                }
-            case .inserted(let value):
-                output =
-                    output
-                    + Text(value)
-                    .font(ReedTheme.Fonts.body(fontSize, weight: .medium))
-                    .foregroundColor(ReedTheme.inserted)
-                    .underline(true, color: ReedTheme.inserted)
-            }
-        }
-        return output
     }
 }

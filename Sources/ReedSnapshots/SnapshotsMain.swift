@@ -301,6 +301,13 @@ enum ReedSnapshotRenderer {
             opaque: true,
             to: directory.appendingPathComponent("coaching.png")
         )
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("coaching-light.png")
+        )
 
         model.openSection(.settings)
         try render(
@@ -309,6 +316,13 @@ enum ReedSnapshotRenderer {
             scheme: .dark,
             opaque: true,
             to: directory.appendingPathComponent("settings.png")
+        )
+        try render(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("settings-dark.png")
         )
         try render(
             AppShellView(model: model),
@@ -411,6 +425,18 @@ enum ReedSnapshotRenderer {
             opaque: false,
             to: directory.appendingPathComponent("card-why.png")
         )
+        try render(
+            CardScenarioView(
+                presentation: explained,
+                editorText: explainedEditor,
+                canvasHeight: 680,
+                scheme: .dark
+            ),
+            size: CGSize(width: 860, height: 680),
+            scheme: .dark,
+            opaque: false,
+            to: directory.appendingPathComponent("card-why-dark.png")
+        )
 
         let longOriginal =
             "Wczoraj koło południa poszłem z moim starszym bratem do nowo otwartego sklepu na rogu ulicy i kupilem świeży chleb, masło oraz kawe."
@@ -446,6 +472,32 @@ enum ReedSnapshotRenderer {
             opaque: false,
             to: directory.appendingPathComponent("card-long.png")
         )
+        try render(
+            CardScenarioView(
+                presentation: longPresentation,
+                editorText: longEditor,
+                canvasHeight: 680,
+                scheme: .dark
+            ),
+            size: CGSize(width: 860, height: 680),
+            scheme: .dark,
+            opaque: false,
+            to: directory.appendingPathComponent("card-long-dark.png")
+        )
+        try render(
+            ErrorCardScenarioView(scheme: .light),
+            size: CGSize(width: 860, height: 360),
+            scheme: .light,
+            opaque: false,
+            to: directory.appendingPathComponent("card-error.png")
+        )
+        try render(
+            ErrorCardScenarioView(scheme: .dark),
+            size: CGSize(width: 860, height: 360),
+            scheme: .dark,
+            opaque: false,
+            to: directory.appendingPathComponent("card-error-dark.png")
+        )
 
         var firstRunAccessibilityTrusted = false
         let firstRunStore = try HistoryStore(path: ":memory:")
@@ -479,6 +531,13 @@ enum ReedSnapshotRenderer {
             opaque: true,
             to: directory.appendingPathComponent("first-run.png")
         )
+        try render(
+            AppShellView(model: firstRunModel),
+            size: minimumWindowSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("first-run-light.png")
+        )
         firstRunAccessibilityTrusted = true
         firstRunModel.refreshAccessibilityStatus()
         try render(
@@ -488,9 +547,16 @@ enum ReedSnapshotRenderer {
             opaque: true,
             to: directory.appendingPathComponent("first-run-granted.png")
         )
+        try render(
+            AppShellView(model: firstRunModel),
+            size: minimumWindowSize,
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("first-run-granted-light.png")
+        )
 
         let summary = """
-            Snapshots: insights.png, coaching.png, settings.png, settings-light.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png, first-run.png, first-run-granted.png, insights-window-dark.png, settings-window-light.png
+            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png
             Window: 800x735pt (insights 800x992pt, first-run 760x620pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
@@ -677,21 +743,21 @@ private struct CardScenarioView: View {
                     onToggleEdit: { _ in }
                 )
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
                         .fill(ReedTheme.panel)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color(nsColor: ReedTheme.borderNS), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                        .stroke(Color(nsColor: ReedTheme.borderNS), lineWidth: ReedTheme.Stroke.ui)
                 )
-                .shadow(color: Color.black.opacity(0.26), radius: 22, x: 0, y: 12)
+                .shadow(color: Color.black.opacity(0.26), radius: 24, x: 0, y: 12)
                 .environment(\.colorScheme, scheme)
 
                 editorWindow
             }
             .frame(width: 560)
-            .padding(.top, 42)
+            .padding(.top, 40)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: 860, height: canvasHeight)
@@ -700,41 +766,83 @@ private struct CardScenarioView: View {
 
     private var editorWindow: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Circle().fill(Color(red: 0.98, green: 0.45, blue: 0.42)).frame(width: 10, height: 10)
-                Circle().fill(Color(red: 0.98, green: 0.76, blue: 0.32)).frame(width: 10, height: 10)
-                Circle().fill(Color(red: 0.28, green: 0.80, blue: 0.45)).frame(width: 10, height: 10)
+            HStack(spacing: 8) {
+                Circle().fill(Color(red: 0.98, green: 0.45, blue: 0.42)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 0.98, green: 0.76, blue: 0.32)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 0.28, green: 0.80, blue: 0.45)).frame(width: 8, height: 8)
                 Spacer()
                 Text("List do Ani.md")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(chromeText)
                 Spacer()
                 Text("Polish")
-                    .font(.system(size: 11, weight: .regular))
+                    .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(footerText)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .frame(height: 32)
             .background(editorChrome)
-            Divider()
+            Rectangle()
+                .fill(cardBorder)
+                .frame(height: ReedTheme.Stroke.ui)
             VStack(alignment: .leading, spacing: 8) {
                 WavyDiffView(attributedText: editorText)
-                    .frame(width: 484, alignment: .leading)
+                    .frame(width: 488, alignment: .leading)
                 Spacer(minLength: 0)
                 Text("Always on · Accessibility field watcher · Tab applies, Esc dismisses")
-                    .font(.system(size: 10.5, weight: .regular))
+                    .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(footerText)
             }
-            .padding(18)
+            .padding(16)
         }
         .frame(width: 520, height: 196)
         .background(editorBody)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(cardBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                .stroke(cardBorder, lineWidth: ReedTheme.Stroke.ui)
         )
         .shadow(color: Color.black.opacity(0.22), radius: 24, x: 0, y: 12)
         .environment(\.colorScheme, scheme)
+    }
+}
+
+private struct ErrorCardScenarioView: View {
+    let scheme: ColorScheme
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.16, green: 0.38, blue: 0.55),
+                    Color(red: 0.29, green: 0.58, blue: 0.68),
+                    Color(red: 0.93, green: 0.62, blue: 0.43),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            SuggestionErrorCardView(
+                message: "OpenRouter could not check this sentence. Check your connection and try again.",
+                isMissingKey: false,
+                onDismiss: {},
+                onRetry: {},
+                onOpenSettings: {}
+            )
+            .background(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                    .fill(ReedTheme.panel)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                    .stroke(Color(nsColor: ReedTheme.borderNS), lineWidth: ReedTheme.Stroke.ui)
+            )
+            .shadow(color: Color.black.opacity(0.26), radius: 24, x: 0, y: 12)
+            .environment(\.colorScheme, scheme)
+            .padding(.top, 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(width: 860, height: 360)
+        .clipped()
     }
 }

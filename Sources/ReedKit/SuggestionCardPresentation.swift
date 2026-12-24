@@ -52,11 +52,11 @@ public enum SuggestionCardBuilder {
 
     public static func attributedDiff(
         segments: [DiffSegment],
-        font: NSFont = .systemFont(ofSize: 14, weight: .regular)
+        font: NSFont = ReedTheme.NSFonts.body
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
+        paragraph.lineSpacing = 4
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: ReedTheme.inkNS,
@@ -77,11 +77,12 @@ public enum SuggestionCardBuilder {
                 result.append(piece)
                 if index + 1 < segments.count, case .inserted = segments[index + 1] {
                     var separator = baseAttributes
-                    separator[.kern] = NSNumber(value: 4.5)
+                    separator[.kern] = NSNumber(value: 4)
                     result.append(NSAttributedString(string: "\u{2009}", attributes: separator))
                 }
             case .inserted(let text):
                 var attributes = baseAttributes
+                attributes[.font] = ReedTheme.NSFonts.bodyMedium
                 attributes[.foregroundColor] = ReedTheme.insertedNS
                 attributes[.backgroundColor] = ReedTheme.insertedWashNS
                 attributes[.reedWavyUnderline] = ReedTheme.insertedNS
@@ -95,7 +96,7 @@ public enum SuggestionCardBuilder {
     public static func attributedEditorText(
         original: String,
         edits: [SelectiveEdit],
-        font: NSFont = .systemFont(ofSize: 15, weight: .regular)
+        font: NSFont = ReedTheme.NSFonts.body
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let ns = original as NSString

@@ -7,9 +7,17 @@ final class SettingsLocalState: ObservableObject {
     @Published var showDeleteConfirmation = false
 }
 
+private enum SettingsField: Hashable {
+    case apiKey
+    case modelID
+}
+
 public struct SettingsView: View {
     @ObservedObject public var model: AppModel
     @StateObject private var localState = SettingsLocalState()
+    @FocusState private var focusedField: SettingsField?
+    @State private var promptEditorFocused = false
+    @State private var exclusionEditorFocused = false
 
     public init(model: AppModel) {
         self.model = model
@@ -17,7 +25,7 @@ public struct SettingsView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 16) {
                 ReedCardSection("OpenRouter API key") {
                     apiKeyPanel
                 }
@@ -41,7 +49,7 @@ public struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, 16)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -57,37 +65,43 @@ public struct SettingsView: View {
 
     private var apiKeyPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    SecureField("Paste a new key", text: $model.apiKeyDraft)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .foregroundStyle(ReedTheme.ink)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .reedInputWell(cornerRadius: 7)
-                        .accessibilityLabel("OpenRouter API key")
-                        .accessibilityIdentifier("settings.apiKeyField")
-                        .onSubmit { model.saveAPIKey() }
-                    Button(model.hasAPIKey ? "Replace key" : "Save key") {
-                        model.saveAPIKey()
-                    }
-                    .buttonStyle(ReedPrimaryButtonStyle())
-                    .disabled(model.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("settings.saveKeyButton")
-                    if model.hasAPIKey {
-                        Button("Remove") {
-                            model.removeAPIKey()
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("API key")
+                        .font(ReedTheme.Fonts.captionMedium)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                    HStack(spacing: 8) {
+                        SecureField("Paste a new key", text: $model.apiKeyDraft)
+                            .textFieldStyle(.plain)
+                            .focused($focusedField, equals: .apiKey)
+                            .font(ReedTheme.Fonts.controlRegular)
+                            .foregroundStyle(ReedTheme.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .reedInputWell(isFocused: focusedField == .apiKey)
+                            .accessibilityLabel("OpenRouter API key")
+                            .accessibilityIdentifier("settings.apiKeyField")
+                            .onSubmit { model.saveAPIKey() }
+                        Button(model.hasAPIKey ? "Replace key" : "Save key") {
+                            model.saveAPIKey()
                         }
-                        .buttonStyle(ReedDestructiveButtonStyle())
-                        .accessibilityIdentifier("settings.removeKeyButton")
+                        .buttonStyle(ReedPrimaryButtonStyle())
+                        .disabled(model.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("settings.saveKeyButton")
+                        if model.hasAPIKey {
+                            Button("Remove") {
+                                model.removeAPIKey()
+                            }
+                            .buttonStyle(ReedDestructiveButtonStyle())
+                            .accessibilityIdentifier("settings.removeKeyButton")
+                        }
                     }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     keyStatusBadge
                     if let message = model.keyMessage {
                         Text(message)
-                            .font(ReedTheme.Fonts.helper)
+                            .font(ReedTheme.Fonts.caption)
                             .foregroundStyle(model.keyMessageIsError ? ReedTheme.removed : ReedTheme.accent)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("settings.keyMessage")
@@ -97,33 +111,27 @@ public struct SettingsView: View {
                 Text(
                     "Stored in the macOS Keychain and sent only to openrouter.ai. Never written to history or logs."
                 )
-                .font(ReedTheme.Fonts.helper)
+                .font(ReedTheme.Fonts.caption)
                 .foregroundStyle(ReedTheme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(16)
         }
     }
 
     private var keyStatusBadge: some View {
-        HStack(spacing: 5) {
-            Image(systemName: model.hasAPIKey ? "key.fill" : "key")
-                .font(.system(size: 10, weight: .medium))
-            Text(model.hasAPIKey ? "Saved in Keychain" : "No key saved")
-                .font(.system(size: 11, weight: .medium))
+        ReedBadge(
+            fill: model.hasAPIKey ? ReedTheme.accentWash : ReedTheme.panelSoft,
+            stroke: model.hasAPIKey ? ReedTheme.accent.opacity(0.35) : ReedTheme.border,
+            foreground: model.hasAPIKey ? ReedTheme.accent : ReedTheme.secondaryInk
+        ) {
+            HStack(spacing: 4) {
+                Image(systemName: model.hasAPIKey ? "key.fill" : "key")
+                    .font(ReedTheme.Fonts.captionMedium)
+                Text(model.hasAPIKey ? "Saved in Keychain" : "No key saved")
+                    .font(ReedTheme.Fonts.captionMedium)
+            }
         }
-        .foregroundStyle(model.hasAPIKey ? ReedTheme.accent : ReedTheme.secondaryInk)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(
-            Capsule(style: .continuous)
-                .fill(model.hasAPIKey ? ReedTheme.accentWash : ReedTheme.panelSoft)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(model.hasAPIKey ? Color.clear : ReedTheme.border, lineWidth: 0.5)
-        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.hasAPIKey ? "API key saved in Keychain" : "No API key saved")
         .accessibilityIdentifier("settings.keyStatusBadge")
@@ -133,18 +141,18 @@ public struct SettingsView: View {
         let permission = model.accessibilityPermission
         return ReedPanel {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: permission.symbolName)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(ReedTheme.Fonts.iconTile)
                         .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.butter)
-                        .frame(width: 20, height: 20)
-                    VStack(alignment: .leading, spacing: 2) {
+                        .frame(width: 16, height: 16)
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(permission.title)
                             .font(ReedTheme.Fonts.rowTitleMedium)
                             .foregroundStyle(ReedTheme.ink)
                             .accessibilityIdentifier("settings.accessibilityTitle")
                         Text(permission.detail)
-                            .font(ReedTheme.Fonts.helper)
+                            .font(ReedTheme.Fonts.caption)
                             .foregroundStyle(ReedTheme.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -175,32 +183,31 @@ public struct SettingsView: View {
                     }
                     if let recoveryHint = permission.recoveryHint {
                         Text(recoveryHint)
-                            .font(ReedTheme.Fonts.helper)
+                            .font(ReedTheme.Fonts.caption)
                             .foregroundStyle(ReedTheme.secondaryInk)
-                            .lineSpacing(1.5)
+                            .lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("settings.recoveryHint")
                     }
                 }
                 if let feedback = model.accessibilityCheckFeedback {
                     Text(feedback)
-                        .font(ReedTheme.Fonts.helper)
-                        .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.ink)
-                        .lineSpacing(1.5)
+                        .font(ReedTheme.Fonts.caption)
+                        .foregroundStyle(permission.isTrusted ? ReedTheme.accent : ReedTheme.butter)
+                        .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.accessibilityFeedback")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, permission.isTrusted ? 12 : 14)
+            .padding(16)
         }
     }
 
     private var modelPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("OpenRouter model ID")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
                 TextField(
                     "google/gemma-4-26b-a4b-it",
@@ -210,63 +217,69 @@ public struct SettingsView: View {
                     )
                 )
                 .textFieldStyle(.plain)
-                .font(ReedTheme.Fonts.monoInput)
+                .focused($focusedField, equals: .modelID)
+                .font(ReedTheme.Fonts.controlMono)
                 .foregroundStyle(ReedTheme.ink)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .frame(height: 32)
-                .reedInputWell(cornerRadius: 7)
+                .reedInputWell(isFocused: focusedField == .modelID)
                 .accessibilityLabel("OpenRouter model ID")
                 .accessibilityIdentifier("settings.modelIDField")
                 if model.config.normalizedModelID.isEmpty {
                     Text("Model ID cannot be empty. Checks fail locally until you enter one.")
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.removed)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Used for every proofreading request.")
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(16)
         }
     }
 
     private var promptPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(
-                    "Use neutral Polish. Replace stray English or Ukrainian words without adding new content."
-                )
-                .font(ReedTheme.Fonts.helper)
-                .foregroundStyle(ReedTheme.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-                ZStack(alignment: .topLeading) {
-                    ReedPlainTextEditor(
-                        text: Binding(
-                            get: { model.config.promptOverride },
-                            set: { model.updatePromptOverride($0) }
-                        ),
-                        font: .systemFont(ofSize: 13.5),
-                        accessibilityLabel: "Prompt override",
-                        accessibilityIdentifier: "settings.promptOverrideEditor"
-                    )
-                    .padding(9)
-                    .frame(minHeight: 96, maxHeight: 140)
-                    .reedInputWell(cornerRadius: 7)
-                    if model.config.promptOverride.isEmpty {
-                        Text("Leave empty to use the built-in proofreading prompt.")
-                            .font(ReedTheme.Fonts.helper)
-                            .foregroundStyle(ReedTheme.tertiaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Override text")
+                        .font(ReedTheme.Fonts.captionMedium)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                    ZStack(alignment: .topLeading) {
+                        ReedPlainTextEditor(
+                            text: Binding(
+                                get: { model.config.promptOverride },
+                                set: { model.updatePromptOverride($0) }
+                            ),
+                            font: ReedTheme.NSFonts.control,
+                            accessibilityLabel: "Prompt override",
+                            accessibilityIdentifier: "settings.promptOverrideEditor",
+                            isFocused: $promptEditorFocused
+                        )
+                        .padding(12)
+                        .frame(minHeight: 96, idealHeight: 120, maxHeight: 160, alignment: .topLeading)
+                        .reedInputWell(isFocused: promptEditorFocused)
+                        if model.config.promptOverride.isEmpty {
+                            Text("Leave empty to use the built-in proofreading prompt.")
+                                .font(ReedTheme.Fonts.controlRegular)
+                                .foregroundStyle(ReedTheme.tertiaryInk)
+                                .padding(12)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    Text(
+                        "Use neutral Polish. Replace stray English or Ukrainian words without adding new content."
+                    )
+                    .font(ReedTheme.Fonts.caption)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(alignment: .center, spacing: 8) {
                     Text(promptStatusLabel)
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .accessibilityIdentifier("settings.promptStatus")
                     Spacer(minLength: 8)
@@ -275,19 +288,17 @@ public struct SettingsView: View {
                     }
                     .buttonStyle(ReedSecondaryButtonStyle())
                     .disabled(model.config.promptOverride.isEmpty)
-                    .opacity(model.config.promptOverride.isEmpty ? 0.45 : 1)
                     .accessibilityIdentifier("settings.resetPromptButton")
                 }
                 if let message = model.promptOverrideMessage {
                     Text(message)
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.accent)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.promptFeedback")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(16)
         }
     }
 
@@ -303,7 +314,7 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 12) {
                     Text("Start Refine Reed when you sign in.")
-                        .font(ReedTheme.Fonts.rowTitle)
+                        .font(ReedTheme.Fonts.control)
                         .foregroundStyle(ReedTheme.ink)
                     Spacer(minLength: 8)
                     Toggle(
@@ -321,54 +332,61 @@ public struct SettingsView: View {
                 }
                 if let message = model.launchAtLoginMessage {
                     Text(message)
-                        .font(ReedTheme.Fonts.helper)
-                        .foregroundStyle(model.launchAtLoginMessageIsError ? ReedTheme.butter : ReedTheme.accent)
+                        .font(ReedTheme.Fonts.caption)
+                        .foregroundStyle(
+                            model.launchAtLoginMessageIsError ? ReedTheme.removed : ReedTheme.accent
+                        )
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.launchAtLoginMessage")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(16)
         }
     }
 
     private var exclusionPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(
-                    "One bundle ID or prefix* per line. Empty restores defaults. Sensitive fields are always skipped."
-                )
-                .font(ReedTheme.Fonts.helper)
-                .foregroundStyle(ReedTheme.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-                ZStack(alignment: .topLeading) {
-                    ReedPlainTextEditor(
-                        text: Binding(
-                            get: { model.excludedBundleIDsText() },
-                            set: { model.updateExcludedBundleIDs(text: $0) }
-                        ),
-                        font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-                        accessibilityLabel: "Excluded app bundle identifiers",
-                        accessibilityIdentifier: "settings.exclusionEditor"
-                    )
-                    .padding(9)
-                    .frame(minHeight: 100, maxHeight: 170)
-                    .reedInputWell(cornerRadius: 7)
-                    if model.config.excludedBundleIDs.isEmpty {
-                        Text("Empty list uses the default exclusions.")
-                            .font(ReedTheme.Fonts.helper)
-                            .foregroundStyle(ReedTheme.tertiaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Excluded bundle IDs")
+                        .font(ReedTheme.Fonts.captionMedium)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                    ZStack(alignment: .topLeading) {
+                        ReedPlainTextEditor(
+                            text: Binding(
+                                get: { model.excludedBundleIDsText() },
+                                set: { model.updateExcludedBundleIDs(text: $0) }
+                            ),
+                            font: ReedTheme.NSFonts.controlMono,
+                            accessibilityLabel: "Excluded app bundle identifiers",
+                            accessibilityIdentifier: "settings.exclusionEditor",
+                            isFocused: $exclusionEditorFocused
+                        )
+                        .padding(12)
+                        .frame(minHeight: 96, idealHeight: 120, maxHeight: 160, alignment: .topLeading)
+                        .reedInputWell(isFocused: exclusionEditorFocused)
+                        if model.config.excludedBundleIDs.isEmpty {
+                            Text("Empty list uses the default exclusions.")
+                                .font(ReedTheme.Fonts.controlMono)
+                                .foregroundStyle(ReedTheme.tertiaryInk)
+                                .padding(12)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    Text(
+                        "One bundle ID or prefix* per line. Empty restores defaults. Sensitive fields are always skipped."
+                    )
+                    .font(ReedTheme.Fonts.caption)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(alignment: .center) {
+                HStack(alignment: .center, spacing: 8) {
                     Text("\(model.config.excludedBundleIDs.count) entries")
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.captionDigit)
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .accessibilityIdentifier("settings.exclusionCount")
-                    Spacer()
+                    Spacer(minLength: 8)
                     Button("Reset defaults") {
                         model.resetExcludedBundleIDs()
                     }
@@ -377,60 +395,54 @@ public struct SettingsView: View {
                 }
                 if let message = model.exclusionMessage {
                     Text(message)
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.accent)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.exclusionFeedback")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(16)
         }
     }
 
     private var privacyPanel: some View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    privacyRow(
-                        symbol: "waveform.path.ecg",
-                        text:
-                            "Event-driven Accessibility value notifications only. No keystroke logging, no screen capture."
-                    )
-                    .padding(.vertical, 6)
-                    privacyDivider
-                    privacyRow(
-                        symbol: "eye.slash",
-                        text:
-                            "Pure English, pure Ukrainian, code, excluded apps, and sensitive fields never leave this Mac."
-                    )
-                    .padding(.vertical, 6)
-                    privacyDivider
-                    privacyRow(
-                        symbol: "lock",
-                        text:
-                            "Accepted corrections and coaching reports live in local SQLite. The API key lives in Keychain."
-                    )
-                    .padding(.vertical, 6)
-                    privacyDivider
-                    privacyRow(
-                        symbol: "text.badge.checkmark",
-                        text:
-                            "Tab applies the enabled edits; Esc dismisses. Both work only while the floating card is visible."
-                    )
-                    .padding(.vertical, 6)
-                }
+                ReedLockFooter(
+                    text:
+                        "Event-driven Accessibility value notifications only. No keystroke logging, no screen capture.",
+                    symbol: "waveform.path.ecg"
+                )
+                privacyDivider
+                ReedLockFooter(
+                    text:
+                        "Pure English, pure Ukrainian, code, excluded apps, and sensitive fields never leave this Mac.",
+                    symbol: "eye.slash"
+                )
+                privacyDivider
+                ReedLockFooter(
+                    text:
+                        "Accepted corrections and coaching reports live in local SQLite. The API key lives in Keychain.",
+                    symbol: "lock"
+                )
+                privacyDivider
+                ReedLockFooter(
+                    text:
+                        "Tab applies the enabled edits; Esc dismisses. Both work only while the floating card is visible.",
+                    symbol: "text.badge.checkmark"
+                )
                 privacyDivider
                 HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Local history")
-                            .font(ReedTheme.Fonts.rowTitle)
+                            .font(ReedTheme.Fonts.bodyMedium)
                             .foregroundStyle(ReedTheme.ink)
                         Text(
                             "Delete accepted corrections and coaching reports from this Mac. Settings and API key stay."
                         )
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
+                        .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -440,17 +452,17 @@ public struct SettingsView: View {
                     .buttonStyle(ReedDestructiveButtonStyle())
                     .accessibilityIdentifier("settings.deleteHistoryButton")
                 }
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
                 if let message = model.historyMessage {
                     Text(message)
-                        .font(ReedTheme.Fonts.helper)
+                        .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
-                        .padding(.bottom, 4)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
                         .accessibilityIdentifier("settings.historyMessage")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
         .confirmationDialog(
             "Delete all local history?",
@@ -472,23 +484,9 @@ public struct SettingsView: View {
 
     private var privacyDivider: some View {
         Rectangle()
-            .fill(ReedTheme.hairline)
-            .frame(height: 1)
-    }
-
-    private func privacyRow(symbol: String, text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(ReedTheme.accent)
-                .frame(width: 16)
-                .padding(.top, 1)
-            Text(text)
-                .font(ReedTheme.Fonts.helper)
-                .foregroundStyle(ReedTheme.ink)
-                .lineSpacing(1.5)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+            .fill(ReedTheme.border)
+            .frame(height: ReedTheme.Stroke.ui)
+            .padding(.horizontal, 16)
     }
 }
 
@@ -497,6 +495,7 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
     let font: NSFont
     let accessibilityLabel: String
     let accessibilityIdentifier: String?
+    @Binding var isFocused: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -510,6 +509,7 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
+        scrollView.automaticallyAdjustsContentInsets = false
 
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         textView.delegate = context.coordinator
@@ -554,10 +554,10 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
         textView.setAccessibilityLabel(accessibilityLabel)
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
         let width = max(1, scrollView.contentSize.width)
-        if abs(textView.frame.width - width) > 0.5 {
+        if abs(textView.frame.width - width) > 1 {
             textView.setFrameSize(NSSize(width: width, height: max(100, textView.frame.height)))
         }
-        if abs((textView.textContainer?.containerSize.width ?? 0) - width) > 0.5 {
+        if abs((textView.textContainer?.containerSize.width ?? 0) - width) > 1 {
             textView.textContainer?.containerSize = NSSize(
                 width: width,
                 height: CGFloat.greatestFiniteMagnitude
@@ -576,6 +576,18 @@ private struct ReedPlainTextEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             if parent.text != textView.string {
                 parent.text = textView.string
+            }
+        }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            if !parent.isFocused {
+                parent.isFocused = true
+            }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            if parent.isFocused {
+                parent.isFocused = false
             }
         }
     }

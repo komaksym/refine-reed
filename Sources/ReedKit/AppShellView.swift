@@ -37,17 +37,16 @@ struct DetailTitlebar: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             TitlebarNavigationPill(model: model)
             Text(model.section.title)
                 .font(ReedTheme.Fonts.paneTitle)
-                .foregroundStyle(ReedTheme.secondaryInk)
+                .foregroundStyle(ReedTheme.ink)
                 .accessibilityIdentifier("titlebar.sectionTitle")
             Spacer(minLength: 8)
             titlebarAction
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 16)
+        .padding(.horizontal, 16)
         .frame(height: 52)
         .frame(maxWidth: .infinity)
         .background(ReedTheme.canvas)
@@ -62,13 +61,13 @@ struct DetailTitlebar: View {
             Button {
                 model.generateCoachingNow()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(ReedTheme.Fonts.bodyMedium)
                     Text("Generate report")
                 }
             }
-            .buttonStyle(ReedSecondaryButtonStyle())
+            .buttonStyle(ReedPrimaryButtonStyle())
             .accessibilityLabel("Generate report")
             .accessibilityIdentifier("titlebar.generateReportButton")
         }
@@ -90,7 +89,7 @@ private struct TitlebarNavigationPill: View {
             }
             Rectangle()
                 .fill(ReedTheme.border)
-                .frame(width: 1, height: 18)
+                .frame(width: ReedTheme.Stroke.ui, height: 16)
             navigationButton(
                 symbol: "chevron.right",
                 label: "Forward",
@@ -100,14 +99,14 @@ private struct TitlebarNavigationPill: View {
                 model.goForward()
             }
         }
-        .frame(width: 80, height: 34)
+        .frame(width: 80, height: 32)
         .background(
-            Capsule()
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                 .fill(ReedTheme.panel)
         )
         .overlay(
-            Capsule()
-                .stroke(ReedTheme.border, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .stroke(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
         )
     }
 
@@ -120,12 +119,11 @@ private struct TitlebarNavigationPill: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(enabled ? ReedTheme.secondaryInk : ReedTheme.tertiaryInk.opacity(0.55))
+                .font(ReedTheme.Fonts.bodyMedium)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReedNavigationButtonStyle())
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
@@ -143,8 +141,8 @@ struct SidebarView: View {
                 sidebarGroup("Workspace", sections: [.insights, .coaching])
                 sidebarGroup("Preferences", sections: [.settings])
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
 
             Spacer(minLength: 16)
 
@@ -155,18 +153,18 @@ struct SidebarView: View {
         .background(ReedTheme.sidebar)
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(ReedTheme.sidebarBorder)
-                .frame(width: 1)
+                .fill(ReedTheme.border)
+                .frame(width: ReedTheme.Stroke.ui)
         }
     }
 
     private func sidebarGroup(_ title: String, sections: [AppSection]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(ReedTheme.Fonts.sidebarSection)
                 .foregroundStyle(ReedTheme.secondaryInk)
-                .padding(.horizontal, 10)
-            VStack(spacing: 2) {
+                .padding(.horizontal, 12)
+            VStack(spacing: 4) {
                 ForEach(sections) { section in
                     SidebarButton(
                         section: section,
@@ -182,13 +180,13 @@ struct SidebarView: View {
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle()
-                .fill(ReedTheme.sidebarDivider)
-                .frame(height: 1)
+                .fill(ReedTheme.border)
+                .frame(height: ReedTheme.Stroke.ui)
 
-            HStack(spacing: 6) {
-                StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent, size: 6)
+            HStack(spacing: 8) {
+                StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent, size: 8)
                 Text("v1.0.0 · Local history")
-                    .font(ReedTheme.Fonts.sidebarFooter)
+                    .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(ReedTheme.secondaryInk)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -205,38 +203,23 @@ struct SidebarButton: View {
     let selected: Bool
     let action: () -> Void
 
-    @State private var isHovering = false
-
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: section.symbolName)
-                    .font(.system(size: 15.5, weight: .medium))
+                    .font(ReedTheme.Fonts.iconTile)
                     .symbolVariant(.fill)
-                    .foregroundStyle(ReedTheme.ink)
+                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                     .frame(width: 20)
                 Text(section.title)
                     .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)
                     .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 38)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(rowBackground)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        .buttonStyle(ReedRowButtonStyle(kind: .sidebar, selected: selected))
         .accessibilityLabel(section.title)
         .accessibilityIdentifier("sidebar.\(section.rawValue)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-
-    private var rowBackground: Color {
-        if selected { return ReedTheme.sidebarSelection }
-        return isHovering ? ReedTheme.rowHover : Color.clear
     }
 }
