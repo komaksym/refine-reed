@@ -194,7 +194,7 @@ public struct CoachingView: View {
                         Image(systemName: group.category.symbolName)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(ReedTheme.accent)
-                            .frame(width: 16)
+                            .frame(width: 18, height: 18, alignment: .center)
                         Text(group.category.title)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(ReedTheme.secondaryInk)

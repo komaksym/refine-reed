@@ -356,6 +356,7 @@ public struct InsightsView: View {
 
 private struct InsightRangePicker: View {
     @Binding var selection: InsightRange
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 0) {
@@ -375,6 +376,21 @@ private struct InsightRangePicker: View {
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(selection == range ? ReedTheme.segmentSelected : Color.clear)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(
+                                            selection == range && colorScheme == .light
+                                                ? ReedTheme.border : Color.clear,
+                                            lineWidth: 0.5
+                                        )
+                                )
+                                .shadow(
+                                    color: selection == range && colorScheme == .light
+                                        ? Color.black.opacity(0.06) : Color.clear,
+                                    radius: 1.5,
+                                    x: 0,
+                                    y: 0.5
+                                )
                         )
                         .contentShape(Rectangle())
                 }
@@ -426,7 +442,7 @@ struct CategoryStatRow: View {
             Image(systemName: category.symbolName)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(count > 0 ? ReedTheme.accent : ReedTheme.tertiaryInk)
-                .frame(width: 18)
+                .frame(width: 18, height: 18, alignment: .center)
             Text(category.title)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.secondaryInk)
@@ -652,7 +668,7 @@ struct ActivityChart: View {
             let y = plotTop + plotHeight * CGFloat(index) / CGFloat(max(1, leftTicks.count - 1))
             Text("\(tick)")
                 .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(ReedTheme.secondaryInk)
+                .foregroundStyle(ReedTheme.accent)
                 .monospacedDigit()
                 .frame(width: plotLeft - 10, alignment: .trailing)
                 .offset(x: 0, y: y - 8)

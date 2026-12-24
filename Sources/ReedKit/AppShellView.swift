@@ -78,18 +78,18 @@ private struct TitlebarNavigationPill: View {
         HStack(spacing: 0) {
             navigationButton(symbol: "chevron.left")
             Rectangle()
-                .fill(ReedTheme.controlStroke)
-                .frame(width: 1, height: 14)
+                .fill(ReedTheme.border)
+                .frame(width: 1, height: 18)
             navigationButton(symbol: "chevron.right")
         }
-        .frame(width: 64, height: 28)
+        .frame(width: 80, height: 34)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(ReedTheme.controlFill)
+            Capsule()
+                .fill(ReedTheme.panel)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(ReedTheme.controlStroke, lineWidth: 1)
+            Capsule()
+                .stroke(ReedTheme.border, lineWidth: 0.5)
         )
         .accessibilityHidden(true)
     }
@@ -97,7 +97,7 @@ private struct TitlebarNavigationPill: View {
     private func navigationButton(symbol: String) -> some View {
         Button(action: {}) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(ReedTheme.tertiaryInk)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -187,8 +187,8 @@ struct SidebarButton: View {
             HStack(spacing: 10) {
                 Image(systemName: section.symbolName)
                     .font(.system(size: 15.5, weight: .medium))
-                    .symbolVariant(selected ? .fill : .none)
-                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
+                    .symbolVariant(.fill)
+                    .foregroundStyle(ReedTheme.ink)
                     .frame(width: 20)
                 Text(section.title)
                     .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)

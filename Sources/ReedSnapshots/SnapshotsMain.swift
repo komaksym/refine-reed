@@ -285,6 +285,13 @@ enum ReedSnapshotRenderer {
             opaque: true,
             to: directory.appendingPathComponent("insights.png")
         )
+        try renderWindow(
+            AppShellView(model: model),
+            size: insightsWindowSize,
+            scheme: .dark,
+            title: "Refine Reed",
+            to: directory.appendingPathComponent("insights-window-dark.png")
+        )
 
         model.openSection(.coaching)
         try render(
@@ -309,6 +316,13 @@ enum ReedSnapshotRenderer {
             scheme: .light,
             opaque: true,
             to: directory.appendingPathComponent("settings-light.png")
+        )
+        try renderWindow(
+            AppShellView(model: model),
+            size: windowSize,
+            scheme: .light,
+            title: "Refine Reed",
+            to: directory.appendingPathComponent("settings-window-light.png")
         )
 
         model.openSection(.insights)
@@ -476,7 +490,7 @@ enum ReedSnapshotRenderer {
         )
 
         let summary = """
-            Snapshots: insights.png, coaching.png, settings.png, settings-light.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png, first-run.png, first-run-granted.png
+            Snapshots: insights.png, coaching.png, settings.png, settings-light.png, insights-light.png, card.png, card-dark.png, card-why.png, card-long.png, first-run.png, first-run-granted.png, insights-window-dark.png, settings-window-light.png
             Window: 800x735pt (insights 800x992pt, first-run 760x620pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
@@ -484,6 +498,68 @@ enum ReedSnapshotRenderer {
             atomically: true,
             encoding: .utf8
         )
+    }
+
+    private static func renderWindow<V: View>(
+        _ view: V,
+        size: CGSize,
+        scheme: ColorScheme,
+        title: String,
+        to url: URL
+    ) throws {
+        let root =
+            view
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, scheme)
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.autoresizingMask = [.width, .height]
+        hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+
+        let contentRect = NSRect(x: -30_000, y: -30_000, width: size.width, height: size.height)
+        let window = NSWindow(
+            contentRect: contentRect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 760, height: 620)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.setAccessibilityTitle(title)
+        window.contentView = hosting
+        window.makeKeyAndOrderFront(nil)
+        hosting.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        hosting.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        guard let frameView = window.contentView?.superview else {
+            window.orderOut(nil)
+            window.close()
+            throw SnapshotError.bitmapFailed
+        }
+        frameView.layoutSubtreeIfNeeded()
+        frameView.displayIfNeeded()
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else {
+            window.orderOut(nil)
+            window.close()
+            throw SnapshotError.bitmapFailed
+        }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            window.orderOut(nil)
+            window.close()
+            throw SnapshotError.pngFailed
+        }
+        try png.write(to: url, options: .atomic)
+        window.orderOut(nil)
+        window.close()
     }
 
     private static func render<V: View>(

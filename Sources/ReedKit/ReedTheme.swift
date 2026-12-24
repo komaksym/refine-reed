@@ -44,7 +44,7 @@ public enum ReedTheme {
     public static let chartBar = dynamic(light: hex(0x4F7F75), dark: hex(0x55665E))
     public static let chartBarSoft = dynamic(light: hex(0xE6E6E6), dark: hex(0x43413B))
     public static let chartLine = dynamic(light: hex(0x6F72A3), dark: hex(0xA4A6C8))
-    public static let chartGrid = dynamic(light: hex(0xE5E5E5), dark: hex(0x4A4842))
+    public static let chartGrid = dynamic(light: hex(0xE5E5E5), dark: hex(0x525049))
     public static let errorWash = dynamic(light: hex(0xFBEDEA), dark: hex(0x3E2926))
     public static let sidebarBorder = dynamic(light: hex(0xDFDFDF), dark: hex(0x434343))
     public static let sidebarDivider = dynamic(light: hex(0xE5E5E5), dark: hex(0x393939))

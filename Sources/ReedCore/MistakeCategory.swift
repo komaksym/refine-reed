@@ -32,7 +32,7 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
 
     public var symbolName: String {
         switch self {
-        case .punctuation: return "textformat.abc.dottedunderline"
+        case .punctuation: return "textformat.abc"
         case .spelling: return "character.book.closed"
         case .inflection: return "arrow.triangle.2.circlepath"
         case .syntax: return "text.word.spacing"
