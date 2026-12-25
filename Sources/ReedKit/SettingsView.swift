@@ -26,26 +26,29 @@ public struct SettingsView: View {
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
-                ReedCardSection("OpenRouter API key") {
+                ReedSection("OpenRouter API key") {
                     apiKeyPanel
                 }
-                ReedCardSection("Accessibility") {
+                ReedSection("Accessibility") {
                     permissionPanel
                 }
-                ReedCardSection("Model") {
+                ReedSection("Model") {
                     modelPanel
                 }
-                ReedCardSection("Prompt override") {
+                ReedSection("Prompt override") {
                     promptPanel
                 }
-                ReedCardSection("Open at login") {
+                ReedSection("Open at login") {
                     launchAtLoginPanel
                 }
-                ReedCardSection("App exclusion list") {
+                ReedSection("App exclusion list") {
                     exclusionPanel
                 }
-                ReedCardSection("Privacy & history") {
+                ReedSection("Privacy") {
                     privacyPanel
+                }
+                ReedSection("Local history") {
+                    localHistoryPanel
                 }
             }
             .padding(.horizontal, 16)
@@ -89,7 +92,7 @@ public struct SettingsView: View {
                         .disabled(model.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("settings.saveKeyButton")
                         if model.hasAPIKey {
-                            Button("Remove") {
+                            Button("Remove key") {
                                 model.removeAPIKey()
                             }
                             .buttonStyle(ReedDestructiveButtonStyle())
@@ -431,19 +434,23 @@ public struct SettingsView: View {
                         "Tab applies the enabled edits; Esc dismisses. Both work only while the floating card is visible.",
                     symbol: "text.badge.checkmark"
                 )
-                privacyDivider
+            }
+        }
+    }
+
+    private var localHistoryPanel: some View {
+        ReedPanel {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Local history")
-                            .font(ReedTheme.Fonts.bodyMedium)
+                        Text("Delete accepted corrections and coaching reports from this Mac.")
+                            .font(ReedTheme.Fonts.control)
                             .foregroundStyle(ReedTheme.ink)
-                        Text(
-                            "Delete accepted corrections and coaching reports from this Mac. Settings and API key stay."
-                        )
-                        .font(ReedTheme.Fonts.caption)
-                        .foregroundStyle(ReedTheme.secondaryInk)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Settings and API key stay.")
+                            .font(ReedTheme.Fonts.caption)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     Button("Delete history and reports…") {
@@ -452,17 +459,14 @@ public struct SettingsView: View {
                     .buttonStyle(ReedDestructiveButtonStyle())
                     .accessibilityIdentifier("settings.deleteHistoryButton")
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
                 if let message = model.historyMessage {
                     Text(message)
                         .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
                         .accessibilityIdentifier("settings.historyMessage")
                 }
             }
+            .padding(16)
         }
         .confirmationDialog(
             "Delete all local history?",

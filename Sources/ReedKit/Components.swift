@@ -102,44 +102,55 @@ extension ReedSection where Accessory == EmptyView {
     }
 }
 
-public struct ReedCardSection<Content: View>: View {
-    private let title: String
-    private let content: Content
+public struct ReedControlVisualState: OptionSet, Sendable {
+    public let rawValue: Int
 
-    public init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
     }
 
-    public var body: some View {
-        ReedSection(title, accessory: { EmptyView() }, content: { content })
+    public static let hovered = ReedControlVisualState(rawValue: 1 << 0)
+    public static let pressed = ReedControlVisualState(rawValue: 1 << 1)
+    public static let focused = ReedControlVisualState(rawValue: 1 << 2)
+    public static let disabled = ReedControlVisualState(rawValue: 1 << 3)
+}
+
+private struct ReedForcedControlStateKey: EnvironmentKey {
+    static let defaultValue: ReedControlVisualState? = nil
+}
+
+extension EnvironmentValues {
+    public var reedForcedControlState: ReedControlVisualState? {
+        get { self[ReedForcedControlStateKey.self] }
+        set { self[ReedForcedControlStateKey.self] = newValue }
     }
 }
 
 struct ReedInputWell: ViewModifier {
     let isFocused: Bool
+    let isEnabled: Bool
 
     func body(content: Content) -> some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
-                    .fill(ReedTheme.controlFill)
+                    .fill(isEnabled ? ReedTheme.controlFill : ReedTheme.panelSoft)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
-                    .stroke(ReedTheme.controlStroke, lineWidth: ReedTheme.Stroke.ui)
+                    .stroke(isEnabled ? ReedTheme.controlStroke : ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                     .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-                    .opacity(isFocused ? 1 : 0)
+                    .opacity(isFocused && isEnabled ? 1 : 0)
             )
     }
 }
 
 extension View {
-    func reedInputWell(isFocused: Bool = false) -> some View {
-        modifier(ReedInputWell(isFocused: isFocused))
+    func reedInputWell(isFocused: Bool = false, isEnabled: Bool = true) -> some View {
+        modifier(ReedInputWell(isFocused: isFocused, isEnabled: isEnabled))
     }
 }
 
@@ -168,8 +179,8 @@ struct ReedBadge<Content: View>: View {
             .lineLimit(1)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Capsule(style: .continuous).fill(fill))
-            .overlay(Capsule(style: .continuous).stroke(stroke, lineWidth: ReedTheme.Stroke.ui))
+            .background(Capsule(style: .circular).fill(fill))
+            .overlay(Capsule(style: .circular).stroke(stroke, lineWidth: ReedTheme.Stroke.ui))
     }
 }
 
@@ -197,7 +208,28 @@ private struct ReedButtonChrome: View {
     let variant: ReedButtonVariant
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.reedForcedControlState) private var forcedState
     @State private var isHovering = false
+
+    private var effectiveEnabled: Bool {
+        if let forcedState { return !forcedState.contains(.disabled) }
+        return isEnabled
+    }
+
+    private var effectiveHovering: Bool {
+        if let forcedState { return forcedState.contains(.hovered) }
+        return isHovering
+    }
+
+    private var effectivePressed: Bool {
+        if let forcedState { return forcedState.contains(.pressed) }
+        return configuration.isPressed
+    }
+
+    private var effectiveFocused: Bool {
+        if let forcedState { return forcedState.contains(.focused) }
+        return isFocused
+    }
 
     var body: some View {
         configuration.label
@@ -221,7 +253,7 @@ private struct ReedButtonChrome: View {
     private var focusRing: some View {
         RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
             .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-            .opacity(isFocused && isEnabled ? 1 : 0)
+            .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
     }
 
     private var font: Font {
@@ -229,9 +261,8 @@ private struct ReedButtonChrome: View {
     }
 
     private var foreground: Color {
-        if !isEnabled {
-            if case .navigation = variant { return ReedTheme.tertiaryInk }
-            return ReedTheme.secondaryInk
+        if !effectiveEnabled {
+            return ReedTheme.tertiaryInk
         }
         switch variant {
         case .primary:
@@ -241,23 +272,23 @@ private struct ReedButtonChrome: View {
         case .destructive:
             return ReedTheme.removed
         case .quiet, .icon, .navigation:
-            return isHovering || configuration.isPressed ? ReedTheme.ink : ReedTheme.secondaryInk
+            return effectiveHovering || effectivePressed ? ReedTheme.ink : ReedTheme.secondaryInk
         case .toggleChip(let isOn):
             return isOn ? ReedTheme.ink : ReedTheme.secondaryInk
         }
     }
 
     private var fill: Color {
-        if !isEnabled {
+        if !effectiveEnabled {
             switch variant {
             case .primary, .secondary, .destructive, .toggleChip:
-                return ReedTheme.controlFill
+                return ReedTheme.panelSoft
             case .quiet, .icon, .navigation:
                 return Color.clear
             }
         }
-        let pressed = configuration.isPressed && isEnabled
-        let hovering = isHovering && isEnabled
+        let pressed = effectivePressed && effectiveEnabled
+        let hovering = effectiveHovering && effectiveEnabled
         switch variant {
         case .primary:
             return ReedTheme.accent.opacity(pressed ? 0.82 : hovering ? 0.92 : 1)
@@ -284,10 +315,10 @@ private struct ReedButtonChrome: View {
     }
 
     private var stroke: Color {
-        if !isEnabled {
+        if !effectiveEnabled {
             switch variant {
             case .primary, .secondary, .destructive, .toggleChip:
-                return ReedTheme.controlStroke
+                return ReedTheme.border
             case .quiet, .icon, .navigation:
                 return Color.clear
             }
@@ -404,16 +435,21 @@ public struct ReedNavigationButtonStyle: ButtonStyle {
     }
 }
 
-struct ReedRowButtonStyle: ButtonStyle {
-    enum Kind {
+public struct ReedRowButtonStyle: ButtonStyle {
+    public enum Kind {
         case sidebar
         case archive
     }
 
-    let kind: Kind
-    let selected: Bool
+    public let kind: Kind
+    public let selected: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(kind: Kind, selected: Bool) {
+        self.kind = kind
+        self.selected = selected
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         ReedRowButtonChrome(configuration: configuration, kind: kind, selected: selected)
     }
 }
@@ -424,7 +460,28 @@ private struct ReedRowButtonChrome: View {
     let selected: Bool
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.reedForcedControlState) private var forcedState
     @State private var isHovering = false
+
+    private var effectiveEnabled: Bool {
+        if let forcedState { return !forcedState.contains(.disabled) }
+        return isEnabled
+    }
+
+    private var effectiveHovering: Bool {
+        if let forcedState { return forcedState.contains(.hovered) }
+        return isHovering
+    }
+
+    private var effectivePressed: Bool {
+        if let forcedState { return forcedState.contains(.pressed) }
+        return configuration.isPressed
+    }
+
+    private var effectiveFocused: Bool {
+        if let forcedState { return forcedState.contains(.focused) }
+        return isFocused
+    }
 
     var body: some View {
         configuration.label
@@ -441,7 +498,7 @@ private struct ReedRowButtonChrome: View {
             .overlay(focusRing)
             .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous))
             .onHover { isHovering = $0 }
-            .opacity(isEnabled ? 1 : 0.45)
+            .opacity(effectiveEnabled ? 1 : 0.45)
     }
 
     private var font: Font {
@@ -480,8 +537,8 @@ private struct ReedRowButtonChrome: View {
                 return ReedTheme.accentWash
             }
         }
-        if configuration.isPressed { return ReedTheme.panelSoft }
-        return isHovering ? ReedTheme.rowHover : Color.clear
+        if effectivePressed && effectiveEnabled { return ReedTheme.panelSoft }
+        return effectiveHovering && effectiveEnabled ? ReedTheme.rowHover : Color.clear
     }
 
     @ViewBuilder private var selectedStroke: some View {
@@ -494,7 +551,7 @@ private struct ReedRowButtonChrome: View {
     private var focusRing: some View {
         RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
             .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-            .opacity(isFocused && isEnabled ? 1 : 0)
+            .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
     }
 }
 
@@ -503,7 +560,28 @@ private struct ReedSegmentButtonChrome: View {
     let isSelected: Bool
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.reedForcedControlState) private var forcedState
     @State private var isHovering = false
+
+    private var effectiveEnabled: Bool {
+        if let forcedState { return !forcedState.contains(.disabled) }
+        return isEnabled
+    }
+
+    private var effectiveHovering: Bool {
+        if let forcedState { return forcedState.contains(.hovered) }
+        return isHovering
+    }
+
+    private var effectivePressed: Bool {
+        if let forcedState { return forcedState.contains(.pressed) }
+        return configuration.isPressed
+    }
+
+    private var effectiveFocused: Bool {
+        if let forcedState { return forcedState.contains(.focused) }
+        return isFocused
+    }
 
     var body: some View {
         configuration.label
@@ -522,25 +600,32 @@ private struct ReedSegmentButtonChrome: View {
             .overlay(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
                     .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-                    .opacity(isFocused && isEnabled ? 1 : 0)
+                    .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
             )
             .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous))
             .onHover { isHovering = $0 }
+            .opacity(effectiveEnabled ? 1 : 0.45)
     }
 
     private var fill: Color {
         if isSelected {
-            return configuration.isPressed ? ReedTheme.segmentSelected.opacity(0.85) : ReedTheme.segmentSelected
+            return effectivePressed && effectiveEnabled
+                ? ReedTheme.segmentSelected.opacity(0.85)
+                : ReedTheme.segmentSelected
         }
-        if configuration.isPressed { return ReedTheme.panelSoft }
-        return isHovering ? ReedTheme.rowHover : Color.clear
+        if effectivePressed && effectiveEnabled { return ReedTheme.panelSoft }
+        return effectiveHovering && effectiveEnabled ? ReedTheme.rowHover : Color.clear
     }
 }
 
-struct ReedSegmentButtonStyle: ButtonStyle {
-    let isSelected: Bool
+public struct ReedSegmentButtonStyle: ButtonStyle {
+    public let isSelected: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(isSelected: Bool) {
+        self.isSelected = isSelected
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         ReedSegmentButtonChrome(configuration: configuration, isSelected: isSelected)
     }
 }
@@ -580,11 +665,23 @@ public struct ReedSegmentedControl: View {
 public struct ReedSearchField: View {
     @Binding public var text: String
     public var placeholder: String = "Search history"
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.reedForcedControlState) private var forcedState
     @FocusState private var isFocused: Bool
 
     public init(text: Binding<String>, placeholder: String = "Search history") {
         self._text = text
         self.placeholder = placeholder
+    }
+
+    private var effectiveEnabled: Bool {
+        if let forcedState { return !forcedState.contains(.disabled) }
+        return isEnabled
+    }
+
+    private var effectiveFocused: Bool {
+        if let forcedState { return forcedState.contains(.focused) }
+        return isFocused
     }
 
     public var body: some View {
@@ -595,7 +692,7 @@ public struct ReedSearchField: View {
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .font(ReedTheme.Fonts.controlRegular)
-                .foregroundStyle(ReedTheme.ink)
+                .foregroundStyle(effectiveEnabled ? ReedTheme.ink : ReedTheme.tertiaryInk)
                 .focused($isFocused)
                 .accessibilityLabel(placeholder)
                 .accessibilityIdentifier("insights.searchField")
@@ -607,13 +704,30 @@ public struct ReedSearchField: View {
                         .font(ReedTheme.Fonts.captionMedium)
                 }
                 .buttonStyle(ReedQuietIconButtonStyle())
+                .environment(\.reedForcedControlState, nil)
                 .accessibilityLabel("Clear search")
                 .accessibilityIdentifier("insights.clearSearchButton")
             }
         }
         .padding(.horizontal, 12)
         .frame(width: 220, height: 32)
-        .reedInputWell(isFocused: isFocused)
+        .reedInputWell(isFocused: effectiveFocused, isEnabled: effectiveEnabled)
+    }
+}
+
+struct ReedCategoryHeader: View {
+    let category: MistakeCategory
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: category.symbolName)
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.accent)
+                .frame(width: ReedTheme.Layout.iconColumn, height: 16, alignment: .center)
+            Text(category.title)
+                .font(ReedTheme.Fonts.sectionHeader)
+                .foregroundStyle(ReedTheme.secondaryInk)
+        }
     }
 }
 
@@ -632,7 +746,7 @@ struct ReedLockFooter: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: symbol)
                 .font(ReedTheme.Fonts.captionMedium)
-                .frame(width: 12, height: 12)
+                .frame(width: ReedTheme.Layout.iconColumn, height: 16, alignment: .center)
             Text(text)
                 .font(ReedTheme.Fonts.caption)
                 .foregroundStyle(ReedTheme.secondaryInk)
@@ -753,7 +867,7 @@ struct ReedListMarker: View {
         Circle()
             .fill(ReedTheme.secondaryInk)
             .frame(width: 4, height: 4)
-            .frame(width: 16, alignment: .center)
+            .frame(width: ReedTheme.Layout.iconColumn, alignment: .center)
             .padding(.top, 8)
     }
 }

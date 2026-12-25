@@ -30,7 +30,7 @@ public struct InsightsView: View {
     }
 
     private var statsSection: some View {
-        ReedCardSection("Overview") {
+        ReedSection("Overview") {
             VStack(alignment: .leading, spacing: 16) {
                 timeRangePanel
                 activityPanel
@@ -341,7 +341,7 @@ struct CategoryStatRow: View {
             Image(systemName: category.symbolName)
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(count > 0 ? ReedTheme.accent : ReedTheme.tertiaryInk)
-                .frame(width: 24, height: 16, alignment: .center)
+                .frame(width: ReedTheme.Layout.iconColumn, height: 16, alignment: .center)
             Text(category.title)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.secondaryInk)
@@ -556,7 +556,7 @@ struct ActivityChart: View {
             let y = plotTop + plotHeight * CGFloat(index) / CGFloat(max(1, leftTicks.count - 1))
             Text("\(tick)")
                 .font(ReedTheme.Fonts.captionDigit)
-                .foregroundStyle(ReedTheme.accent)
+                .foregroundStyle(ReedTheme.chartBar)
                 .frame(width: plotLeft - 8, alignment: .trailing)
                 .offset(x: 0, y: y - 8)
             if let rightValue = rightTickLabel(index: index, rightTop: rightTop, tickCount: leftTicks.count) {

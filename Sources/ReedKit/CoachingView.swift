@@ -12,7 +12,7 @@ public struct CoachingView: View {
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
-                ReedCardSection("Schedule") {
+                ReedSection("Schedule") {
                     ReedPanel {
                         scheduleStrip
                             .padding(16)
@@ -58,7 +58,7 @@ public struct CoachingView: View {
                 HStack(spacing: 8) {
                     Image(
                         systemName: model.coachingMessageIsError
-                            ? "exclamationmark.triangle" : "checkmark.circle"
+                            ? "exclamationmark.triangle.fill" : "checkmark.circle"
                     )
                     .font(ReedTheme.Fonts.bodyMedium)
                     .foregroundStyle(model.coachingMessageIsError ? ReedTheme.removed : ReedTheme.accent)
@@ -86,26 +86,26 @@ public struct CoachingView: View {
                     }
                 }
             )
-            ReedCardSection("Where fixes clustered") {
+            ReedSection("Where fixes clustered") {
                 ReedPanel {
                     categoryBreakdown(report)
                 }
             }
             if !report.categoryExamples.isEmpty {
-                ReedCardSection("Examples from the last 7 days") {
+                ReedSection("Examples from the last 7 days") {
                     ReedPanel {
                         examplesView(report)
                     }
                 }
             }
             if !report.recurringEdits.isEmpty {
-                ReedCardSection("Recurring edits") {
+                ReedSection("Recurring edits") {
                     ReedPanel {
                         recurringView(report)
                     }
                 }
             }
-            ReedCardSection("Try this week") {
+            ReedSection("Try this week") {
                 ReedPanel {
                     tipsView(report)
                 }
@@ -197,15 +197,7 @@ public struct CoachingView: View {
                     rowDivider
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: group.category.symbolName)
-                            .font(ReedTheme.Fonts.iconTile)
-                            .foregroundStyle(ReedTheme.accent)
-                            .frame(width: 24, height: 16, alignment: .center)
-                        Text(group.category.title)
-                            .font(ReedTheme.Fonts.sectionHeader)
-                            .foregroundStyle(ReedTheme.secondaryInk)
-                    }
+                    ReedCategoryHeader(category: group.category)
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(group.examples) { example in
                             HStack(alignment: .top, spacing: 8) {
@@ -257,18 +249,17 @@ public struct CoachingView: View {
                         if index > 0 {
                             rowDivider
                         }
-                        HStack(alignment: .top, spacing: 8) {
-                            ReedListMarker()
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(tip.category.title)
-                                    .font(ReedTheme.Fonts.sectionHeader)
-                                    .foregroundStyle(ReedTheme.secondaryInk)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ReedCategoryHeader(category: tip.category)
+                            HStack(alignment: .top, spacing: 8) {
+                                ReedListMarker()
                                 Text(tip.text)
                                     .font(ReedTheme.Fonts.body)
                                     .foregroundStyle(ReedTheme.ink)
                                     .lineSpacing(4)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
@@ -344,11 +335,12 @@ public struct CoachingView: View {
                 Text("\(report.totalAccepted) \(report.totalAccepted == 1 ? "fix" : "fixes")")
                     .font(ReedTheme.Fonts.captionDigit)
                     .foregroundStyle(ReedTheme.secondaryInk)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(ReedTheme.Fonts.bodyMedium)
-                        .foregroundStyle(ReedTheme.accent)
-                }
+                Image(systemName: "checkmark")
+                    .font(ReedTheme.Fonts.bodyMedium)
+                    .foregroundStyle(ReedTheme.accent)
+                    .frame(width: 16, alignment: .center)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
             }
         }
         .buttonStyle(ReedRowButtonStyle(kind: .archive, selected: selected))
@@ -363,7 +355,7 @@ public struct CoachingView: View {
     }
 
     private var emptySection: some View {
-        ReedCardSection("Weekly Coaching Report") {
+        ReedSection("Weekly Coaching Report") {
             ReedPanel {
                 ReedEmptyState(
                     icon: "calendar.badge.clock",

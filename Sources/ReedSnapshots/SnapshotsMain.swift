@@ -653,9 +653,24 @@ enum ReedSnapshotRenderer {
             to: directory.appendingPathComponent("first-run-granted-light.png")
         )
 
+        try render(
+            ControlsStatesSheetView(),
+            size: CGSize(width: 1400, height: 800),
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("controls-states-dark.png")
+        )
+        try render(
+            ControlsStatesSheetView(),
+            size: CGSize(width: 1400, height: 800),
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("controls-states-light.png")
+        )
+
         let summary = """
-            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png
-            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2000pt) · Sidebar: 220pt · Model: \(config.modelID)
+            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
+            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2000pt, controls 1400x800pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
             to: directory.appendingPathComponent("snapshots.txt"),
@@ -947,5 +962,259 @@ private struct ErrorCardScenarioView: View {
         }
         .frame(width: 860, height: 360)
         .clipped()
+    }
+}
+
+private struct ControlStateSpec: Identifiable {
+    let id: String
+    let title: String
+    let state: ReedControlVisualState
+
+    static let all: [ControlStateSpec] = [
+        ControlStateSpec(id: "default", title: "Default", state: []),
+        ControlStateSpec(id: "hover", title: "Hover", state: [.hovered]),
+        ControlStateSpec(id: "pressed", title: "Pressed", state: [.pressed]),
+        ControlStateSpec(id: "focus", title: "Focus (2pt ring)", state: [.focused]),
+        ControlStateSpec(id: "disabled", title: "Disabled", state: [.disabled]),
+    ]
+}
+
+private struct ControlsStatesSheetView: View {
+    private let labelColumnWidth: CGFloat = 160
+    private let stateColumnWidth: CGFloat = 220
+    private let columnSpacing: CGFloat = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("ReedKit Control States")
+                    .font(ReedTheme.Fonts.paneTitle)
+                    .foregroundStyle(ReedTheme.ink)
+                Text("All interactive controls rendered on ReedTheme.panel across five states.")
+                    .font(ReedTheme.Fonts.caption)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+            }
+
+            ReedPanel {
+                VStack(alignment: .leading, spacing: 0) {
+                    headerRow
+                    rowDivider
+                    controlRow("Primary") { spec in
+                        Button("Apply (Tab)") {}
+                            .buttonStyle(ReedPrimaryButtonStyle())
+                            .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                    rowDivider
+                    controlRow("Secondary") { spec in
+                        Button("Reset defaults") {}
+                            .buttonStyle(ReedSecondaryButtonStyle())
+                            .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                    rowDivider
+                    controlRow("Destructive") { spec in
+                        Button("Remove key") {}
+                            .buttonStyle(ReedDestructiveButtonStyle())
+                            .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                    rowDivider
+                    controlRow("Quiet") { spec in
+                        Button(action: {}) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "trash")
+                                    .font(ReedTheme.Fonts.bodyMedium)
+                                Text("Dismiss (Esc)")
+                            }
+                        }
+                        .buttonStyle(ReedQuietButtonStyle())
+                        .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                    rowDivider
+                    controlRow("Toggle Chip (Off)") { spec in
+                        Button(action: {}) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .font(ReedTheme.Fonts.bodyMedium)
+                                Text("Why")
+                            }
+                        }
+                        .buttonStyle(ReedToggleChipButtonStyle(isOn: false))
+                        .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                    rowDivider
+                    controlRow("Toggle Chip (On)") { spec in
+                        Button(action: {}) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(ReedTheme.Fonts.bodyMedium)
+                                    .foregroundStyle(
+                                        spec.state.contains(.disabled) ? ReedTheme.tertiaryInk : ReedTheme.accent
+                                    )
+                                Text("kawe → kawę")
+                            }
+                        }
+                        .buttonStyle(ReedToggleChipButtonStyle(isOn: true))
+                        .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                    rowDivider
+                    controlRow("Nav Pill") { spec in
+                        navPillSample(state: spec.state)
+                    }
+                    rowDivider
+                    controlRow("Sidebar Row (Idle)", verticalPadding: 6) { spec in
+                        sidebarRowSample(title: "Coaching", symbol: "sparkles", selected: false, state: spec.state)
+                    }
+                    rowDivider
+                    controlRow("Sidebar Row (Active)", verticalPadding: 6) { spec in
+                        sidebarRowSample(title: "Insights", symbol: "chart.bar", selected: true, state: spec.state)
+                    }
+                    rowDivider
+                    controlRow("Time Range") { spec in
+                        segmentedSample(state: spec.state)
+                    }
+                    rowDivider
+                    controlRow("Text Field") { spec in
+                        ReedSearchField(text: .constant(""), placeholder: "Search history")
+                            .modifier(ForcedStateModifier(state: spec.state))
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .padding(24)
+        .frame(width: 1400, height: 800, alignment: .topLeading)
+        .background(ReedTheme.canvas)
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: columnSpacing) {
+            Text("Control")
+                .font(ReedTheme.Fonts.sidebarSection)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .frame(width: labelColumnWidth, alignment: .leading)
+            ForEach(ControlStateSpec.all) { spec in
+                Text(spec.title)
+                    .font(ReedTheme.Fonts.sidebarSection)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                    .frame(width: stateColumnWidth, alignment: .leading)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func controlRow<Cell: View>(
+        _ title: String,
+        verticalPadding: CGFloat = 10,
+        @ViewBuilder cell: @escaping (ControlStateSpec) -> Cell
+    ) -> some View {
+        HStack(alignment: .center, spacing: columnSpacing) {
+            Text(title)
+                .font(ReedTheme.Fonts.captionMedium)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .frame(width: labelColumnWidth, alignment: .leading)
+            ForEach(ControlStateSpec.all) { spec in
+                cell(spec)
+                    .frame(width: stateColumnWidth, alignment: .leading)
+            }
+        }
+        .padding(.vertical, verticalPadding)
+    }
+
+    private func navPillSample(state: ReedControlVisualState) -> some View {
+        let rightState: ReedControlVisualState = state.contains(.disabled) ? [.disabled] : []
+        return HStack(spacing: 0) {
+            Button(action: {}) {
+                Image(systemName: "chevron.left")
+                    .font(ReedTheme.Fonts.bodyMedium)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(ReedNavigationButtonStyle())
+            .modifier(ForcedStateModifier(state: state))
+            Rectangle()
+                .fill(ReedTheme.border)
+                .frame(width: ReedTheme.Stroke.ui, height: 16)
+            Button(action: {}) {
+                Image(systemName: "chevron.right")
+                    .font(ReedTheme.Fonts.bodyMedium)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(ReedNavigationButtonStyle())
+            .modifier(ForcedStateModifier(state: rightState))
+        }
+        .frame(width: 80, height: 32)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .fill(ReedTheme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .stroke(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
+        )
+    }
+
+    private func sidebarRowSample(
+        title: String,
+        symbol: String,
+        selected: Bool,
+        state: ReedControlVisualState
+    ) -> some View {
+        Button(action: {}) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(ReedTheme.Fonts.iconTile)
+                    .symbolVariant(.fill)
+                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
+                    .frame(width: ReedTheme.Layout.iconColumn, alignment: .leading)
+                Text(title)
+                    .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)
+                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(ReedRowButtonStyle(kind: .sidebar, selected: selected))
+        .modifier(ForcedStateModifier(state: state))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(width: stateColumnWidth)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .fill(ReedTheme.sidebar)
+        )
+    }
+
+    private func segmentedSample(state: ReedControlVisualState) -> some View {
+        let selectedState: ReedControlVisualState =
+            state.contains(.hovered) ? [] : state
+        let unselectedState: ReedControlVisualState =
+            state.contains(.disabled) ? [.disabled] : (state.contains(.hovered) ? [.hovered] : [])
+        return HStack(spacing: 4) {
+            Button("7 days") {}
+                .buttonStyle(ReedSegmentButtonStyle(isSelected: true))
+                .modifier(ForcedStateModifier(state: selectedState))
+            Button("30 days") {}
+                .buttonStyle(ReedSegmentButtonStyle(isSelected: false))
+                .modifier(ForcedStateModifier(state: unselectedState))
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .fill(ReedTheme.segmentTrack)
+        )
+        .fixedSize()
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(ReedTheme.border)
+            .frame(height: ReedTheme.Stroke.ui)
+    }
+}
+
+private struct ForcedStateModifier: ViewModifier {
+    let state: ReedControlVisualState
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(state.contains(.disabled))
+            .environment(\.reedForcedControlState, state)
     }
 }

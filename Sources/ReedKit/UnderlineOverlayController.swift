@@ -83,7 +83,7 @@ public enum UnderlineOverlayGeometry {
         case .removed:
             return ReedTheme.removedNS
         case .inserted:
-            return NSColor(srgbRed: 0.12, green: 0.43, blue: 0.82, alpha: 0.95)
+            return ReedTheme.insertedNS
         }
     }
 

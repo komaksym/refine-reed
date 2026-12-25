@@ -233,9 +233,9 @@ public final class SuggestionCardController {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
+        effect.layer?.cornerRadius = ReedTheme.Radius.panel
         effect.layer?.masksToBounds = true
-        effect.layer?.borderWidth = 1
+        effect.layer?.borderWidth = ReedTheme.Stroke.ui
         effect.updateBorderColor()
         newPanel.contentView = effect
         panel = newPanel

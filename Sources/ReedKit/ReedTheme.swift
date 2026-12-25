@@ -34,6 +34,10 @@ public enum ReedTheme {
         public static let wavy: CGFloat = 1.5
     }
 
+    public enum Layout {
+        public static let iconColumn: CGFloat = 20
+    }
+
     public static let accent = dynamic(light: hex(0x1F7A66), dark: hex(0x6EB7AF))
     public static let accentContrast = dynamic(light: hex(0xFFFFFF), dark: hex(0x10201C))
     public static let accentWash = dynamic(light: hex(0xDCEFE8), dark: hex(0x243B35))
@@ -51,7 +55,7 @@ public enum ReedTheme {
     public static let inserted = dynamic(light: hex(0x1B7A5F), dark: hex(0x7BD4B4))
     public static let insertedWash = dynamic(light: hex(0xE0F2EA), dark: hex(0x1E3B32))
     public static let butter = dynamic(light: hex(0xB58625), dark: hex(0xE6BE6B))
-    public static let chartBar = dynamic(light: hex(0x4F7F75), dark: hex(0x55665E))
+    public static let chartBar = dynamic(light: hex(0x4F7F75), dark: hex(0x79A490))
     public static let chartBarSoft = dynamic(light: hex(0xE6E6E6), dark: hex(0x43413B))
     public static let chartLine = dynamic(light: hex(0x6F72A3), dark: hex(0xA4A6C8))
     public static let rowHover = dynamic(light: hex(0xEAEAEA), dark: hex(0x313131))
