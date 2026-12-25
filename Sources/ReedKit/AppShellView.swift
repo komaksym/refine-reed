@@ -209,11 +209,9 @@ struct SidebarButton: View {
                 Image(systemName: section.symbolName)
                     .font(ReedTheme.Fonts.iconTile)
                     .symbolVariant(.fill)
-                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                     .frame(width: 20, alignment: .leading)
                 Text(section.title)
                     .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)
-                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                 Spacer(minLength: 0)
             }
         }

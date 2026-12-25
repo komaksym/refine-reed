@@ -74,21 +74,27 @@ public struct SettingsView: View {
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
                     HStack(spacing: 8) {
-                        SecureField(
-                            "",
-                            text: $model.apiKeyDraft,
-                            prompt: Text("Paste a new key").foregroundStyle(ReedTheme.secondaryInk)
-                        )
-                        .textFieldStyle(.plain)
-                        .focused($focusedField, equals: .apiKey)
-                        .font(ReedTheme.Fonts.controlRegular)
-                        .foregroundStyle(ReedTheme.ink)
+                        ZStack(alignment: .leading) {
+                            if model.apiKeyDraft.isEmpty {
+                                Text("Paste a new key")
+                                    .font(ReedTheme.Fonts.controlRegular)
+                                    .foregroundStyle(ReedTheme.secondaryInk)
+                                    .lineLimit(1)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                            SecureField("", text: $model.apiKeyDraft)
+                                .textFieldStyle(.plain)
+                                .focused($focusedField, equals: .apiKey)
+                                .font(ReedTheme.Fonts.controlRegular)
+                                .foregroundStyle(ReedTheme.ink)
+                                .accessibilityLabel("OpenRouter API key")
+                                .accessibilityIdentifier("settings.apiKeyField")
+                                .onSubmit { model.saveAPIKey() }
+                        }
                         .padding(.horizontal, 12)
                         .frame(height: 32)
                         .reedInputWell(isFocused: focusedField == .apiKey)
-                        .accessibilityLabel("OpenRouter API key")
-                        .accessibilityIdentifier("settings.apiKeyField")
-                        .onSubmit { model.saveAPIKey() }
                         Button(model.hasAPIKey ? "Replace key" : "Save key") {
                             model.saveAPIKey()
                         }
@@ -216,23 +222,32 @@ public struct SettingsView: View {
                 Text("OpenRouter model ID")
                     .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
-                TextField(
-                    "",
-                    text: Binding(
-                        get: { model.config.modelID },
-                        set: { model.updateModelID($0) }
-                    ),
-                    prompt: Text("google/gemma-4-26b-a4b-it").foregroundStyle(ReedTheme.secondaryInk)
-                )
-                .textFieldStyle(.plain)
-                .focused($focusedField, equals: .modelID)
-                .font(ReedTheme.Fonts.controlMono)
-                .foregroundStyle(ReedTheme.ink)
+                ZStack(alignment: .leading) {
+                    if model.config.modelID.isEmpty {
+                        Text("google/gemma-4-26b-a4b-it")
+                            .font(ReedTheme.Fonts.controlMono)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    TextField(
+                        "",
+                        text: Binding(
+                            get: { model.config.modelID },
+                            set: { model.updateModelID($0) }
+                        )
+                    )
+                    .textFieldStyle(.plain)
+                    .focused($focusedField, equals: .modelID)
+                    .font(ReedTheme.Fonts.controlMono)
+                    .foregroundStyle(ReedTheme.ink)
+                    .accessibilityLabel("OpenRouter model ID")
+                    .accessibilityIdentifier("settings.modelIDField")
+                }
                 .padding(.horizontal, 12)
                 .frame(height: 32)
                 .reedInputWell(isFocused: focusedField == .modelID)
-                .accessibilityLabel("OpenRouter model ID")
-                .accessibilityIdentifier("settings.modelIDField")
                 if model.config.normalizedModelID.isEmpty {
                     Text("Model ID cannot be empty. Checks fail locally until you enter one.")
                         .font(ReedTheme.Fonts.caption)
@@ -449,7 +464,7 @@ public struct SettingsView: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Delete accepted corrections and coaching reports from this Mac.")
-                            .font(ReedTheme.Fonts.control)
+                            .font(ReedTheme.Fonts.rowTitleMedium)
                             .foregroundStyle(ReedTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Settings and API key stay.")
