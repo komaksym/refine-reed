@@ -272,7 +272,7 @@ public struct CoachingView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .frame(minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                 }
             }
