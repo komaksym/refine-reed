@@ -100,7 +100,7 @@ final class UnderlineOverlayPanel: NSPanel {
 }
 
 final class WavyLineOverlayView: NSView {
-    var strokeColor: NSColor = .systemRed {
+    var strokeColor: NSColor = ReedTheme.removedNS {
         didSet { needsDisplay = true }
     }
 

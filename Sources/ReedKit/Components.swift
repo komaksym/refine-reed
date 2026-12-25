@@ -134,15 +134,17 @@ struct ReedInputWell: ViewModifier {
         content
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
-                    .fill(isEnabled ? ReedTheme.controlFill : ReedTheme.panelSoft)
+                    .fill(isEnabled ? ReedTheme.controlFill : ReedTheme.controlDisabledFill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                     .stroke(isEnabled ? ReedTheme.controlStroke : ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control + 3, style: .continuous)
                     .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+                    .padding(-3)
+                    .allowsHitTesting(false)
                     .opacity(isFocused && isEnabled ? 1 : 0)
             )
     }
@@ -251,8 +253,10 @@ private struct ReedButtonChrome: View {
     }
 
     private var focusRing: some View {
-        RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+        RoundedRectangle(cornerRadius: ReedTheme.Radius.control + 3, style: .continuous)
             .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+            .padding(-3)
+            .allowsHitTesting(false)
             .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
     }
 
@@ -274,7 +278,7 @@ private struct ReedButtonChrome: View {
         case .quiet, .icon, .navigation:
             return effectiveHovering || effectivePressed ? ReedTheme.ink : ReedTheme.secondaryInk
         case .toggleChip(let isOn):
-            return isOn ? ReedTheme.ink : ReedTheme.secondaryInk
+            return isOn || effectiveHovering || effectivePressed ? ReedTheme.ink : ReedTheme.secondaryInk
         }
     }
 
@@ -282,7 +286,7 @@ private struct ReedButtonChrome: View {
         if !effectiveEnabled {
             switch variant {
             case .primary, .secondary, .destructive, .toggleChip:
-                return ReedTheme.panelSoft
+                return ReedTheme.controlDisabledFill
             case .quiet, .icon, .navigation:
                 return Color.clear
             }
@@ -293,24 +297,24 @@ private struct ReedButtonChrome: View {
         case .primary:
             return ReedTheme.accent.opacity(pressed ? 0.82 : hovering ? 0.92 : 1)
         case .secondary:
-            return pressed ? ReedTheme.panelSoft : hovering ? ReedTheme.rowHover : ReedTheme.controlFill
+            return pressed ? ReedTheme.controlPressed : hovering ? ReedTheme.rowHover : ReedTheme.controlFill
         case .destructive:
-            if pressed { return ReedTheme.removed.opacity(0.22) }
-            if hovering { return ReedTheme.removed.opacity(0.12) }
+            if pressed { return ReedTheme.removedWashPressed }
+            if hovering { return ReedTheme.removedWashHover }
             return ReedTheme.removedWash
         case .quiet, .icon:
-            return pressed ? ReedTheme.accentWash : hovering ? ReedTheme.rowHover : Color.clear
+            return pressed ? ReedTheme.controlPressed : hovering ? ReedTheme.rowHover : Color.clear
         case .navigation:
-            return pressed ? ReedTheme.panelSoft : hovering ? ReedTheme.rowHover : Color.clear
+            return pressed ? ReedTheme.controlPressed : hovering ? ReedTheme.rowHover : Color.clear
         case .toggleChip(let isOn):
             if isOn {
                 return pressed
-                    ? ReedTheme.accentWash.opacity(0.75)
+                    ? ReedTheme.accentWashPressed
                     : hovering
-                        ? ReedTheme.accentWash.opacity(0.88)
+                        ? ReedTheme.accentWashHover
                         : ReedTheme.accentWash
             }
-            return pressed ? ReedTheme.panelSoft : hovering ? ReedTheme.rowHover : ReedTheme.controlFill
+            return pressed ? ReedTheme.controlPressed : hovering ? ReedTheme.rowHover : ReedTheme.controlFill
         }
     }
 
@@ -486,7 +490,7 @@ private struct ReedRowButtonChrome: View {
     var body: some View {
         configuration.label
             .font(font)
-            .foregroundStyle(ReedTheme.ink)
+            .foregroundStyle(rowForeground)
             .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: minHeight, alignment: .leading)
@@ -498,7 +502,16 @@ private struct ReedRowButtonChrome: View {
             .overlay(focusRing)
             .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous))
             .onHover { isHovering = $0 }
-            .opacity(effectiveEnabled ? 1 : 0.45)
+    }
+
+    private var rowForeground: Color {
+        if !effectiveEnabled {
+            return ReedTheme.tertiaryInk
+        }
+        if case .sidebar = kind, !selected {
+            return effectiveHovering || effectivePressed ? ReedTheme.ink : ReedTheme.secondaryInk
+        }
+        return ReedTheme.ink
     }
 
     private var font: Font {
@@ -529,6 +542,9 @@ private struct ReedRowButtonChrome: View {
     }
 
     private var fill: Color {
+        if !effectiveEnabled {
+            return ReedTheme.controlDisabledFill
+        }
         if selected {
             switch kind {
             case .sidebar:
@@ -537,20 +553,25 @@ private struct ReedRowButtonChrome: View {
                 return ReedTheme.accentWash
             }
         }
-        if effectivePressed && effectiveEnabled { return ReedTheme.panelSoft }
-        return effectiveHovering && effectiveEnabled ? ReedTheme.rowHover : Color.clear
+        if effectivePressed { return ReedTheme.controlPressed }
+        return effectiveHovering ? ReedTheme.rowHover : Color.clear
     }
 
     @ViewBuilder private var selectedStroke: some View {
-        if case .archive = kind, selected {
+        if !effectiveEnabled {
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .stroke(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
+        } else if case .archive = kind, selected {
             RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                 .stroke(ReedTheme.accent.opacity(0.35), lineWidth: ReedTheme.Stroke.ui)
         }
     }
 
     private var focusRing: some View {
-        RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+        RoundedRectangle(cornerRadius: ReedTheme.Radius.control + 3, style: .continuous)
             .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+            .padding(-3)
+            .allowsHitTesting(false)
             .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
     }
 }
@@ -586,7 +607,7 @@ private struct ReedSegmentButtonChrome: View {
     var body: some View {
         configuration.label
             .font(ReedTheme.Fonts.control)
-            .foregroundStyle(isSelected ? ReedTheme.ink : ReedTheme.secondaryInk)
+            .foregroundStyle(foreground)
             .lineLimit(1)
             .frame(width: 104, height: 28)
             .background(
@@ -598,23 +619,35 @@ private struct ReedSegmentButtonChrome: View {
                     .stroke(isSelected ? ReedTheme.border : Color.clear, lineWidth: ReedTheme.Stroke.ui)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner + 3, style: .continuous)
                     .stroke(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+                    .padding(-3)
+                    .allowsHitTesting(false)
                     .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
             )
             .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous))
             .onHover { isHovering = $0 }
-            .opacity(effectiveEnabled ? 1 : 0.45)
+    }
+
+    private var foreground: Color {
+        if !effectiveEnabled {
+            return ReedTheme.tertiaryInk
+        }
+        if isSelected || effectiveHovering || effectivePressed {
+            return ReedTheme.ink
+        }
+        return ReedTheme.secondaryInk
     }
 
     private var fill: Color {
-        if isSelected {
-            return effectivePressed && effectiveEnabled
-                ? ReedTheme.segmentSelected.opacity(0.85)
-                : ReedTheme.segmentSelected
+        if !effectiveEnabled {
+            return isSelected ? ReedTheme.controlDisabledFill : Color.clear
         }
-        if effectivePressed && effectiveEnabled { return ReedTheme.panelSoft }
-        return effectiveHovering && effectiveEnabled ? ReedTheme.rowHover : Color.clear
+        if isSelected {
+            return effectivePressed ? ReedTheme.controlPressed : ReedTheme.segmentSelected
+        }
+        if effectivePressed { return ReedTheme.controlPressed }
+        return effectiveHovering ? ReedTheme.rowHover : Color.clear
     }
 }
 
@@ -688,14 +721,19 @@ public struct ReedSearchField: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(ReedTheme.Fonts.bodyMedium)
-                .foregroundStyle(ReedTheme.tertiaryInk)
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(ReedTheme.Fonts.controlRegular)
-                .foregroundStyle(effectiveEnabled ? ReedTheme.ink : ReedTheme.tertiaryInk)
-                .focused($isFocused)
-                .accessibilityLabel(placeholder)
-                .accessibilityIdentifier("insights.searchField")
+                .foregroundStyle(effectiveEnabled ? ReedTheme.secondaryInk : ReedTheme.tertiaryInk)
+            TextField(
+                "",
+                text: $text,
+                prompt: Text(placeholder)
+                    .foregroundStyle(effectiveEnabled ? ReedTheme.secondaryInk : ReedTheme.tertiaryInk)
+            )
+            .textFieldStyle(.plain)
+            .font(ReedTheme.Fonts.controlRegular)
+            .foregroundStyle(effectiveEnabled ? ReedTheme.ink : ReedTheme.tertiaryInk)
+            .focused($isFocused)
+            .accessibilityLabel(placeholder)
+            .accessibilityIdentifier("insights.searchField")
             if !text.isEmpty {
                 Button {
                     text = ""

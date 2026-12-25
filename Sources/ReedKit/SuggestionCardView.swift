@@ -73,7 +73,6 @@ public struct SuggestionCardView: View {
                     }
                 }
                 .buttonStyle(ReedQuietButtonStyle())
-                .padding(.leading, -12)
                 .accessibilityLabel("Dismiss suggestion")
 
                 Spacer(minLength: 8)
@@ -247,7 +246,6 @@ public struct SuggestionErrorCardView: View {
                     }
                 }
                 .buttonStyle(ReedQuietButtonStyle())
-                .padding(.leading, -12)
                 Spacer()
                 if isMissingKey {
                     Button("Open Settings", action: onOpenSettings)

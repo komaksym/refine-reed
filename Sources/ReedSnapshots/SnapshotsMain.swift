@@ -1162,11 +1162,9 @@ private struct ControlsStatesSheetView: View {
                 Image(systemName: symbol)
                     .font(ReedTheme.Fonts.iconTile)
                     .symbolVariant(.fill)
-                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                     .frame(width: ReedTheme.Layout.iconColumn, alignment: .leading)
                 Text(title)
                     .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)
-                    .foregroundStyle(selected ? ReedTheme.ink : ReedTheme.secondaryInk)
                 Spacer(minLength: 0)
             }
         }

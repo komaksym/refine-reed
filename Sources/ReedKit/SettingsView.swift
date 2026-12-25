@@ -74,17 +74,21 @@ public struct SettingsView: View {
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
                     HStack(spacing: 8) {
-                        SecureField("Paste a new key", text: $model.apiKeyDraft)
-                            .textFieldStyle(.plain)
-                            .focused($focusedField, equals: .apiKey)
-                            .font(ReedTheme.Fonts.controlRegular)
-                            .foregroundStyle(ReedTheme.ink)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .reedInputWell(isFocused: focusedField == .apiKey)
-                            .accessibilityLabel("OpenRouter API key")
-                            .accessibilityIdentifier("settings.apiKeyField")
-                            .onSubmit { model.saveAPIKey() }
+                        SecureField(
+                            "",
+                            text: $model.apiKeyDraft,
+                            prompt: Text("Paste a new key").foregroundStyle(ReedTheme.secondaryInk)
+                        )
+                        .textFieldStyle(.plain)
+                        .focused($focusedField, equals: .apiKey)
+                        .font(ReedTheme.Fonts.controlRegular)
+                        .foregroundStyle(ReedTheme.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .reedInputWell(isFocused: focusedField == .apiKey)
+                        .accessibilityLabel("OpenRouter API key")
+                        .accessibilityIdentifier("settings.apiKeyField")
+                        .onSubmit { model.saveAPIKey() }
                         Button(model.hasAPIKey ? "Replace key" : "Save key") {
                             model.saveAPIKey()
                         }
@@ -213,11 +217,12 @@ public struct SettingsView: View {
                     .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
                 TextField(
-                    "google/gemma-4-26b-a4b-it",
+                    "",
                     text: Binding(
                         get: { model.config.modelID },
                         set: { model.updateModelID($0) }
-                    )
+                    ),
+                    prompt: Text("google/gemma-4-26b-a4b-it").foregroundStyle(ReedTheme.secondaryInk)
                 )
                 .textFieldStyle(.plain)
                 .focused($focusedField, equals: .modelID)
@@ -267,7 +272,7 @@ public struct SettingsView: View {
                         if model.config.promptOverride.isEmpty {
                             Text("Leave empty to use the built-in proofreading prompt.")
                                 .font(ReedTheme.Fonts.controlRegular)
-                                .foregroundStyle(ReedTheme.tertiaryInk)
+                                .foregroundStyle(ReedTheme.secondaryInk)
                                 .padding(12)
                                 .allowsHitTesting(false)
                         }
@@ -371,7 +376,7 @@ public struct SettingsView: View {
                         if model.config.excludedBundleIDs.isEmpty {
                             Text("Empty list uses the default exclusions.")
                                 .font(ReedTheme.Fonts.controlMono)
-                                .foregroundStyle(ReedTheme.tertiaryInk)
+                                .foregroundStyle(ReedTheme.secondaryInk)
                                 .padding(12)
                                 .allowsHitTesting(false)
                         }
