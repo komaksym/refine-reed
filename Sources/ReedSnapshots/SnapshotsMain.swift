@@ -655,14 +655,14 @@ enum ReedSnapshotRenderer {
 
         try render(
             ControlsStatesSheetView(),
-            size: CGSize(width: 1400, height: 800),
+            size: CGSize(width: 1400, height: 860),
             scheme: .dark,
             opaque: true,
             to: directory.appendingPathComponent("controls-states-dark.png")
         )
         try render(
             ControlsStatesSheetView(),
-            size: CGSize(width: 1400, height: 800),
+            size: CGSize(width: 1400, height: 860),
             scheme: .light,
             opaque: true,
             to: directory.appendingPathComponent("controls-states-light.png")
@@ -670,7 +670,7 @@ enum ReedSnapshotRenderer {
 
         let summary = """
             Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
-            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2000pt, controls 1400x800pt) · Sidebar: 220pt · Model: \(config.modelID)
+            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2000pt, controls 1400x860pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
             to: directory.appendingPathComponent("snapshots.txt"),
@@ -1068,6 +1068,10 @@ private struct ControlsStatesSheetView: View {
                         sidebarRowSample(title: "Insights", symbol: "chart.bar", selected: true, state: spec.state)
                     }
                     rowDivider
+                    controlRow("Archive Row (Active)", verticalPadding: 8) { spec in
+                        archiveRowSample(state: spec.state)
+                    }
+                    rowDivider
                     controlRow("Time Range") { spec in
                         segmentedSample(state: spec.state)
                     }
@@ -1081,7 +1085,7 @@ private struct ControlsStatesSheetView: View {
             }
         }
         .padding(24)
-        .frame(width: 1400, height: 800, alignment: .topLeading)
+        .frame(width: 1400, height: 860, alignment: .topLeading)
         .background(ReedTheme.canvas)
     }
 
@@ -1177,6 +1181,39 @@ private struct ControlsStatesSheetView: View {
             RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                 .fill(ReedTheme.sidebar)
         )
+    }
+
+    private func archiveRowSample(state: ReedControlVisualState) -> some View {
+        let disabled = state.contains(.disabled)
+        return Button(action: {}) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(ReedTheme.Fonts.bodyMedium)
+                    .foregroundStyle(disabled ? ReedTheme.tertiaryInk : ReedTheme.accent)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Dec 23")
+                        .font(ReedTheme.Fonts.rowTitleMedium)
+                        .foregroundStyle(disabled ? ReedTheme.tertiaryInk : ReedTheme.ink)
+                        .lineLimit(1)
+                    Text("On demand")
+                        .font(ReedTheme.Fonts.caption)
+                        .foregroundStyle(disabled ? ReedTheme.tertiaryInk : ReedTheme.secondaryInk)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Text("13 fixes")
+                    .font(ReedTheme.Fonts.captionDigit)
+                    .foregroundStyle(disabled ? ReedTheme.tertiaryInk : ReedTheme.secondaryInk)
+                    .lineLimit(1)
+                Image(systemName: "checkmark")
+                    .font(ReedTheme.Fonts.bodyMedium)
+                    .foregroundStyle(disabled ? ReedTheme.tertiaryInk : ReedTheme.accent)
+                    .frame(width: 16, alignment: .center)
+            }
+        }
+        .buttonStyle(ReedRowButtonStyle(kind: .archive, selected: true))
+        .modifier(ForcedStateModifier(state: state))
     }
 
     private func segmentedSample(state: ReedControlVisualState) -> some View {

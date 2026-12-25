@@ -69,7 +69,7 @@ public struct SettingsView: View {
     private var apiKeyPanel: some View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("API key")
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
@@ -218,7 +218,7 @@ public struct SettingsView: View {
 
     private var modelPanel: some View {
         ReedPanel {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("OpenRouter model ID")
                     .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
@@ -266,7 +266,7 @@ public struct SettingsView: View {
     private var promptPanel: some View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Override text")
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
@@ -370,7 +370,7 @@ public struct SettingsView: View {
     private var exclusionPanel: some View {
         ReedPanel {
             VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Excluded bundle IDs")
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
