@@ -647,6 +647,122 @@ private func waitForSection(in app: AXUIElement, expected: String, timeout: Time
     } != nil
 }
 
+private func isRecoveryHintVisible(in app: AXUIElement) -> Bool {
+    let needle = "tccutil reset Accessibility com.refinereed.app"
+    if let hint = textByID(in: app, identifier: "settings.recoveryHint"),
+        hint.contains("−"),
+        hint.contains(needle)
+    {
+        return true
+    }
+    // SwiftUI may wrap the disclosure content so the identifier sits on a
+    // container without a string value, or merge the text into a group label.
+    // The visible recovery copy anywhere in the tree still proves it expanded.
+    for window in axWindows(app) {
+        var visible = false
+        walkAX(window) { element, _ in
+            guard !visible else { return }
+            if axTextCandidates(element).contains(where: {
+                $0.contains("−") && $0.contains(needle)
+            }) {
+                visible = true
+            }
+        }
+        if visible { return true }
+    }
+    return false
+}
+
+private func troubleshootingPressTargets(in app: AXUIElement) -> [AXUIElement] {
+    var targets: [AXUIElement] = []
+    func appendUnique(_ element: AXUIElement) {
+        guard !targets.contains(where: { CFEqual($0, element) }) else { return }
+        targets.append(element)
+    }
+    func appendPressableDescendants(_ element: AXUIElement, _ depth: Int) {
+        guard depth < 4 else { return }
+        for child in axChildren(element) {
+            let role = axString(child, "AXRole") ?? ""
+            let label = axLabel(child)
+            let isPressable =
+                role == "AXDisclosureTriangle" || role == "AXButton" || role == "AXCheckBox"
+            // Only press the disclosure control itself, never unrelated buttons
+            // inside a wrapping SwiftUI container.
+            if isPressable && (role == "AXDisclosureTriangle" || label.contains("Troubleshooting")) {
+                appendUnique(child)
+            }
+            appendPressableDescendants(child, depth + 1)
+        }
+    }
+    var labeledRows: [AXUIElement] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            let identifier = axIdentifier(element)
+            let label = axLabel(element)
+            let isPressable =
+                role == "AXDisclosureTriangle" || role == "AXButton" || role == "AXCheckBox"
+            if identifier == "settings.troubleshootingDisclosure" {
+                if isPressable { appendUnique(element) }
+                appendPressableDescendants(element, 0)
+                labeledRows.append(element)
+            } else if isPressable && (label.contains("Troubleshooting") || role == "AXDisclosureTriangle") {
+                appendUnique(element)
+            } else if label == "Troubleshooting" {
+                labeledRows.append(element)
+            }
+        }
+    }
+    for row in labeledRows {
+        appendUnique(row)
+        appendPressableDescendants(row, 0)
+    }
+    return targets
+}
+
+private func expandTroubleshooting(in app: AXUIElement, window: AXUIElement) -> Bool {
+    guard !isRecoveryHintVisible(in: app) else { return true }
+    let targets = troubleshootingPressTargets(in: app)
+    for target in targets {
+        if isRecoveryHintVisible(in: app) { return true }
+        _ = AXUIElementPerformAction(target, "AXPress" as CFString)
+        if waitFor(timeout: 1.2, { isRecoveryHintVisible(in: app) }) { return true }
+    }
+    // AXPress on a SwiftUI disclosure wrapper can be a no-op. A real click on
+    // the triangle or label is the same interaction a user performs.
+    for target in targets {
+        if isRecoveryHintVisible(in: app) { return true }
+        guard fieldCenter(target) != nil else { continue }
+        _ = setAXBool(app, "AXFrontmost", true)
+        _ = AXUIElementPerformAction(window, "AXRaise" as CFString)
+        _ = scrollElementIntoView(app, window: window, element: target)
+        guard let center = fieldCenter(target) else { continue }
+        postMouseMove(at: center)
+        usleep(60_000)
+        postMouseClick(at: center)
+        if waitFor(timeout: 1.2, { isRecoveryHintVisible(in: app) }) { return true }
+    }
+    return isRecoveryHintVisible(in: app)
+}
+
+private func troubleshootingDiagnostics(in app: AXUIElement) -> String {
+    var items: [String] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            let identifier = axIdentifier(element)
+            let label = axLabel(element)
+            let value = axString(element, "AXValue") ?? ""
+            let haystack = "\(identifier) \(label) \(value)".lowercased()
+            let matches =
+                haystack.contains("troubleshoot") || haystack.contains("recovery")
+                || haystack.contains("tccutil") || role == "AXDisclosureTriangle"
+            guard matches else { return }
+            let trimmedValue = String(value.prefix(40))
+            items.append("\(role)[id=\(identifier),label=\(label),value=\(trimmedValue)]")
+        }
+    }
+    return items.prefix(20).joined(separator: "; ")
+}
+
 private func findButton(
     in app: AXUIElement,
     identifier: String,
@@ -1263,26 +1379,15 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         guard textByID(in: axApp, identifier: "settings.accessibilityTitle") == "Accessibility access needed" else {
             throw VerificationFailure(message: "initial Accessibility panel did not show the untrusted state")
         }
-        if textByID(in: axApp, identifier: "settings.recoveryHint") == nil {
-            if let disclosure = findElement(in: axApp, identifier: "settings.troubleshootingDisclosure")
-                ?? findElement(in: axApp, role: "AXDisclosureTriangle", label: "Troubleshooting")
-                ?? findElement(in: axApp, role: "AXButton", label: "Troubleshooting")
-            {
-                _ = AXUIElementPerformAction(disclosure, "AXPress" as CFString)
-                usleep(200_000)
-            }
+        if !isRecoveryHintVisible(in: axApp) {
+            _ = expandTroubleshooting(in: axApp, window: mainWindow)
         }
-        guard
-            let recoveryHint = waitForText(
-                in: axApp,
-                identifier: "settings.recoveryHint",
-                timeout: 3,
-                where: { $0.contains("−") && $0.contains("tccutil reset Accessibility com.refinereed.app") }
+        guard isRecoveryHintVisible(in: axApp) else {
+            throw VerificationFailure(
+                message: "Accessibility recovery hint did not include the − and tccutil recovery; "
+                    + "disclosure=[\(troubleshootingDiagnostics(in: axApp))]"
             )
-        else {
-            throw VerificationFailure(message: "Accessibility recovery hint did not include the − and tccutil recovery")
         }
-        _ = recoveryHint
         guard textByID(in: axApp, identifier: "settings.accessibilityFeedback") == nil else {
             throw VerificationFailure(message: "Accessibility feedback was already visible before clicking Re-check")
         }
@@ -1339,12 +1444,13 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         let pasteMenuPresent: Bool
         if pasteProbe.present {
             pasteMenuPresent = true
-        } else if activationType == "UIElement" && pasteProbe.diagnostic == "menu_bar=missing" {
-            // Accessory apps may omit AXMenuBar on macOS 26; CGEvent Command-V
-            // verification across all 3 fields still proves Edit > Paste works.
+        } else if activationType == "UIElement" {
+            // Accessory apps may omit AXMenuBar or expose an empty one while
+            // their Edit > Paste menu still serves Command-V. The real CGEvent
+            // Command-V checks across all 3 fields below prove paste works.
             pasteMenuPresent = false
             events.record(
-                "menu_probe=Edit>Paste diagnostic=menu_bar=missing policy=UIElement "
+                "menu_probe=Edit>Paste diagnostic=\(pasteProbe.diagnostic) policy=UIElement "
                     + "deferred_to=cgevent_paste result=pass"
             )
         } else {
