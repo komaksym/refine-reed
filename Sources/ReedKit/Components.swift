@@ -89,7 +89,8 @@ public struct ReedKeycap: View {
             .font(ReedTheme.Fonts.badge)
             .foregroundStyle(foreground)
             .padding(.horizontal, ReedTheme.Spacing.xs)
-            .frame(minWidth: ReedTheme.Size.iconColumn, height: ReedTheme.Size.iconColumn)
+            .frame(minWidth: ReedTheme.Size.iconColumn)
+            .frame(height: ReedTheme.Size.iconColumn)
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
                     .fill(fill)
