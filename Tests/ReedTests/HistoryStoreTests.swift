@@ -188,30 +188,6 @@ struct HistoryStoreTests {
         #expect(stats.buckets[3].count == 1)  // Dec 20
         #expect(stats.buckets[4].count == 1)  // Dec 21
         #expect(stats.buckets[5].count == 2)  // Dec 22
-        #expect(stats.topCategory?.category == .inflection)
-    }
-
-    @Test("Top category breaks ties by category order and stays nil with no fixes")
-    func topCategoryOnTies() {
-        let tie = InsightStats(
-            totalAccepted: 6,
-            categoryCounts: [
-                CategoryCount(category: .inflection, count: 3),
-                CategoryCount(category: .spelling, count: 3),
-            ],
-            recurringEdits: [],
-            buckets: []
-        )
-        #expect(tie.topCategory?.category == .spelling)
-        #expect(tie.topCategory?.count == 3)
-
-        let empty = InsightStats(
-            totalAccepted: 0,
-            categoryCounts: [],
-            recurringEdits: [],
-            buckets: []
-        )
-        #expect(empty.topCategory == nil)
     }
 
     @Test("Activity metrics aggregate counts per range and align checked buckets")

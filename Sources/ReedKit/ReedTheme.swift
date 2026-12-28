@@ -34,40 +34,8 @@ public enum ReedTheme {
         public static let wavy: CGFloat = 1.5
     }
 
-    public enum Spacing {
-        public static let xxs: CGFloat = 2
-        public static let xs: CGFloat = 4
-        public static let sm: CGFloat = 8
-        public static let md: CGFloat = 12
-        public static let lg: CGFloat = 16
-        public static let xl: CGFloat = 24
-        public static let rowGap: CGFloat = 12
-        public static let sectionGap: CGFloat = 16
-        public static let pageHorizontal: CGFloat = 16
-        public static let pageTop: CGFloat = 16
-        public static let pageBottom: CGFloat = 24
-        public static let sidebarGroupGap: CGFloat = 24
-        public static let line: CGFloat = 4
-    }
-
-    public enum Size {
-        public static let controlHeight: CGFloat = 32
-        public static let segmentHeight: CGFloat = 28
-        public static let badgeHeight: CGFloat = 24
-        public static let rowMinHeight: CGFloat = 44
-        public static let sidebarRowMinHeight: CGFloat = 40
-        public static let titlebarHeight: CGFloat = 52
-        public static let sidebarWidth: CGFloat = 220
-        public static let iconColumn: CGFloat = 20
-        public static let navPillWidth: CGFloat = 80
-        public static let searchFieldWidth: CGFloat = 220
-        public static let focusOutset: CGFloat = 4
-        public static let contentMaxWidth: CGFloat = 880
-        public static let proseMaxWidth: CGFloat = 560
-    }
-
     public enum Layout {
-        public static let iconColumn: CGFloat = Size.iconColumn
+        public static let iconColumn: CGFloat = 20
     }
 
     public static let accent = dynamic(light: hex(0x135E4E), dark: hex(0x72BEB5))

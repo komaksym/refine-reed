@@ -234,7 +234,6 @@ public final class SuggestionCardController {
         effect.state = .active
         effect.wantsLayer = true
         effect.layer?.cornerRadius = ReedTheme.Radius.panel
-        effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
         effect.layer?.borderWidth = ReedTheme.Stroke.ui
         effect.updateBorderColor()

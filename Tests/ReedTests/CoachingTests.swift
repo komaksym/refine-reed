@@ -96,7 +96,7 @@ struct CoachingTests {
         #expect(!report.summary.contains("przyjęto"))
         #expect(report.summary.contains("The most frequent category was Inflection (2)."))
         #expect(report.summary.contains("The same edit recurred 2 times"))
-        #expect(report.summary.contains("“Wczoraj poszłem do sklepu.” → “Wczoraj poszedłem do sklepu.”"))
+        #expect(report.summary.contains("„Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”"))
         #expect(report.tips.count == 2)
         #expect(report.tips[0].category == .inflection)
         #expect(report.tips[0].text.contains("Match case, gender, and number endings"))
@@ -301,7 +301,7 @@ struct CoachingTests {
         #expect(!report.summary.contains("Najczęstsza"))
         #expect(report.summary.contains("The most frequent category was Inflection (2)."))
         let recurringSummary =
-            "The same edit recurred 2 times: “Wczoraj poszłem do sklepu.” → “Wczoraj poszedłem do sklepu.”."
+            "The same edit recurred 2 times: „Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”."
         #expect(report.summary.contains(recurringSummary))
         #expect(report.tips.count == 2)
         #expect(report.tips[0].text.contains("Match case, gender, and number endings"))

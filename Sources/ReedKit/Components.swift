@@ -22,22 +22,14 @@ public struct ReedMark: View {
 }
 
 public struct ReedPanel<Content: View>: View {
-    public enum Padding {
-        case none
-        case standard
-    }
-
-    private let padding: Padding
     private let content: Content
 
-    public init(padding: Padding = .none, @ViewBuilder content: () -> Content) {
-        self.padding = padding
+    public init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
     public var body: some View {
         content
-            .padding(padding == .standard ? ReedTheme.Spacing.lg : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
@@ -45,82 +37,8 @@ public struct ReedPanel<Content: View>: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
-                    .strokeBorder(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
+                    .stroke(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
             )
-    }
-}
-
-public struct ReedDivider: View {
-    public enum Inset {
-        case row
-        case full
-    }
-
-    public let inset: Inset
-
-    public init(inset: Inset = .row) {
-        self.inset = inset
-    }
-
-    public var body: some View {
-        Rectangle()
-            .fill(ReedTheme.border)
-            .frame(height: ReedTheme.Stroke.ui)
-            .padding(.horizontal, inset == .row ? ReedTheme.Spacing.lg : 0)
-    }
-}
-
-public struct ReedKeycap: View {
-    public enum Style {
-        case subtle
-        case onPrimary
-    }
-
-    public let label: String
-    public let style: Style
-
-    public init(label: String, style: Style = .subtle) {
-        self.label = label
-        self.style = style
-    }
-
-    public var body: some View {
-        Text(label)
-            .font(ReedTheme.Fonts.badge)
-            .foregroundStyle(foreground)
-            .padding(.horizontal, ReedTheme.Spacing.xs)
-            .frame(minWidth: ReedTheme.Size.iconColumn)
-            .frame(height: ReedTheme.Size.iconColumn)
-            .background(
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
-                    .fill(fill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
-                    .strokeBorder(stroke, lineWidth: ReedTheme.Stroke.ui)
-            )
-            .accessibilityHidden(true)
-    }
-
-    private var foreground: Color {
-        switch style {
-        case .subtle: return ReedTheme.secondaryInk
-        case .onPrimary: return ReedTheme.accentContrast
-        }
-    }
-
-    private var fill: Color {
-        switch style {
-        case .subtle: return ReedTheme.panelSoft
-        case .onPrimary: return ReedTheme.accentContrast.opacity(0.14)
-        }
-    }
-
-    private var stroke: Color {
-        switch style {
-        case .subtle: return ReedTheme.border
-        case .onPrimary: return ReedTheme.accentContrast.opacity(0.32)
-        }
     }
 }
 
@@ -134,16 +52,16 @@ public struct ReedSectionHeader<Accessory: View>: View {
     }
 
     public var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ReedTheme.Spacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
                 .font(ReedTheme.Fonts.sectionHeader)
                 .foregroundStyle(ReedTheme.ink)
-            Spacer(minLength: ReedTheme.Spacing.sm)
+            Spacer(minLength: 8)
             accessory
                 .font(ReedTheme.Fonts.caption)
                 .foregroundStyle(ReedTheme.secondaryInk)
         }
-        .padding(.bottom, ReedTheme.Spacing.sm)
+        .padding(.bottom, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -226,14 +144,11 @@ struct ReedInputWell: ViewModifier {
                     )
             )
             .overlay(
-                RoundedRectangle(
-                    cornerRadius: ReedTheme.Radius.control + ReedTheme.Size.focusOutset,
-                    style: .circular
-                )
-                .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-                .padding(-ReedTheme.Size.focusOutset)
-                .allowsHitTesting(false)
-                .opacity(isFocused && isEnabled ? 1 : 0)
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.control + 4, style: .circular)
+                    .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+                    .padding(-4)
+                    .allowsHitTesting(false)
+                    .opacity(isFocused && isEnabled ? 1 : 0)
             )
     }
 }
@@ -267,8 +182,8 @@ struct ReedBadge<Content: View>: View {
             .font(ReedTheme.Fonts.badge)
             .foregroundStyle(foreground)
             .lineLimit(1)
-            .padding(.horizontal, ReedTheme.Spacing.sm)
-            .frame(height: ReedTheme.Size.badgeHeight)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
             .background(Capsule(style: .circular).fill(fill))
             .overlay(Capsule(style: .circular).stroke(stroke, lineWidth: ReedTheme.Stroke.ui))
     }
@@ -283,7 +198,7 @@ public struct CategoryBadge: View {
 
     public var body: some View {
         ReedBadge {
-            HStack(spacing: ReedTheme.Spacing.xs) {
+            HStack(spacing: 4) {
                 Image(systemName: category.symbolName)
                     .font(ReedTheme.Fonts.captionMedium)
                 Text(category.title)
@@ -327,7 +242,7 @@ private struct ReedButtonChrome: View {
             .foregroundStyle(foreground)
             .lineLimit(1)
             .padding(.horizontal, horizontalPadding)
-            .frame(width: fixedWidth, height: ReedTheme.Size.controlHeight)
+            .frame(width: fixedWidth, height: 32)
             .frame(maxWidth: expandsWidth ? CGFloat.infinity : nil)
             .background(shape.fill(fill))
             .overlay(shape.strokeBorder(stroke, lineWidth: ReedTheme.Stroke.ui))
@@ -347,14 +262,11 @@ private struct ReedButtonChrome: View {
                 .allowsHitTesting(false)
                 .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
         } else {
-            RoundedRectangle(
-                cornerRadius: ReedTheme.Radius.control + ReedTheme.Size.focusOutset,
-                style: .circular
-            )
-            .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-            .padding(-ReedTheme.Size.focusOutset)
-            .allowsHitTesting(false)
-            .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control + 4, style: .circular)
+                .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
+                .padding(-4)
+                .allowsHitTesting(false)
+                .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
         }
     }
 
@@ -442,16 +354,16 @@ private struct ReedButtonChrome: View {
         case .icon, .navigation:
             return 0
         case .primary, .secondary, .destructive:
-            return ReedTheme.Spacing.lg
+            return 16
         case .quiet, .toggleChip:
-            return ReedTheme.Spacing.md
+            return 12
         }
     }
 
     private var fixedWidth: CGFloat? {
         switch variant {
         case .icon:
-            return ReedTheme.Size.controlHeight
+            return 32
         default:
             return nil
         }
@@ -590,7 +502,6 @@ private struct ReedRowButtonChrome: View {
             .font(font)
             .foregroundStyle(rowForeground)
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: minHeight, alignment: .leading)
             .background(
@@ -625,27 +536,18 @@ private struct ReedRowButtonChrome: View {
     private var horizontalPadding: CGFloat {
         switch kind {
         case .sidebar:
-            return ReedTheme.Spacing.sm
+            return 8
         case .archive:
-            return ReedTheme.Spacing.lg
-        }
-    }
-
-    private var verticalPadding: CGFloat {
-        switch kind {
-        case .sidebar:
-            return 0
-        case .archive:
-            return ReedTheme.Spacing.md
+            return 16
         }
     }
 
     private var minHeight: CGFloat {
         switch kind {
         case .sidebar:
-            return ReedTheme.Size.sidebarRowMinHeight
+            return 40
         case .archive:
-            return ReedTheme.Size.rowMinHeight
+            return 44
         }
     }
 
@@ -677,23 +579,12 @@ private struct ReedRowButtonChrome: View {
         }
     }
 
-    @ViewBuilder private var focusRing: some View {
-        switch kind {
-        case .sidebar:
-            RoundedRectangle(
-                cornerRadius: ReedTheme.Radius.control + ReedTheme.Size.focusOutset,
-                style: .circular
-            )
+    private var focusRing: some View {
+        RoundedRectangle(cornerRadius: ReedTheme.Radius.control + 4, style: .circular)
             .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-            .padding(-ReedTheme.Size.focusOutset)
+            .padding(-4)
             .allowsHitTesting(false)
             .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
-        case .archive:
-            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .circular)
-                .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-                .allowsHitTesting(false)
-                .opacity(effectiveFocused && effectiveEnabled ? 1 : 0)
-        }
     }
 }
 
@@ -730,8 +621,7 @@ private struct ReedSegmentButtonChrome: View {
             .font(ReedTheme.Fonts.control)
             .foregroundStyle(foreground)
             .lineLimit(1)
-            .padding(.horizontal, ReedTheme.Spacing.sm)
-            .frame(height: ReedTheme.Size.segmentHeight)
+            .frame(width: 104, height: 28)
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
                     .fill(fill)
@@ -792,7 +682,7 @@ public struct ReedSegmentedControl: View {
     }
 
     public var body: some View {
-        HStack(spacing: ReedTheme.Spacing.xs) {
+        HStack(spacing: 4) {
             ForEach(Array(InsightRange.allCases.enumerated()), id: \.offset) { _, range in
                 Button {
                     selection = range
@@ -805,12 +695,12 @@ public struct ReedSegmentedControl: View {
                 .accessibilityAddTraits(selection == range ? [.isSelected] : [])
             }
         }
-        .padding(ReedTheme.Spacing.xxs)
+        .padding(2)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                 .fill(ReedTheme.segmentTrack)
         )
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Time range")
     }
@@ -839,7 +729,7 @@ public struct ReedSearchField: View {
     }
 
     public var body: some View {
-        HStack(spacing: ReedTheme.Spacing.sm) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(effectiveEnabled ? ReedTheme.secondaryInk : ReedTheme.tertiaryInk)
@@ -867,51 +757,15 @@ public struct ReedSearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(ReedTheme.Fonts.captionMedium)
                 }
-                .buttonStyle(ReedCompactClearButtonStyle())
+                .buttonStyle(ReedQuietIconButtonStyle())
                 .environment(\.reedForcedControlState, nil)
                 .accessibilityLabel("Clear search")
                 .accessibilityIdentifier("insights.clearSearchButton")
             }
         }
-        .padding(.leading, ReedTheme.Spacing.md)
-        .padding(.trailing, text.isEmpty ? ReedTheme.Spacing.md : ReedTheme.Spacing.xs)
-        .frame(width: ReedTheme.Size.searchFieldWidth, height: ReedTheme.Size.controlHeight)
+        .padding(.horizontal, 12)
+        .frame(width: 220, height: 32)
         .reedInputWell(isFocused: effectiveFocused, isEnabled: effectiveEnabled)
-    }
-}
-
-private struct ReedCompactClearButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        ReedCompactClearButtonChrome(configuration: configuration)
-    }
-}
-
-private struct ReedCompactClearButtonChrome: View {
-    let configuration: ButtonStyleConfiguration
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
-    @State private var isHovering = false
-
-    var body: some View {
-        configuration.label
-            .foregroundStyle(isHovering || configuration.isPressed ? ReedTheme.ink : ReedTheme.secondaryInk)
-            .frame(width: ReedTheme.Size.badgeHeight, height: ReedTheme.Size.badgeHeight)
-            .background(
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .circular)
-                    .fill(
-                        configuration.isPressed
-                            ? ReedTheme.controlPressed
-                            : isHovering ? ReedTheme.rowHover : Color.clear
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .circular)
-                    .strokeBorder(ReedTheme.accent, lineWidth: ReedTheme.Stroke.focus)
-                    .allowsHitTesting(false)
-                    .opacity(isFocused && isEnabled ? 1 : 0)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .circular))
-            .onHover { isHovering = $0 }
     }
 }
 
@@ -919,11 +773,11 @@ struct ReedCategoryHeader: View {
     let category: MistakeCategory
 
     var body: some View {
-        HStack(spacing: ReedTheme.Spacing.sm) {
+        HStack(spacing: 8) {
             Image(systemName: category.symbolName)
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(ReedTheme.accent)
-                .frame(width: ReedTheme.Size.iconColumn, height: ReedTheme.Spacing.lg, alignment: .center)
+                .frame(width: ReedTheme.Layout.iconColumn, height: 16, alignment: .center)
             Text(category.title)
                 .font(ReedTheme.Fonts.sectionHeader)
                 .foregroundStyle(ReedTheme.secondaryInk)
@@ -943,16 +797,16 @@ struct ReedLockFooter: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: ReedTheme.Spacing.sm) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: symbol)
                 .font(ReedTheme.Fonts.captionMedium)
-                .frame(width: ReedTheme.Size.iconColumn, height: ReedTheme.Spacing.lg, alignment: .center)
+                .frame(width: ReedTheme.Layout.iconColumn, height: 16, alignment: .center)
             Text(text)
                 .font(ReedTheme.Fonts.caption)
                 .foregroundStyle(ReedTheme.secondaryInk)
-                .lineSpacing(ReedTheme.Spacing.line)
+                .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: ReedTheme.Spacing.sm)
+            Spacer(minLength: 8)
             if let trailing {
                 Text(trailing)
                     .font(ReedTheme.Fonts.caption)
@@ -961,8 +815,8 @@ struct ReedLockFooter: View {
             }
         }
         .foregroundStyle(ReedTheme.secondaryInk)
-        .padding(.horizontal, ReedTheme.Spacing.lg)
-        .padding(.vertical, ReedTheme.Spacing.md)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }
 
@@ -988,11 +842,11 @@ public struct ReedEmptyState<Action: View>: View {
     }
 
     public var body: some View {
-        VStack(spacing: ReedTheme.Spacing.sectionGap) {
+        VStack(spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                     .fill(ReedTheme.accentWash)
-                    .frame(width: ReedTheme.Size.controlHeight, height: ReedTheme.Size.controlHeight)
+                    .frame(width: 32, height: 32)
                 Image(systemName: icon)
                     .font(ReedTheme.Fonts.iconTile)
                     .foregroundStyle(ReedTheme.accent)
@@ -1006,7 +860,7 @@ public struct ReedEmptyState<Action: View>: View {
                 .font(ReedTheme.Fonts.body)
                 .foregroundStyle(ReedTheme.secondaryInk)
                 .multilineTextAlignment(.center)
-                .lineSpacing(ReedTheme.Spacing.line)
+                .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 340)
             action
@@ -1066,8 +920,8 @@ struct ReedListMarker: View {
     var body: some View {
         Circle()
             .fill(ReedTheme.secondaryInk)
-            .frame(width: ReedTheme.Spacing.xs, height: ReedTheme.Spacing.xs)
-            .frame(width: ReedTheme.Size.iconColumn, alignment: .center)
-            .padding(.top, ReedTheme.Spacing.sm)
+            .frame(width: 4, height: 4)
+            .frame(width: ReedTheme.Layout.iconColumn, alignment: .center)
+            .padding(.top, 8)
     }
 }

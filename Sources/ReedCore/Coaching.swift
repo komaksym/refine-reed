@@ -293,7 +293,7 @@ enum CoachingReportCopy {
         }
         if let repeated = recurringEdits.first {
             text +=
-                " The same edit recurred \(repeated.count) times: “\(repeated.original)” → “\(repeated.suggestion)”."
+                " The same edit recurred \(repeated.count) times: „\(repeated.original)” → „\(repeated.suggestion)”."
         }
         return text
     }

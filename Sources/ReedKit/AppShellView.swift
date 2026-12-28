@@ -37,18 +37,40 @@ struct DetailTitlebar: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        HStack(spacing: ReedTheme.Spacing.md) {
+        HStack(spacing: 12) {
             TitlebarNavigationPill(model: model)
             Text(model.section.title)
                 .font(ReedTheme.Fonts.paneTitle)
                 .foregroundStyle(ReedTheme.ink)
                 .accessibilityIdentifier("titlebar.sectionTitle")
-            Spacer(minLength: ReedTheme.Spacing.sm)
+            Spacer(minLength: 8)
+            titlebarAction
         }
-        .padding(.horizontal, ReedTheme.Spacing.pageHorizontal)
-        .frame(height: ReedTheme.Size.titlebarHeight)
+        .padding(.horizontal, 16)
+        .frame(height: 52)
         .frame(maxWidth: .infinity)
         .background(ReedTheme.canvas)
+    }
+
+    @ViewBuilder
+    private var titlebarAction: some View {
+        switch model.section {
+        case .insights, .settings:
+            EmptyView()
+        case .coaching:
+            Button {
+                model.generateCoachingNow()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(ReedTheme.Fonts.bodyMedium)
+                    Text("Generate report")
+                }
+            }
+            .buttonStyle(ReedPrimaryButtonStyle())
+            .accessibilityLabel("Generate report")
+            .accessibilityIdentifier("titlebar.generateReportButton")
+        }
     }
 }
 
@@ -67,7 +89,7 @@ private struct TitlebarNavigationPill: View {
             }
             Rectangle()
                 .fill(ReedTheme.border)
-                .frame(width: ReedTheme.Stroke.ui, height: ReedTheme.Spacing.lg)
+                .frame(width: ReedTheme.Stroke.ui, height: 16)
             navigationButton(
                 symbol: "chevron.right",
                 label: "Forward",
@@ -77,14 +99,14 @@ private struct TitlebarNavigationPill: View {
                 model.goForward()
             }
         }
-        .frame(width: ReedTheme.Size.navPillWidth, height: ReedTheme.Size.controlHeight)
+        .frame(width: 80, height: 32)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
                 .fill(ReedTheme.panel)
         )
         .overlay(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
-                .strokeBorder(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
+                .stroke(ReedTheme.border, lineWidth: ReedTheme.Stroke.ui)
         )
     }
 
@@ -113,20 +135,20 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Spacer().frame(height: ReedTheme.Size.titlebarHeight)
+            Spacer().frame(height: 52)
 
-            VStack(alignment: .leading, spacing: ReedTheme.Spacing.sidebarGroupGap) {
+            VStack(alignment: .leading, spacing: 24) {
                 sidebarGroup("Workspace", sections: [.insights, .coaching])
                 sidebarGroup("Preferences", sections: [.settings])
             }
-            .padding(.horizontal, ReedTheme.Spacing.sm)
-            .padding(.top, ReedTheme.Spacing.sm)
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
 
-            Spacer(minLength: ReedTheme.Spacing.lg)
+            Spacer(minLength: 16)
 
             sidebarFooter
         }
-        .frame(width: ReedTheme.Size.sidebarWidth)
+        .frame(width: 220)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(ReedTheme.sidebar)
         .overlay(alignment: .trailing) {
@@ -137,12 +159,12 @@ struct SidebarView: View {
     }
 
     private func sidebarGroup(_ title: String, sections: [AppSection]) -> some View {
-        VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(ReedTheme.Fonts.sidebarSection)
                 .foregroundStyle(ReedTheme.secondaryInk)
-                .padding(.horizontal, ReedTheme.Spacing.sm)
-            VStack(spacing: ReedTheme.Spacing.xs) {
+                .padding(.horizontal, 8)
+            VStack(spacing: 4) {
                 ForEach(sections) { section in
                     SidebarButton(
                         section: section,
@@ -157,43 +179,21 @@ struct SidebarView: View {
 
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ReedDivider(inset: .full)
+            Rectangle()
+                .fill(ReedTheme.border)
+                .frame(height: ReedTheme.Stroke.ui)
 
-            if model.needsAttention {
-                Button {
-                    model.openSection(.settings)
-                } label: {
-                    HStack(spacing: ReedTheme.Spacing.sm) {
-                        StatusDot(color: ReedTheme.butter, size: ReedTheme.Spacing.sm)
-                        Text(model.statusText)
-                            .font(ReedTheme.Fonts.caption)
-                            .foregroundStyle(ReedTheme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(ReedTheme.Fonts.captionMedium)
-                            .foregroundStyle(ReedTheme.secondaryInk)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .buttonStyle(ReedRowButtonStyle(kind: .sidebar, selected: false))
-                .padding(.horizontal, ReedTheme.Spacing.sm)
-                .padding(.vertical, ReedTheme.Spacing.xs)
-                .accessibilityLabel("\(model.statusText). Open Settings")
-                .accessibilityIdentifier("sidebar.statusButton")
-            } else {
-                HStack(spacing: ReedTheme.Spacing.sm) {
-                    StatusDot(color: ReedTheme.accent, size: ReedTheme.Spacing.sm)
-                    Text("v1.0.0 · Local history")
-                        .font(ReedTheme.Fonts.caption)
-                        .foregroundStyle(ReedTheme.secondaryInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, ReedTheme.Spacing.lg)
-                .padding(.vertical, ReedTheme.Spacing.md)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                StatusDot(color: model.needsAttention ? ReedTheme.butter : ReedTheme.accent, size: 8)
+                Text("v1.0.0 · Local history")
+                    .font(ReedTheme.Fonts.caption)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -205,11 +205,11 @@ struct SidebarButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: ReedTheme.Spacing.sm) {
+            HStack(spacing: 8) {
                 Image(systemName: section.symbolName)
                     .font(ReedTheme.Fonts.iconTile)
                     .symbolVariant(.fill)
-                    .frame(width: ReedTheme.Size.iconColumn, alignment: .leading)
+                    .frame(width: 20, alignment: .leading)
                 Text(section.title)
                     .font(selected ? ReedTheme.Fonts.sidebarItemSelected : ReedTheme.Fonts.sidebarItem)
                 Spacer(minLength: 0)
