@@ -136,6 +136,16 @@ public struct InsightStats: Equatable, Sendable {
     public func count(for category: MistakeCategory) -> Int {
         categoryCounts.first { $0.category == category }?.count ?? 0
     }
+
+    /// Highest-count category, preferring `MistakeCategory.allCases` order on ties. Nil with no fixes.
+    public var topCategory: CategoryCount? {
+        categoryCounts.filter { $0.count > 0 }.max { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count < rhs.count }
+            let lhsIndex = MistakeCategory.allCases.firstIndex(of: lhs.category) ?? 0
+            let rhsIndex = MistakeCategory.allCases.firstIndex(of: rhs.category) ?? 0
+            return lhsIndex > rhsIndex
+        }
+    }
 }
 
 public enum InsightsCalculator {

@@ -52,7 +52,7 @@ public struct InsightsView: View {
                 kpiDivider
                 kpiCell(
                     title: "Top category",
-                    value: model.stats.categoryCounts.uniqueLeader?.category.title ?? "—"
+                    value: model.stats.topCategory?.category.title ?? "—"
                 )
             }
         }
@@ -209,7 +209,7 @@ public struct InsightsView: View {
         ReedSection(
             "Corrections by category",
             accessory: {
-                if let top = model.stats.categoryCounts.uniqueLeader {
+                if let top = model.stats.topCategory {
                     Text("Top: \(top.category.title)")
                         .lineLimit(1)
                 }
