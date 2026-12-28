@@ -24,9 +24,9 @@ struct MainMenuTests {
         menu?.items.first { $0.title == title }
     }
 
-    @Test("Regular app policy keeps Dock and Cmd-Tab presence; only probe mode is accessory")
+    @Test("Accessory app policy hides Dock and Cmd-Tab presence while keeping the main menu")
     func activationPolicy() {
-        #expect(ReedAppPresentation.activationPolicy(isProbe: false) == .regular)
+        #expect(ReedAppPresentation.activationPolicy(isProbe: false) == .accessory)
         #expect(ReedAppPresentation.activationPolicy(isProbe: true) == .accessory)
         #expect(ReedAppPresentation.installsMainMenu(isProbe: false))
         #expect(!ReedAppPresentation.installsMainMenu(isProbe: true))

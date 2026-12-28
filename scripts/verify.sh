@@ -106,8 +106,8 @@ cat "$ART/package.log" >> "$LOG"
 APP="$ROOT/dist/Refine Reed.app"
 require_file "$APP/Contents/MacOS/RefineReed"
 require_file "$APP/Contents/Info.plist"
-if [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist")" != "false" ]; then
-    say "LSUIElement is not false"
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist")" != "true" ]; then
+    say "LSUIElement is not true"
     exit 1
 fi
 if [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" != "14.0" ]; then
@@ -119,7 +119,7 @@ if ! /usr/bin/codesign --verify --deep --strict "$APP" > "$ART/codesign.log" 2>&
     say "codesign verification failed"
     exit 1
 fi
-record "package: Refine Reed.app built, LSUIElement=false, LSMinimumSystemVersion=14.0, codesign verification passed"
+record "package: Refine Reed.app built, LSUIElement=true, LSMinimumSystemVersion=14.0, codesign verification passed"
 
 if ! swift build -c release --product ReedSnapshots > "$ART/snapshots-build.log" 2>&1; then
     cat "$ART/snapshots-build.log" | tee -a "$LOG"
@@ -254,17 +254,17 @@ for ((attempt = 0; attempt < 50; attempt++)); do
         break
     fi
     LAUNCH_ACTIVATION="$(app_activation_type "$LAUNCH_PID")"
-    if [ "$LAUNCH_ACTIVATION" = "Foreground" ]; then
+    if [ "$LAUNCH_ACTIVATION" = "UIElement" ]; then
         break
     fi
     sleep 0.1
 done
-if [ "$LAUNCH_ACTIVATION" != "Foreground" ]; then
+if [ "$LAUNCH_ACTIVATION" != "UIElement" ]; then
     cat "$LAUNCH_STDOUT" "$LAUNCH_STDERR" >> "$LOG" 2>/dev/null || true
-    record "launch activation: FAILED (pid $LAUNCH_PID ApplicationType='${LAUNCH_ACTIVATION:-unknown}', expected Foreground regular Dock/Cmd-Tab app)"
+    record "launch activation: FAILED (pid $LAUNCH_PID ApplicationType='${LAUNCH_ACTIVATION:-unknown}', expected UIElement background accessory app)"
     exit 1
 fi
-record "launch activation: ApplicationType=Foreground (regular Dock and Cmd-Tab app)"
+record "launch activation: ApplicationType=UIElement (background accessory app, hidden from Dock and Cmd-Tab)"
 
 LAUNCH_WINDOW=""
 for ((attempt = 0; attempt < 50; attempt++)); do
@@ -314,11 +314,11 @@ if [ -z "$REOPEN_WINDOW" ] || [ "$REOPEN_ALIVE" != "true" ] || [ "$REOPEN_NEW_PI
 fi
 record "reopen window: same_pid=$LAUNCH_PID alive=true $REOPEN_WINDOW"
 REOPEN_ACTIVATION="$(app_activation_type "$LAUNCH_PID")"
-if [ "$REOPEN_ACTIVATION" != "Foreground" ]; then
-    record "reopen activation: FAILED (pid $LAUNCH_PID ApplicationType='${REOPEN_ACTIVATION:-unknown}', expected Foreground)"
+if [ "$REOPEN_ACTIVATION" != "UIElement" ]; then
+    record "reopen activation: FAILED (pid $LAUNCH_PID ApplicationType='${REOPEN_ACTIVATION:-unknown}', expected UIElement)"
     exit 1
 fi
-record "reopen activation: ApplicationType=Foreground"
+record "reopen activation: ApplicationType=UIElement"
 cleanup_launch
 trap - EXIT
 

@@ -26,7 +26,7 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
         case .inflection: return "Inflection"
         case .syntax: return "Syntax"
         case .style: return "Style"
-        case .loanword: return "English / Ukrainian"
+        case .loanword: return "Loanword"
         }
     }
 
@@ -44,7 +44,7 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
     public var tip: String {
         switch self {
         case .punctuation:
-            return "Check commas before „że”, „który” and inside subordinate clauses."
+            return "Check commas before “że”, “który” and inside subordinate clauses."
         case .spelling:
             return "Watch Polish diacritics and pairs like ó/u, rz/ż, and ch/h."
         case .inflection:

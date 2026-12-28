@@ -187,7 +187,7 @@ for ((attempt = 0; attempt < POLL_ATTEMPTS; attempt++)); do
         break
     fi
     ACTIVATION_TYPE="$(lsappinfo_field "$LAUNCH_PID" type)"
-    if [ "$ACTIVATION_TYPE" = "Foreground" ]; then
+    if [ "$ACTIVATION_TYPE" = "UIElement" ]; then
         break
     fi
     ACTIVATION_TYPE=""
@@ -195,9 +195,9 @@ for ((attempt = 0; attempt < POLL_ATTEMPTS; attempt++)); do
 done
 if [ -z "$ACTIVATION_TYPE" ]; then
     ACTUAL_TYPE="$(lsappinfo_field "$LAUNCH_PID" type || true)"
-    fail "pid $LAUNCH_PID did not register a regular activation policy (expected Foreground, got '${ACTUAL_TYPE:-unknown}')"
+    fail "pid $LAUNCH_PID did not register an accessory activation policy (expected UIElement, got '${ACTUAL_TYPE:-unknown}')"
 fi
-say "activation policy: regular (pid=$LAUNCH_PID lsappinfo type=\"$ACTIVATION_TYPE\")"
+say "activation policy: accessory (pid=$LAUNCH_PID lsappinfo type=\"$ACTIVATION_TYPE\")"
 
 WINDOW=""
 for ((attempt = 0; attempt < POLL_ATTEMPTS; attempt++)); do

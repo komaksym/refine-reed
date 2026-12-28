@@ -29,14 +29,14 @@ public struct SuggestionCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
+            HStack(alignment: .center, spacing: ReedTheme.Spacing.sm) {
                 Text(presentation.headerTitle)
                     .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
-                Spacer(minLength: 8)
+                Spacer(minLength: ReedTheme.Spacing.sm)
                 Button(action: onToggleWhy) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ReedTheme.Spacing.sm) {
                         Image(systemName: "sparkles")
                             .font(ReedTheme.Fonts.bodyMedium)
                         Text(presentation.whyButtonTitle)
@@ -52,11 +52,16 @@ public struct SuggestionCardView: View {
                 editToggles
             }
 
+            if !presentation.canApply {
+                Text("Select an edit to apply")
+                    .font(ReedTheme.Fonts.caption)
+                    .foregroundStyle(ReedTheme.secondaryInk)
+                    .accessibilityIdentifier("card.selectEditHint")
+            }
+
             if presentation.explanationVisible {
-                Rectangle()
-                    .fill(ReedTheme.border)
-                    .frame(height: ReedTheme.Stroke.ui)
-                VStack(alignment: .leading, spacing: 8) {
+                ReedDivider(inset: .full)
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
                     Text(presentation.explanationHeading)
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
@@ -64,28 +69,35 @@ public struct SuggestionCardView: View {
                 }
             }
 
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: ReedTheme.Spacing.sm) {
                 Button(action: onDismiss) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ReedTheme.Spacing.sm) {
                         Image(systemName: "trash")
                             .font(ReedTheme.Fonts.bodyMedium)
-                        Text("\(presentation.dismissTitle) (\(presentation.dismissHint))")
+                        Text(presentation.dismissTitle)
+                        ReedKeycap(label: presentation.dismissHint)
                     }
                 }
                 .buttonStyle(ReedQuietButtonStyle())
                 .accessibilityLabel("Dismiss suggestion")
 
-                Spacer(minLength: 8)
+                Spacer(minLength: ReedTheme.Spacing.sm)
 
                 Button(action: onApply) {
-                    Text("\(presentation.applyTitle) (\(presentation.applyHint))")
+                    HStack(spacing: ReedTheme.Spacing.sm) {
+                        Text(presentation.applyTitle)
+                        ReedKeycap(
+                            label: presentation.applyHint,
+                            style: presentation.canApply ? .onPrimary : .subtle
+                        )
+                    }
                 }
                 .buttonStyle(ReedPrimaryButtonStyle())
                 .disabled(!presentation.canApply)
                 .accessibilityLabel("Apply suggestion")
             }
         }
-        .padding(16)
+        .padding(ReedTheme.Spacing.lg)
         .frame(width: cardWidth, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
@@ -107,13 +119,13 @@ public struct SuggestionCardView: View {
     }
 
     private var editToggles: some View {
-        EditChipFlowLayout(spacing: 8) {
+        EditChipFlowLayout(spacing: ReedTheme.Spacing.sm) {
             ForEach(presentation.edits) { edit in
                 let enabled = presentation.enabledEditIDs.contains(edit.id)
                 Button {
                     onToggleEdit(edit.id)
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ReedTheme.Spacing.sm) {
                         Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
                             .font(ReedTheme.Fonts.bodyMedium)
                             .foregroundStyle(enabled ? ReedTheme.accent : ReedTheme.tertiaryInk)
@@ -138,7 +150,7 @@ public struct SuggestionCardView: View {
 }
 
 private struct EditChipFlowLayout: Layout {
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = ReedTheme.Spacing.sm
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let limit = proposal.width ?? .infinity
@@ -183,14 +195,14 @@ struct ExplanationBullets: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
             ForEach(Array(SuggestionCardBuilder.bullets(from: text).enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: ReedTheme.Spacing.sm) {
                     ReedListMarker()
                     Text(line)
                         .font(ReedTheme.Fonts.body)
                         .foregroundStyle(ReedTheme.ink)
-                        .lineSpacing(4)
+                        .lineSpacing(ReedTheme.Spacing.line)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -223,8 +235,8 @@ public struct SuggestionErrorCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
+            HStack(spacing: ReedTheme.Spacing.sm) {
                 Image(systemName: isMissingKey ? "key.horizontal" : "exclamationmark.triangle.fill")
                     .font(ReedTheme.Fonts.bodyMedium)
                     .foregroundStyle(ReedTheme.removed)
@@ -235,17 +247,19 @@ public struct SuggestionErrorCardView: View {
             Text(message)
                 .font(ReedTheme.Fonts.body)
                 .foregroundStyle(ReedTheme.ink)
-                .lineSpacing(4)
+                .lineSpacing(ReedTheme.Spacing.line)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: ReedTheme.Spacing.sm) {
                 Button(action: onDismiss) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ReedTheme.Spacing.sm) {
                         Image(systemName: "trash")
                             .font(ReedTheme.Fonts.bodyMedium)
-                        Text("Dismiss (Esc)")
+                        Text("Dismiss")
+                        ReedKeycap(label: "Esc")
                     }
                 }
                 .buttonStyle(ReedQuietButtonStyle())
+                .accessibilityLabel("Dismiss suggestion")
                 Spacer()
                 if isMissingKey {
                     Button("Open Settings", action: onOpenSettings)
@@ -256,7 +270,7 @@ public struct SuggestionErrorCardView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(ReedTheme.Spacing.lg)
         .frame(width: cardWidth, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)

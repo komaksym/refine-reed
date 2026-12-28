@@ -66,7 +66,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>RefineReed</string>
 <key>CFBundleIdentifier</key><string>local.refine-reed.test</string>
-<key>LSUIElement</key><false/>
+<key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 PLIST
@@ -164,7 +164,7 @@ done
             )
             write_executable(root / "bin" / "lsappinfo", """#!/bin/bash
 [[ "$1" == info && "$2" == -app ]] || exit 1
-echo 'type="Foreground"'
+echo 'type="UIElement"'
 """)
             env = os.environ.copy()
             env.update(
@@ -218,10 +218,10 @@ echo 'type="Foreground"'
         self.assertIn("card-dark.png=1600x1470", summary)
         self.assertIn("card-long.png=1600x1470", summary)
         self.assertIn("launch window: pid=", summary)
-        self.assertIn("launch activation: ApplicationType=Foreground", summary)
+        self.assertIn("launch activation: ApplicationType=UIElement", summary)
         self.assertIn("width=800 height=735", summary)
         self.assertIn("reopen window: same_pid=", summary)
-        self.assertIn("reopen activation: ApplicationType=Foreground", summary)
+        self.assertIn("reopen activation: ApplicationType=UIElement", summary)
         self.assertIn("hosted packaged paste: NOT RUN", summary)
         self.assertIn("Temporary verification probe", log)
 

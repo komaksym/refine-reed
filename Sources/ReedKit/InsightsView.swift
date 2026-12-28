@@ -11,7 +11,7 @@ public struct InsightsView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.sectionGap) {
                 if let error = model.insightsError {
                     errorBanner(error)
                 }
@@ -20,10 +20,11 @@ public struct InsightsView: View {
                 recurringSection
                 historySection
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ReedTheme.Spacing.pageHorizontal)
+            .padding(.top, ReedTheme.Spacing.pageTop)
+            .padding(.bottom, ReedTheme.Spacing.pageBottom)
+            .frame(maxWidth: ReedTheme.Size.contentMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(ReedTheme.canvas)
         .onAppear { model.refreshInsights() }
@@ -31,27 +32,77 @@ public struct InsightsView: View {
 
     private var statsSection: some View {
         ReedSection("Overview") {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.sectionGap) {
                 timeRangePanel
+                kpiStrip
                 activityPanel
                 summaryPanel
             }
         }
     }
 
+    private var kpiStrip: some View {
+        ReedPanel {
+            HStack(spacing: 0) {
+                kpiCell(title: "Fixes applied", value: "\(model.stats.totalAccepted)")
+                kpiDivider
+                kpiCell(title: "Sentences checked", value: "\(model.stats.sentencesChecked)")
+                kpiDivider
+                kpiCell(title: "Acceptance rate", value: acceptanceRateLabel)
+                kpiDivider
+                kpiCell(
+                    title: "Top category",
+                    value: model.stats.categoryCounts.uniqueLeader?.category.title ?? "—"
+                )
+            }
+        }
+    }
+
+    private func kpiCell(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
+            Text(title)
+                .font(ReedTheme.Fonts.caption)
+                .foregroundStyle(ReedTheme.secondaryInk)
+                .lineLimit(1)
+            Text(value)
+                .font(ReedTheme.Fonts.paneTitle)
+                .foregroundStyle(ReedTheme.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, ReedTheme.Spacing.md)
+        .padding(.vertical, ReedTheme.Spacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value)")
+    }
+
+    private var kpiDivider: some View {
+        Rectangle()
+            .fill(ReedTheme.border)
+            .frame(width: ReedTheme.Stroke.ui)
+            .padding(.vertical, ReedTheme.Spacing.md)
+    }
+
+    private var acceptanceRateLabel: String {
+        let decided = model.stats.totalAccepted + model.stats.suggestionsDismissed
+        guard decided > 0 else { return "—" }
+        let percent = Int((Double(model.stats.totalAccepted) * 100.0 / Double(decided)).rounded())
+        return "\(percent)%"
+    }
+
     private func errorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: ReedTheme.Spacing.rowGap) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(ReedTheme.removed)
             Text(message)
                 .font(ReedTheme.Fonts.body)
                 .foregroundStyle(ReedTheme.ink)
-                .lineSpacing(4)
+                .lineSpacing(ReedTheme.Spacing.line)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(ReedTheme.Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
@@ -59,14 +110,14 @@ public struct InsightsView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
-                .stroke(ReedTheme.removed.opacity(0.35), lineWidth: ReedTheme.Stroke.ui)
+                .strokeBorder(ReedTheme.removed.opacity(0.35), lineWidth: ReedTheme.Stroke.ui)
         )
     }
 
     private var timeRangePanel: some View {
-        ReedPanel {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+        ReedPanel(padding: .standard) {
+            HStack(alignment: .center, spacing: ReedTheme.Spacing.lg) {
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
                     Text("Time Range")
                         .font(ReedTheme.Fonts.rowTitle)
                         .foregroundStyle(ReedTheme.ink)
@@ -77,7 +128,7 @@ public struct InsightsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("insights.periodLabel")
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: ReedTheme.Spacing.sm)
                 ReedSegmentedControl(
                     selection: Binding(
                         get: { model.insightRange },
@@ -85,14 +136,13 @@ public struct InsightsView: View {
                     )
                 )
             }
-            .padding(16)
         }
     }
 
     private var activityPanel: some View {
-        ReedPanel {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 16) {
+        ReedPanel(padding: .standard) {
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.lg) {
+                HStack(spacing: ReedTheme.Spacing.lg) {
                     chartLegendItem(color: ReedTheme.chartBar, title: "Sentences checked", isLine: false)
                     chartLegendItem(color: ReedTheme.chartLine, title: "Corrections applied", isLine: true)
                     Spacer(minLength: 0)
@@ -109,20 +159,19 @@ public struct InsightsView: View {
                     )
                 }
             }
-            .padding(16)
         }
     }
 
     private func chartLegendItem(color: Color, title: String, isLine: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ReedTheme.Spacing.sm) {
             if isLine {
                 Capsule()
                     .fill(color)
-                    .frame(width: 16, height: 4)
+                    .frame(width: ReedTheme.Spacing.lg, height: ReedTheme.Spacing.xs)
             } else {
                 Capsule()
                     .fill(color)
-                    .frame(width: 8, height: 8)
+                    .frame(width: ReedTheme.Spacing.sm, height: ReedTheme.Spacing.sm)
             }
             Text(title)
                 .font(ReedTheme.Fonts.caption)
@@ -144,13 +193,13 @@ public struct InsightsView: View {
         ReedPanel {
             VStack(spacing: 0) {
                 InsightSummaryRow(title: "Corrections applied", value: model.stats.totalAccepted)
-                hairlineDivider
+                ReedDivider()
                 InsightSummaryRow(title: "Sentences checked", value: model.stats.sentencesChecked)
-                hairlineDivider
+                ReedDivider()
                 InsightSummaryRow(title: "Words checked", value: model.stats.wordsChecked)
-                hairlineDivider
+                ReedDivider()
                 InsightSummaryRow(title: "Suggestions dismissed", value: model.stats.suggestionsDismissed)
-                hairlineDivider
+                ReedDivider()
                 InsightSummaryRow(title: "Recurring edits", value: model.stats.recurringEdits.count)
             }
         }
@@ -161,7 +210,7 @@ public struct InsightsView: View {
             "Corrections by category",
             accessory: {
                 if let top = model.stats.categoryCounts.uniqueLeader {
-                    Text("Most frequent: \(top.category.title)")
+                    Text("Top: \(top.category.title)")
                         .lineLimit(1)
                 }
             },
@@ -174,9 +223,9 @@ public struct InsightsView: View {
                                 count: model.stats.count(for: category),
                                 total: model.stats.totalAccepted
                             )
-                            .padding(.horizontal, 16)
-                            if index < MistakeCategory.allCases.count - 1 {
-                                hairlineDivider
+                            .padding(.horizontal, ReedTheme.Spacing.lg)
+                            if index < model.stats.displayCategories.count - 1 {
+                                ReedDivider()
                             }
                         }
                     }
@@ -203,9 +252,9 @@ public struct InsightsView: View {
                         Text("No edit repeated in this range yet. Patterns you fix more than once appear here.")
                             .font(ReedTheme.Fonts.body)
                             .foregroundStyle(ReedTheme.secondaryInk)
-                            .lineSpacing(4)
+                            .lineSpacing(ReedTheme.Spacing.line)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(16)
+                            .padding(ReedTheme.Spacing.lg)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         VStack(spacing: 0) {
@@ -214,12 +263,12 @@ public struct InsightsView: View {
                                 id: \.element.id
                             ) { index, item in
                                 if index > 0 {
-                                    hairlineDivider
+                                    ReedDivider()
                                 }
                                 RecurringEditRow(item: item)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 12)
-                                    .frame(minHeight: 44, alignment: .leading)
+                                    .padding(.horizontal, ReedTheme.Spacing.lg)
+                                    .padding(.vertical, ReedTheme.Spacing.md)
+                                    .frame(minHeight: ReedTheme.Size.rowMinHeight, alignment: .leading)
                             }
                         }
                     }
@@ -238,7 +287,7 @@ public struct InsightsView: View {
             },
             content: {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ReedTheme.Spacing.sm) {
                         ReedSearchField(
                             text: Binding(
                                 get: { model.searchText },
@@ -247,7 +296,7 @@ public struct InsightsView: View {
                         )
                         Spacer(minLength: 0)
                     }
-                    .padding(.bottom, 8)
+                    .padding(.bottom, ReedTheme.Spacing.sm)
                     ReedPanel {
                         if model.corrections.isEmpty {
                             emptyHistory
@@ -255,14 +304,14 @@ public struct InsightsView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(model.corrections.enumerated()), id: \.element.id) { index, correction in
                                     if index > 0 {
-                                        hairlineDivider
+                                        ReedDivider()
                                     }
                                     HistoryRow(correction: correction, calendar: model.calendarForDisplay)
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 12)
-                                        .frame(minHeight: 44, alignment: .leading)
+                                        .padding(.horizontal, ReedTheme.Spacing.lg)
+                                        .padding(.vertical, ReedTheme.Spacing.md)
+                                        .frame(minHeight: ReedTheme.Size.rowMinHeight, alignment: .leading)
                                 }
-                                hairlineDivider
+                                ReedDivider()
                                 ReedLockFooter(
                                     text:
                                         "Stored locally in SQLite. Search matches Polish letters without diacritics."
@@ -283,14 +332,14 @@ public struct InsightsView: View {
         let searchEmpty = trimmedSearch.isEmpty
         return ReedEmptyState(
             icon: searchEmpty ? "text.badge.plus" : "magnifyingglass",
-            title: searchEmpty ? "No accepted corrections yet" : "Nothing matches „\(model.searchText)”",
+            title: searchEmpty ? "No accepted corrections yet" : "Nothing matches “\(model.searchText)”",
             message:
                 searchEmpty
                 ? "Write in Polish in any app. Accepted suggestions collect here, searchable by phrase."
                 : "Try a shorter phrase or a different time range.",
             titleIdentifier: "insights.emptyHistoryTitle"
         )
-        .padding(16)
+        .padding(ReedTheme.Spacing.lg)
     }
 
     private var historyCountLabel: String {
@@ -299,14 +348,7 @@ public struct InsightsView: View {
         if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "\(count) \(noun)"
         }
-        return "\(count) \(noun) for „\(model.searchText)”"
-    }
-
-    private var hairlineDivider: some View {
-        Rectangle()
-            .fill(ReedTheme.border)
-            .frame(height: ReedTheme.Stroke.ui)
-            .padding(.horizontal, 16)
+        return "\(count) \(noun) for “\(model.searchText)”"
     }
 }
 
@@ -315,17 +357,17 @@ private struct InsightSummaryRow: View {
     let value: Int
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: ReedTheme.Spacing.rowGap) {
             Text(title)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(ReedTheme.ink)
-            Spacer(minLength: 8)
+            Spacer(minLength: ReedTheme.Spacing.sm)
             Text("\(value)")
                 .font(ReedTheme.Fonts.metric)
                 .foregroundStyle(ReedTheme.ink)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
+        .padding(.horizontal, ReedTheme.Spacing.lg)
+        .frame(height: ReedTheme.Size.rowMinHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(value)")
     }
@@ -337,15 +379,15 @@ struct CategoryStatRow: View {
     let total: Int
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ReedTheme.Spacing.sm) {
             Image(systemName: category.symbolName)
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(count > 0 ? ReedTheme.accent : ReedTheme.tertiaryInk)
-                .frame(width: ReedTheme.Layout.iconColumn, height: 16, alignment: .center)
+                .frame(width: ReedTheme.Size.iconColumn, height: ReedTheme.Spacing.lg, alignment: .center)
             Text(category.title)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.secondaryInk)
-            Spacer(minLength: 8)
+            Spacer(minLength: ReedTheme.Spacing.sm)
             if total > 0 {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
@@ -354,19 +396,22 @@ struct CategoryStatRow: View {
                             Capsule()
                                 .fill(ReedTheme.chartBar)
                                 .frame(
-                                    width: max(8, proxy.size.width * CGFloat(count) / CGFloat(max(1, total)))
+                                    width: max(
+                                        ReedTheme.Spacing.sm,
+                                        proxy.size.width * CGFloat(count) / CGFloat(max(1, total))
+                                    )
                                 )
                         }
                     }
                 }
-                .frame(width: 112, height: 8)
+                .frame(width: 112, height: ReedTheme.Spacing.sm)
             }
             Text("\(count)")
                 .font(ReedTheme.Fonts.metric)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.tertiaryInk)
-                .frame(width: 44, alignment: .trailing)
+                .frame(width: ReedTheme.Size.rowMinHeight, alignment: .trailing)
         }
-        .frame(height: 44)
+        .frame(height: ReedTheme.Size.rowMinHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(category.title): \(count)")
     }
@@ -377,11 +422,11 @@ struct RecurringEditRow: View {
     var showsCount: Bool = true
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: ReedTheme.Spacing.rowGap) {
             ReedDiffText(
                 segments: TextDiff.segments(original: item.original, suggestion: item.suggestion)
             )
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: ReedTheme.Spacing.sm) {
                 if showsCount {
                     ReedBadge {
                         Text("×\(item.count)")
@@ -406,8 +451,8 @@ struct HistoryRow: View {
     }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
+            HStack(spacing: ReedTheme.Spacing.sm) {
                 CategoryBadge(category: correction.category)
                 Spacer()
                 Text(formattedDate)
@@ -421,7 +466,7 @@ struct HistoryRow: View {
                 Text(correction.explanation)
                     .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(ReedTheme.secondaryInk)
-                    .lineSpacing(4)
+                    .lineSpacing(ReedTheme.Spacing.line)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

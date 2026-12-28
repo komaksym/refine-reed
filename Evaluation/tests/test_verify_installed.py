@@ -156,7 +156,7 @@ fi
 printf '"Refine Reed" ASN:0x0-0x1234:\\n'
 printf '    bundleID="com.refinereed.app"\\n'
 printf '    pid = %s token=[sess=1 pid=%s] type="%s" flavor=3 Version="1.0"\\n' \\
-    "$last" "$last" "${FAKE_ACTIVATION_TYPE:-Foreground}"
+    "$last" "$last" "${FAKE_ACTIVATION_TYPE:-UIElement}"
 """,
             )
 
@@ -302,7 +302,7 @@ touch "$FAKE_STATE/closed"
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("verify-installed: PASS", result.stdout)
-        self.assertIn("activation policy: regular", result.stdout)
+        self.assertIn("activation policy: accessory", result.stdout)
         self.assertIn("visible window: pid=", result.stdout)
         self.assertIn("window closed: pid=", result.stdout)
         self.assertIn("reopen: same_pid=", result.stdout)
@@ -359,13 +359,13 @@ touch "$FAKE_STATE/closed"
         self.assertEqual(data["open_log"], "")
         self.assertEqual(data["osascript_log"], "")
 
-    def test_non_regular_activation_policy_fails(self):
-        data = self.run_verify_installed({"FAKE_ACTIVATION_TYPE": "UIElement"})
+    def test_non_accessory_activation_policy_fails(self):
+        data = self.run_verify_installed({"FAKE_ACTIVATION_TYPE": "Foreground"})
         result = data["result"]
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("regular activation policy", result.stdout + result.stderr)
-        self.assertIn("UIElement", result.stdout + result.stderr)
+        self.assertIn("accessory activation policy", result.stdout + result.stderr)
+        self.assertIn("Foreground", result.stdout + result.stderr)
         self.assertIn("MODE=launch", data["open_log"])
         self.assertNotIn("MODE=reopen", data["open_log"])
         self.assertEqual(data["osascript_log"], "")

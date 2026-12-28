@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 public enum ReedAppPresentation {
     public static func activationPolicy(isProbe: Bool) -> NSApplication.ActivationPolicy {
-        isProbe ? .accessory : .regular
+        .accessory
     }
 
     public static func installsMainMenu(isProbe: Bool) -> Bool {
