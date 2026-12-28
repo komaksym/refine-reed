@@ -647,6 +647,122 @@ private func waitForSection(in app: AXUIElement, expected: String, timeout: Time
     } != nil
 }
 
+private func isRecoveryHintVisible(in app: AXUIElement) -> Bool {
+    let needle = "tccutil reset Accessibility com.refinereed.app"
+    if let hint = textByID(in: app, identifier: "settings.recoveryHint"),
+        hint.contains("−"),
+        hint.contains(needle)
+    {
+        return true
+    }
+    // SwiftUI may wrap the disclosure content so the identifier sits on a
+    // container without a string value, or merge the text into a group label.
+    // The visible recovery copy anywhere in the tree still proves it expanded.
+    for window in axWindows(app) {
+        var visible = false
+        walkAX(window) { element, _ in
+            guard !visible else { return }
+            if axTextCandidates(element).contains(where: {
+                $0.contains("−") && $0.contains(needle)
+            }) {
+                visible = true
+            }
+        }
+        if visible { return true }
+    }
+    return false
+}
+
+private func troubleshootingPressTargets(in app: AXUIElement) -> [AXUIElement] {
+    var targets: [AXUIElement] = []
+    func appendUnique(_ element: AXUIElement) {
+        guard !targets.contains(where: { CFEqual($0, element) }) else { return }
+        targets.append(element)
+    }
+    func appendPressableDescendants(_ element: AXUIElement, _ depth: Int) {
+        guard depth < 4 else { return }
+        for child in axChildren(element) {
+            let role = axString(child, "AXRole") ?? ""
+            let label = axLabel(child)
+            let isPressable =
+                role == "AXDisclosureTriangle" || role == "AXButton" || role == "AXCheckBox"
+            // Only press the disclosure control itself, never unrelated buttons
+            // inside a wrapping SwiftUI container.
+            if isPressable && (role == "AXDisclosureTriangle" || label.contains("Troubleshooting")) {
+                appendUnique(child)
+            }
+            appendPressableDescendants(child, depth + 1)
+        }
+    }
+    var labeledRows: [AXUIElement] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            let identifier = axIdentifier(element)
+            let label = axLabel(element)
+            let isPressable =
+                role == "AXDisclosureTriangle" || role == "AXButton" || role == "AXCheckBox"
+            if identifier == "settings.troubleshootingDisclosure" {
+                if isPressable { appendUnique(element) }
+                appendPressableDescendants(element, 0)
+                labeledRows.append(element)
+            } else if isPressable && (label.contains("Troubleshooting") || role == "AXDisclosureTriangle") {
+                appendUnique(element)
+            } else if label == "Troubleshooting" {
+                labeledRows.append(element)
+            }
+        }
+    }
+    for row in labeledRows {
+        appendUnique(row)
+        appendPressableDescendants(row, 0)
+    }
+    return targets
+}
+
+private func expandTroubleshooting(in app: AXUIElement, window: AXUIElement) -> Bool {
+    guard !isRecoveryHintVisible(in: app) else { return true }
+    let targets = troubleshootingPressTargets(in: app)
+    for target in targets {
+        if isRecoveryHintVisible(in: app) { return true }
+        _ = AXUIElementPerformAction(target, "AXPress" as CFString)
+        if waitFor(timeout: 1.2, { isRecoveryHintVisible(in: app) }) { return true }
+    }
+    // AXPress on a SwiftUI disclosure wrapper can be a no-op. A real click on
+    // the triangle or label is the same interaction a user performs.
+    for target in targets {
+        if isRecoveryHintVisible(in: app) { return true }
+        guard fieldCenter(target) != nil else { continue }
+        _ = setAXBool(app, "AXFrontmost", true)
+        _ = AXUIElementPerformAction(window, "AXRaise" as CFString)
+        _ = scrollElementIntoView(app, window: window, element: target)
+        guard let center = fieldCenter(target) else { continue }
+        postMouseMove(at: center)
+        usleep(60_000)
+        postMouseClick(at: center)
+        if waitFor(timeout: 1.2, { isRecoveryHintVisible(in: app) }) { return true }
+    }
+    return isRecoveryHintVisible(in: app)
+}
+
+private func troubleshootingDiagnostics(in app: AXUIElement) -> String {
+    var items: [String] = []
+    for window in axWindows(app) {
+        walkAX(window) { element, role in
+            let identifier = axIdentifier(element)
+            let label = axLabel(element)
+            let value = axString(element, "AXValue") ?? ""
+            let haystack = "\(identifier) \(label) \(value)".lowercased()
+            let matches =
+                haystack.contains("troubleshoot") || haystack.contains("recovery")
+                || haystack.contains("tccutil") || role == "AXDisclosureTriangle"
+            guard matches else { return }
+            let trimmedValue = String(value.prefix(40))
+            items.append("\(role)[id=\(identifier),label=\(label),value=\(trimmedValue)]")
+        }
+    }
+    return items.prefix(20).joined(separator: "; ")
+}
+
 private func findButton(
     in app: AXUIElement,
     identifier: String,
@@ -1263,12 +1379,14 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
         guard textByID(in: axApp, identifier: "settings.accessibilityTitle") == "Accessibility access needed" else {
             throw VerificationFailure(message: "initial Accessibility panel did not show the untrusted state")
         }
-        guard
-            let recoveryHint = textByID(in: axApp, identifier: "settings.recoveryHint"),
-            recoveryHint.contains("−"),
-            recoveryHint.contains("tccutil reset Accessibility com.refinereed.app")
-        else {
-            throw VerificationFailure(message: "Accessibility recovery hint did not include the − and tccutil recovery")
+        if !isRecoveryHintVisible(in: axApp) {
+            _ = expandTroubleshooting(in: axApp, window: mainWindow)
+        }
+        guard isRecoveryHintVisible(in: axApp) else {
+            throw VerificationFailure(
+                message: "Accessibility recovery hint did not include the − and tccutil recovery; "
+                    + "disclosure=[\(troubleshootingDiagnostics(in: axApp))]"
+            )
         }
         guard textByID(in: axApp, identifier: "settings.accessibilityFeedback") == nil else {
             throw VerificationFailure(message: "Accessibility feedback was already visible before clicking Re-check")
@@ -1815,24 +1933,21 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                     + "feedback=\"\(initialFeedback)\" result=pass"
             )
         } else {
-            guard
-                let emptyGenerate = findButton(in: axApp, identifier: "coaching.generateReportEmptyButton"),
-                axBool(emptyGenerate, "AXEnabled") == true
-            else {
-                throw VerificationFailure(message: "Coaching empty-state Generate report now button was missing or disabled")
+            guard findButton(in: axApp, identifier: "coaching.generateReportEmptyButton") == nil else {
+                throw VerificationFailure(message: "Duplicate empty-state Generate report button should be removed")
             }
             events.record(
                 "button=sidebar.coaching label=\"\(coachingLabel)\" section=\"Insights\" -> \"Coaching\" "
                     + "initialState=empty reports=0 result=pass"
             )
-            let emptyGenerateLabel = try clickButton(
+            let firstGenerateLabel = try clickButton(
                 in: axApp,
                 window: mainWindow,
-                identifier: "coaching.generateReportEmptyButton",
-                fallbackLabel: "Generate report now"
+                identifier: "titlebar.generateReportButton",
+                fallbackLabel: "Generate report"
             )
             guard waitForArchiveRows(in: axApp, count: 1) != nil else {
-                throw VerificationFailure(message: "Generate report now did not create the first coaching report")
+                throw VerificationFailure(message: "Generate report did not create the first coaching report")
             }
             guard waitForVisibleText(in: axApp, containing: "Your last 7 days") else {
                 throw VerificationFailure(message: "Coaching report overview did not appear after generating a report")
@@ -1845,15 +1960,12 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
                     where: { $0.contains("Report generated from your last 7 days.") }
                 )
             else {
-                throw VerificationFailure(message: "Generate report now did not show confirmation feedback")
-            }
-            guard findButton(in: axApp, identifier: "coaching.generateReportEmptyButton") == nil else {
-                throw VerificationFailure(message: "Coaching empty-state button remained after generating a report")
+                throw VerificationFailure(message: "Generate report did not show confirmation feedback")
             }
             reportCountBeforeGenerate = 1
             reportsGeneratedByClicks += 1
             events.record(
-                "button=coaching.generateReportEmpty label=\"\(emptyGenerateLabel)\" reports=0->1 "
+                "button=coaching.scheduleGenerate label=\"\(firstGenerateLabel)\" reports=0->1 "
                     + "archiveCount=\"1 report\" feedback=\"\(firstFeedback)\" result=pass"
             )
         }

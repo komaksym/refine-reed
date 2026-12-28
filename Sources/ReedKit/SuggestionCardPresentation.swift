@@ -34,9 +34,9 @@ public enum SuggestionCardBuilder {
         let preview = TextDiff.apply(edits: enabled, to: suggestion.original)
         let segments = TextDiff.segments(original: suggestion.original, edits: enabled)
         return SuggestionCardPresentation(
-            headerTitle: "\(suggestion.category.shortTitle) – Polish",
+            headerTitle: suggestion.category.shortTitle,
             whyButtonTitle: "Why",
-            explanationHeading: "Explanation – Polish",
+            explanationHeading: "Explanation",
             explanation: suggestion.explanation,
             applyTitle: "Apply",
             applyHint: "Tab",

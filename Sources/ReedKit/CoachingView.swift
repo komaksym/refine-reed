@@ -11,11 +11,10 @@ public struct CoachingView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.sectionGap) {
                 ReedSection("Schedule") {
-                    ReedPanel {
+                    ReedPanel(padding: .standard) {
                         scheduleStrip
-                            .padding(16)
                     }
                 }
                 if let report = model.selectedReport {
@@ -25,37 +24,52 @@ public struct CoachingView: View {
                     emptySection
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ReedTheme.Spacing.pageHorizontal)
+            .padding(.top, ReedTheme.Spacing.pageTop)
+            .padding(.bottom, ReedTheme.Spacing.pageBottom)
+            .frame(maxWidth: ReedTheme.Size.contentMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(ReedTheme.canvas)
         .onAppear { model.refreshCoaching() }
     }
 
     private var scheduleStrip: some View {
-        HStack(alignment: .center, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
-                    .fill(ReedTheme.accentWash)
-                    .frame(width: 32, height: 32)
-                Image(systemName: "calendar.badge.clock")
-                    .font(ReedTheme.Fonts.iconTile)
-                    .foregroundStyle(ReedTheme.accent)
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.md) {
+            HStack(alignment: .center, spacing: ReedTheme.Spacing.rowGap) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                        .fill(ReedTheme.accentWash)
+                        .frame(width: ReedTheme.Size.controlHeight, height: ReedTheme.Size.controlHeight)
+                    Image(systemName: "calendar.badge.clock")
+                        .font(ReedTheme.Fonts.iconTile)
+                        .foregroundStyle(ReedTheme.accent)
+                }
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
+                    Text("Next automatic report")
+                        .font(ReedTheme.Fonts.caption)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                    Text(model.nextReportLabel)
+                        .font(ReedTheme.Fonts.rowTitleMedium)
+                        .foregroundStyle(ReedTheme.ink)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: ReedTheme.Spacing.sm)
+                Button {
+                    model.generateCoachingNow()
+                } label: {
+                    HStack(spacing: ReedTheme.Spacing.sm) {
+                        Image(systemName: "sparkles")
+                            .font(ReedTheme.Fonts.bodyMedium)
+                        Text("Generate report")
+                    }
+                }
+                .buttonStyle(ReedPrimaryButtonStyle())
+                .accessibilityLabel("Generate report")
+                .accessibilityIdentifier("titlebar.generateReportButton")
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Next automatic report")
-                    .font(ReedTheme.Fonts.caption)
-                    .foregroundStyle(ReedTheme.secondaryInk)
-                Text(model.nextReportLabel)
-                    .font(ReedTheme.Fonts.rowTitleMedium)
-                    .foregroundStyle(ReedTheme.ink)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
             if let message = model.coachingMessage {
-                HStack(spacing: 8) {
+                HStack(spacing: ReedTheme.Spacing.sm) {
                     Image(
                         systemName: model.coachingMessageIsError
                             ? "exclamationmark.triangle.fill" : "checkmark.circle"
@@ -65,9 +79,9 @@ public struct CoachingView: View {
                     Text(message)
                         .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(model.coachingMessageIsError ? ReedTheme.removed : ReedTheme.accent)
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("coaching.feedback")
+                    Spacer(minLength: 0)
                 }
             }
         }
@@ -75,14 +89,13 @@ public struct CoachingView: View {
 
     @ViewBuilder
     private func reportSections(_ report: WeeklyCoachingReport) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.sectionGap) {
             ReedSection(
                 "Weekly Coaching Report",
                 accessory: { reportTriggerBadge(report) },
                 content: {
-                    ReedPanel {
+                    ReedPanel(padding: .standard) {
                         reportOverview(report)
-                            .padding(16)
                     }
                 }
             )
@@ -121,8 +134,8 @@ public struct CoachingView: View {
     }
 
     private func reportOverview(_ report: WeeklyCoachingReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
                 Text("Your last 7 days")
                     .font(ReedTheme.Fonts.paneTitle)
                     .foregroundStyle(ReedTheme.ink)
@@ -135,12 +148,12 @@ public struct CoachingView: View {
             Text(report.summary)
                 .font(ReedTheme.Fonts.body)
                 .foregroundStyle(ReedTheme.ink)
-                .lineSpacing(4)
+                .lineSpacing(ReedTheme.Spacing.line)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 520, alignment: .leading)
-            cardDivider
-            HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                .frame(maxWidth: ReedTheme.Size.proseMaxWidth, alignment: .leading)
+            ReedDivider(inset: .full)
+            HStack(alignment: .bottom, spacing: ReedTheme.Spacing.rowGap) {
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
                     Text("\(report.totalAccepted)")
                         .font(ReedTheme.Fonts.heroMetric)
                         .foregroundStyle(ReedTheme.ink)
@@ -151,7 +164,7 @@ public struct CoachingView: View {
                     .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(ReedTheme.secondaryInk)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: ReedTheme.Spacing.sm)
                 if let top = report.topCategory {
                     Text("Top: \(top.category.title)")
                         .font(ReedTheme.Fonts.caption)
@@ -168,22 +181,22 @@ public struct CoachingView: View {
                 Text("No accepted corrections in this window, so there are no categories to rank yet.")
                     .font(ReedTheme.Fonts.body)
                     .foregroundStyle(ReedTheme.secondaryInk)
-                    .lineSpacing(4)
+                    .lineSpacing(ReedTheme.Spacing.line)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(16)
+                    .padding(ReedTheme.Spacing.lg)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(report.categoryCounts.enumerated()), id: \.element.id) { index, item in
                         if index > 0 {
-                            rowDivider
+                            ReedDivider()
                         }
                         CategoryStatRow(
                             category: item.category,
                             count: item.count,
                             total: max(1, report.totalAccepted)
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, ReedTheme.Spacing.lg)
                     }
                 }
             }
@@ -194,13 +207,13 @@ public struct CoachingView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(report.categoryExamples.enumerated()), id: \.element.id) { index, group in
                 if index > 0 {
-                    rowDivider
+                    ReedDivider()
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
                     ReedCategoryHeader(category: group.category)
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
                         ForEach(group.examples) { example in
-                            HStack(alignment: .top, spacing: 8) {
+                            HStack(alignment: .top, spacing: ReedTheme.Spacing.sm) {
                                 ReedListMarker()
                                 ReedDiffText(
                                     segments: TextDiff.segments(
@@ -215,8 +228,8 @@ public struct CoachingView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, ReedTheme.Spacing.lg)
+                .padding(.vertical, ReedTheme.Spacing.md)
             }
         }
     }
@@ -225,12 +238,12 @@ public struct CoachingView: View {
         VStack(spacing: 0) {
             ForEach(Array(report.recurringEdits.prefix(5).enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
-                    rowDivider
+                    ReedDivider()
                 }
                 RecurringEditRow(item: item, showsCount: false)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, ReedTheme.Spacing.lg)
+                    .padding(.vertical, ReedTheme.Spacing.md)
+                    .frame(minHeight: ReedTheme.Size.rowMinHeight, alignment: .leading)
             }
         }
     }
@@ -241,29 +254,29 @@ public struct CoachingView: View {
                 Text("No specific tips in this report.")
                     .font(ReedTheme.Fonts.body)
                     .foregroundStyle(ReedTheme.secondaryInk)
-                    .padding(16)
+                    .padding(ReedTheme.Spacing.lg)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(report.tips.enumerated()), id: \.offset) { index, tip in
                         if index > 0 {
-                            rowDivider
+                            ReedDivider()
                         }
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
                             ReedCategoryHeader(category: tip.category)
-                            HStack(alignment: .top, spacing: 8) {
+                            HStack(alignment: .top, spacing: ReedTheme.Spacing.sm) {
                                 ReedListMarker()
                                 Text(tip.text)
                                     .font(ReedTheme.Fonts.body)
                                     .foregroundStyle(ReedTheme.ink)
-                                    .lineSpacing(4)
+                                    .lineSpacing(ReedTheme.Spacing.line)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, ReedTheme.Spacing.lg)
+                        .padding(.vertical, ReedTheme.Spacing.md)
+                        .frame(maxWidth: .infinity, minHeight: ReedTheme.Size.rowMinHeight, alignment: .leading)
                     }
                 }
             }
@@ -291,13 +304,13 @@ public struct CoachingView: View {
                         Text("Reports you generate appear here.")
                             .font(ReedTheme.Fonts.body)
                             .foregroundStyle(ReedTheme.secondaryInk)
-                            .padding(16)
+                            .padding(ReedTheme.Spacing.lg)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         VStack(spacing: 0) {
                             ForEach(Array(reports.prefix(12).enumerated()), id: \.element.id) { index, report in
                                 if index > 0 {
-                                    rowDivider
+                                    ReedDivider()
                                 }
                                 archiveRow(report: report)
                             }
@@ -317,12 +330,12 @@ public struct CoachingView: View {
         return Button {
             model.selectReport(id: report.id)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: ReedTheme.Spacing.sm) {
                 Image(systemName: report.trigger == .scheduled ? "calendar" : "sparkles")
                     .font(ReedTheme.Fonts.bodyMedium)
                     .foregroundStyle(selected ? ReedTheme.accent : ReedTheme.secondaryInk)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 4) {
+                    .frame(width: ReedTheme.Size.iconColumn, alignment: .center)
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
                     Text(shortDate(report.generatedAt))
                         .font(selected ? ReedTheme.Fonts.rowTitleMedium : ReedTheme.Fonts.rowTitle)
                         .foregroundStyle(ReedTheme.ink)
@@ -331,14 +344,14 @@ public struct CoachingView: View {
                         .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: ReedTheme.Spacing.sm)
                 Text("\(report.totalAccepted) \(report.totalAccepted == 1 ? "fix" : "fixes")")
                     .font(ReedTheme.Fonts.captionDigit)
                     .foregroundStyle(ReedTheme.secondaryInk)
                 Image(systemName: "checkmark")
                     .font(ReedTheme.Fonts.bodyMedium)
                     .foregroundStyle(ReedTheme.accent)
-                    .frame(width: 16, alignment: .center)
+                    .frame(width: ReedTheme.Size.iconColumn, alignment: .center)
                     .opacity(selected ? 1 : 0)
                     .accessibilityHidden(true)
             }
@@ -356,37 +369,17 @@ public struct CoachingView: View {
 
     private var emptySection: some View {
         ReedSection("Weekly Coaching Report") {
-            ReedPanel {
+            ReedPanel(padding: .standard) {
                 ReedEmptyState(
                     icon: "calendar.badge.clock",
                     title: "No weekly report yet",
                     message:
                         "Your first automatic report arrives \(model.nextReportLabel). "
-                        + "You can also generate one now from your last 7 days.",
+                        + "Use Generate report above to build one now from your last 7 days.",
                     titleIdentifier: "coaching.emptyReportTitle"
-                ) {
-                    Button("Generate report now") {
-                        model.generateCoachingNow()
-                    }
-                    .buttonStyle(ReedPrimaryButtonStyle())
-                    .accessibilityIdentifier("coaching.generateReportEmptyButton")
-                }
-                .padding(16)
+                )
             }
         }
-    }
-
-    private var cardDivider: some View {
-        Rectangle()
-            .fill(ReedTheme.border)
-            .frame(height: ReedTheme.Stroke.ui)
-    }
-
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(ReedTheme.border)
-            .frame(height: ReedTheme.Stroke.ui)
-            .padding(.horizontal, 16)
     }
 
     private func archiveCountLabel(total: Int) -> String {
