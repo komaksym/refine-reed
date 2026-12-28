@@ -88,7 +88,7 @@ public struct SuggestionCardView: View {
                         Text(presentation.applyTitle)
                         ReedKeycap(
                             label: presentation.applyHint,
-                            style: presentation.canApply ? .onPrimary : .subtle
+                            style: presentation.canApply ? .onPrimary : .disabled
                         )
                     }
                 }

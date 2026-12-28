@@ -74,6 +74,7 @@ public struct ReedKeycap: View {
     public enum Style {
         case subtle
         case onPrimary
+        case disabled
     }
 
     public let label: String
@@ -106,6 +107,7 @@ public struct ReedKeycap: View {
         switch style {
         case .subtle: return ReedTheme.secondaryInk
         case .onPrimary: return ReedTheme.accentContrast
+        case .disabled: return ReedTheme.tertiaryInk
         }
     }
 
@@ -113,6 +115,7 @@ public struct ReedKeycap: View {
         switch style {
         case .subtle: return ReedTheme.panelSoft
         case .onPrimary: return ReedTheme.accentContrast.opacity(0.14)
+        case .disabled: return Color.clear
         }
     }
 
@@ -120,6 +123,7 @@ public struct ReedKeycap: View {
         switch style {
         case .subtle: return ReedTheme.border
         case .onPrimary: return ReedTheme.accentContrast.opacity(0.32)
+        case .disabled: return ReedTheme.border
         }
     }
 }
