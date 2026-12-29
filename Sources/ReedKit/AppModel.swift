@@ -44,6 +44,7 @@ public final class AppModel: ObservableObject {
     private let nowProvider: () -> Date
     private let accessibilityProvider: () -> Bool
     private let accessibilityPrompt: () -> Void
+    private let openAccessibilitySettingsAction: () -> Bool
     private var apiKeyReadFailed = false
 
     @Published public var config: AppConfig
@@ -95,6 +96,14 @@ public final class AppModel: ObservableObject {
         accessibilityPrompt: @escaping () -> Void = {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
+        },
+        openAccessibilitySettingsAction: @escaping () -> Bool = {
+            guard
+                let url = URL(
+                    string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                )
+            else { return false }
+            return NSWorkspace.shared.open(url)
         }
     ) {
         self.historyStore = historyStore
@@ -106,6 +115,7 @@ public final class AppModel: ObservableObject {
         self.nowProvider = now
         self.accessibilityProvider = accessibilityProvider
         self.accessibilityPrompt = accessibilityPrompt
+        self.openAccessibilitySettingsAction = openAccessibilitySettingsAction
         self.config = configStore.load()
         self.now = now()
         self.coachingService = CoachingService(store: historyStore)
@@ -517,14 +527,24 @@ public final class AppModel: ObservableObject {
         return formatter.string(from: nowProvider())
     }
 
-    public func requestAccessibilityPermission() {
+    public func requestAccessibilityPermission(openSettingsIfUntrusted: Bool = false) {
         accessibilityPrompt()
         refreshAccessibilityStatus()
+        if accessibilityTrusted {
+            accessibilityCheckFeedback = "Accessibility granted."
+            return
+        }
+        guard openSettingsIfUntrusted else { return }
+        openAccessibilitySettings()
     }
 
     public func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+        if openAccessibilitySettingsAction() {
+            accessibilityCheckFeedback =
+                "Opened Accessibility settings. Enable Refine Reed there (macOS may hide repeat prompts)."
+        } else {
+            accessibilityCheckFeedback =
+                "Could not open System Settings. Open Privacy & Security → Accessibility and enable Refine Reed."
         }
     }
 

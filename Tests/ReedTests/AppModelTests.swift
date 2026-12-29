@@ -44,6 +44,8 @@ struct AppModelTests {
         keyPresent: Bool = false,
         hasSavedConfig: Bool = true,
         accessibilityProvider: (() -> Bool)? = nil,
+        accessibilityPrompt: (() -> Void)? = nil,
+        openAccessibilitySettingsAction: (() -> Bool)? = nil,
         nowProvider: (() -> Date)? = nil
     ) throws -> Fixture {
         let history = try HistoryStore(path: ":memory:")
@@ -68,7 +70,9 @@ struct AppModelTests {
             launchAtLoginController: launch,
             calendar: fixedCalendar(),
             now: nowProvider ?? { now },
-            accessibilityProvider: accessibilityProvider ?? { accessibility }
+            accessibilityProvider: accessibilityProvider ?? { accessibility },
+            accessibilityPrompt: accessibilityPrompt ?? {},
+            openAccessibilitySettingsAction: openAccessibilitySettingsAction ?? { true }
         )
         return Fixture(
             model: model,
@@ -580,6 +584,103 @@ struct AppModelTests {
         model.refreshAccessibilityStatus()
         #expect(!model.accessibilityTrusted)
         #expect(model.accessibilityCheckFeedback == nil)
+    }
+
+    @Test("Request access opens System Settings with feedback when the prompt is suppressed")
+    func requestAccessOpensSettingsWhenUntrusted() throws {
+        var promptCalls = 0
+        var openCalls = 0
+        let fixture = try makeFixture(
+            accessibility: false,
+            accessibilityPrompt: { promptCalls += 1 },
+            openAccessibilitySettingsAction: {
+                openCalls += 1
+                return true
+            }
+        )
+        let model = fixture.model
+        let openedFeedback =
+            "Opened Accessibility settings. Enable Refine Reed there (macOS may hide repeat prompts)."
+
+        model.requestAccessibilityPermission(openSettingsIfUntrusted: true)
+        #expect(promptCalls == 1)
+        #expect(openCalls == 1)
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == openedFeedback)
+
+        model.accessibilityCheckFeedback = nil
+        model.openAccessibilitySettings()
+        #expect(openCalls == 2)
+        #expect(model.accessibilityCheckFeedback == openedFeedback)
+    }
+
+    @Test("Request access skips System Settings when Accessibility is already trusted")
+    func requestAccessSkipsSettingsWhenTrusted() throws {
+        var trusted = false
+        var promptCalls = 0
+        var openCalls = 0
+        let fixture = try makeFixture(
+            accessibilityProvider: { trusted },
+            accessibilityPrompt: { promptCalls += 1 },
+            openAccessibilitySettingsAction: {
+                openCalls += 1
+                return true
+            }
+        )
+        let model = fixture.model
+        model.recheckAccessibilityStatus()
+        #expect(model.accessibilityCheckFeedback?.contains("Still not granted") == true)
+
+        trusted = true
+        model.requestAccessibilityPermission(openSettingsIfUntrusted: true)
+        #expect(promptCalls == 1)
+        #expect(openCalls == 0)
+        #expect(model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == "Accessibility granted.")
+    }
+
+    @Test("Launch request prompts without opening System Settings")
+    func requestAccessDefaultDoesNotOpenSettings() throws {
+        var promptCalls = 0
+        var openCalls = 0
+        let fixture = try makeFixture(
+            accessibility: false,
+            accessibilityPrompt: { promptCalls += 1 },
+            openAccessibilitySettingsAction: {
+                openCalls += 1
+                return true
+            }
+        )
+        let model = fixture.model
+        model.requestAccessibilityPermission()
+        #expect(promptCalls == 1)
+        #expect(openCalls == 0)
+        #expect(!model.accessibilityTrusted)
+        #expect(model.accessibilityCheckFeedback == nil)
+    }
+
+    @Test("System Settings open failure shows manual fallback instructions")
+    func accessibilitySettingsOpenFailureShowsFallback() throws {
+        var openCalls = 0
+        let fixture = try makeFixture(
+            accessibility: false,
+            openAccessibilitySettingsAction: {
+                openCalls += 1
+                return false
+            }
+        )
+        let model = fixture.model
+        let fallback =
+            "Could not open System Settings. Open Privacy & Security → Accessibility and enable Refine Reed."
+
+        model.requestAccessibilityPermission(openSettingsIfUntrusted: true)
+        #expect(openCalls == 1)
+        #expect(model.accessibilityCheckFeedback == fallback)
+
+        model.accessibilityCheckFeedback = nil
+        model.openAccessibilitySettings()
+        #expect(openCalls == 2)
+        #expect(model.accessibilityCheckFeedback == fallback)
     }
 
     @Test("Titlebar navigation history supports back, forward and fresh section visits")

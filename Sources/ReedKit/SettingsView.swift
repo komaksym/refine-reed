@@ -194,7 +194,7 @@ public struct SettingsView: View {
                     HStack(spacing: ReedTheme.Spacing.sm) {
                         if permission.showsRequestAction {
                             Button("Request access") {
-                                model.requestAccessibilityPermission()
+                                model.requestAccessibilityPermission(openSettingsIfUntrusted: true)
                             }
                             .buttonStyle(ReedPrimaryButtonStyle())
                             .accessibilityIdentifier("settings.requestAccessButton")
