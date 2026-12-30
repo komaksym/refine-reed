@@ -1723,6 +1723,15 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
     }
 }
 
+private func optCStopProcess(_ process: Process?) {
+    guard let process else { return }
+    if process.isRunning { process.terminate() }
+    let deadline = Date().addingTimeInterval(2.0)
+    while process.isRunning && Date() < deadline { usleep(10_000) }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    process.waitUntilExit()
+}
+
 private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
     let fileManager = FileManager.default
     let artifacts = options.artifactsURL.appendingPathComponent("opt-c")
@@ -1741,18 +1750,16 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
     var server: OptCMockOpenRouter?
     var editorProcess: Process?
     var editorLogHandle: FileHandle?
-    var launchState: LaunchState?
+    var appProcess: Process?
+    var appStdoutHandle: FileHandle?
+    var appStderrHandle: FileHandle?
 
     defer {
-        if let process = editorProcess {
-            if process.isRunning { process.terminate() }
-            let deadline = Date().addingTimeInterval(2.0)
-            while process.isRunning && Date() < deadline { usleep(10_000) }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            process.waitUntilExit()
-        }
+        optCStopProcess(editorProcess)
         try? editorLogHandle?.close()
-        launchState?.cleanup()
+        optCStopProcess(appProcess)
+        try? appStdoutHandle?.close()
+        try? appStderrHandle?.close()
         server?.stop()
     }
 
@@ -1810,7 +1817,6 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         let editorPort = bindPort
         evidence["editor_bind"] = "127.0.0.1:\(editorPort)"
 
-        launchState = LaunchState()
         let launchEnvironment: [String: String] = [
             "HOME": home.path,
             "CFFIXED_USER_HOME": home.path,
@@ -1823,43 +1829,32 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
             "REED_TEST_OPENROUTER_ENDPOINT": mock.endpointURLString,
             "REED_TEST_OPENROUTER_API_KEY": "fixture-key-not-real",
         ]
-        var mergedEnvironment = ProcessInfo.processInfo.environment
-        mergedEnvironment.removeValue(forKey: "REED_FORCE_UNTRUSTED_FOR_TEST")
-        for (key, value) in launchEnvironment { mergedEnvironment[key] = value }
-        var openArguments = ["-n"]
-        for (key, value) in launchEnvironment.sorted(by: { $0.key < $1.key }) {
-            openArguments.append(contentsOf: ["--env", "\(key)=\(value)"])
+        guard fileManager.createFile(atPath: appStdout.path, contents: nil),
+            fileManager.createFile(atPath: appStderr.path, contents: nil)
+        else {
+            throw VerificationFailure(message: "could not create packaged app log files")
         }
-        openArguments.append(contentsOf: [
-            "--stdout", appStdout.path,
-            "--stderr", appStderr.path,
-            options.appURL.path,
-        ])
-        let openResult = try runProcess(openBinary, openArguments, environment: mergedEnvironment)
-        guard openResult.status == 0 else {
-            let openError = String(decoding: openResult.stderr, as: UTF8.self).prefix(300)
+        let stdoutHandle = try FileHandle(forWritingTo: appStdout)
+        let stderrHandle = try FileHandle(forWritingTo: appStderr)
+        appStdoutHandle = stdoutHandle
+        appStderrHandle = stderrHandle
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "REED_FORCE_UNTRUSTED_FOR_TEST")
+        for (key, value) in launchEnvironment { environment[key] = value }
+        let app = Process()
+        app.executableURL = options.appURL.appendingPathComponent("Contents/MacOS/RefineReed")
+        app.environment = environment
+        app.standardOutput = stdoutHandle
+        app.standardError = stderrHandle
+        do {
+            try app.run()
+        } catch {
             throw VerificationFailure(
-                message: "packaged opt-c launch failed with exit \(openResult.status): \(openError)"
+                message: "could not launch the packaged app executable: \(error.localizedDescription)"
             )
         }
-
-        guard let state = launchState else {
-            throw VerificationFailure(message: "launch state was not initialized")
-        }
-        var appPID: Int32?
-        let launchDeadline = Date().addingTimeInterval(8.0)
-        while Date() < launchDeadline {
-            let newPIDs = refinePIDs().subtracting(state.baselinePIDs)
-            if let pid = newPIDs.sorted().first {
-                appPID = pid
-                state.createdPIDs.formUnion(newPIDs)
-                break
-            }
-            usleep(100_000)
-        }
-        guard let appPID else {
-            throw VerificationFailure(message: "packaged opt-c launch did not create a new RefineReed process")
-        }
+        appProcess = app
+        let appPID = app.processIdentifier
         evidence["app_pid"] = Int(appPID)
 
         guard optCWaitForMainWindow(pid: appPID, timeout: 10.0) else {
@@ -1869,6 +1864,12 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
             )
         }
         evidence["main_window_present"] = true
+        let appAX = AXUIElementCreateApplication(appPID)
+        _ = AXUIElementSetMessagingTimeout(appAX, 2.0)
+        let initialSection =
+            waitForText(in: appAX, identifier: "titlebar.sectionTitle", timeout: 3, where: { !$0.isEmpty })
+            ?? "unknown"
+        evidence["app_initial_section"] = initialSection
 
         let initialEditorState = try optCEnsureEditorFrontmost(
             editorPID: editorPID,
@@ -1955,6 +1956,7 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
             let state = try? optCEditorState(port: editorPort)
             throw VerificationFailure(
                 message: "packaged app did not call the mock OpenRouter after typing; "
+                    + "initial_section=\(evidence["app_initial_section"] ?? "unknown") "
                     + "editor=\(state?.summary ?? "no state") windows=\(optCWindowSummary(for: appPID)) "
                     + "stderr=\(logText(at: appStderr).suffix(400))"
             )
@@ -2081,7 +2083,8 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         return 0
     } catch {
         let message = (error as? VerificationFailure)?.message ?? error.localizedDescription
-        launchState?.cleanup()
+        optCStopProcess(appProcess)
+        appProcess = nil
         let stdoutText = logText(at: appStdout)
         let stderrText = logText(at: appStderr)
         evidence["passed"] = false
