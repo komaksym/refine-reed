@@ -252,6 +252,12 @@ struct OpenRouterHTTPTests {
         #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "ftp://127.0.0.1/v1/chat")!))
         #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "http://127.0.0.1.api.example.com/v1/chat")!))
         #expect(!OpenRouterClient.isAllowedEndpoint(URL(string: "http://localhost.api.example.com/v1/chat")!))
+        #expect(OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "http://127.0.0.1:8080/v1/chat")!))
+        #expect(OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "http://localhost:8080/v1/chat")!))
+        #expect(OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "http://[::1]:8080/v1/chat")!))
+        #expect(!OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "https://127.0.0.1:8080/v1/chat")!))
+        #expect(!OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "http://api.example.com/v1/chat")!))
+        #expect(!OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "http://127.0.0.1.api.example.com/v1/chat")!))
 
         let transport = RecordingHTTPTransport()
         let client = OpenRouterClient(
@@ -270,6 +276,20 @@ struct OpenRouterHTTPTests {
             #expect(!error.message.contains("api.example.com"))
         }
         #expect(transport.requests.isEmpty)
+    }
+
+    @Test("Hosted loopback overrides stay loopback HTTP-only and public endpoints still require HTTPS")
+    func hostedLoopbackOverridePolicy() {
+        let loopback = URL(string: "http://127.0.0.1:43210/api/v1/chat/completions")!
+        let publicHTTPS = URL(string: "https://api.example.com/v1/chat/completions")!
+        let publicHTTP = URL(string: "http://api.example.com/v1/chat/completions")!
+        #expect(OpenRouterClient.isLoopbackHTTPEndpoint(loopback))
+        #expect(OpenRouterClient.isAllowedEndpoint(loopback))
+        #expect(!OpenRouterClient.isLoopbackHTTPEndpoint(publicHTTPS))
+        #expect(OpenRouterClient.isAllowedEndpoint(publicHTTPS))
+        #expect(!OpenRouterClient.isLoopbackHTTPEndpoint(publicHTTP))
+        #expect(!OpenRouterClient.isAllowedEndpoint(publicHTTP))
+        #expect(!OpenRouterClient.isLoopbackHTTPEndpoint(URL(string: "https://127.0.0.1:43210/chat")!))
     }
 
     @Test("Redirects to non-HTTPS or cross-host targets are rejected")

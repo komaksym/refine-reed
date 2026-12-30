@@ -8,6 +8,7 @@ import Foundation
 private struct EditorArguments {
     var readyFile: String = ""
     var controlOnly = false
+    var onscreen = false
     var initialA = ""
     var initialB = ""
     var focus = "a"
@@ -24,6 +25,8 @@ private func parseArguments(_ arguments: [String]) -> EditorArguments {
             if index < arguments.count { parsed.readyFile = arguments[index] }
         case "--control-only":
             parsed.controlOnly = true
+        case "--onscreen":
+            parsed.onscreen = true
         case "--initial-a":
             index += 1
             if index < arguments.count { parsed.initialA = arguments[index] }
@@ -275,8 +278,9 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
         if NSApp.isActive {
             NSApp.deactivate()
         }
+        let panelOrigin = arguments.onscreen ? NSPoint(x: 120, y: 120) : NSPoint(x: -20_000, y: -20_000)
         let panel = SyntheticPanel(
-            contentRect: NSRect(x: -20_000, y: -20_000, width: 560, height: 220),
+            contentRect: NSRect(origin: panelOrigin, size: NSSize(width: 560, height: 220)),
             styleMask: [.titled, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -377,6 +381,8 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
             return handleSetText(request.json)
         case ("POST", "/focus"):
             return handleFocus(request.json)
+        case ("POST", "/activate"):
+            return handleActivate(request.json)
         default:
             return (404, jsonData(["ok": false, "error": "unknown endpoint"]))
         }
@@ -441,6 +447,34 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
         NSAccessibility.post(element: NSApplication.shared, notification: .focusedUIElementChanged)
         return (200, jsonData(["ok": true, "focused_field": field, "first_responder": becameFirstResponder]))
     }
+
+    private func handleActivate(_ json: [String: Any]) -> (status: Int, body: Data) {
+        guard let panel else {
+            return (503, jsonData(["ok": false, "error": "editor unavailable"]))
+        }
+        if let field = json["field"] as? String {
+            guard let textView = textViews[field] else {
+                return (400, jsonData(["ok": false, "error": "field must be a or b"]))
+            }
+            focusedField = field
+            _ = panel.makeFirstResponder(textView)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        if let target = textViews[focusedField] ?? textViews["a"] {
+            _ = panel.makeFirstResponder(target)
+        }
+        NSAccessibility.post(element: NSApplication.shared, notification: .focusedUIElementChanged)
+        return (
+            200,
+            jsonData([
+                "ok": true,
+                "focused_field": focusedField,
+                "is_active": NSApp.isActive,
+                "window_is_key": panel.isKeyWindow,
+            ])
+        )
+    }
 }
 
 @MainActor
@@ -478,7 +512,7 @@ private final class ControlOnlyHost {
                         "bind_port": Int(serverRef?.port ?? 0),
                     ])
                 )
-            case ("POST", "/text"), ("POST", "/focus"):
+            case ("POST", "/text"), ("POST", "/focus"), ("POST", "/activate"):
                 return (503, jsonData(["ok": false, "error": "editor mode required"]))
             default:
                 return (404, jsonData(["ok": false, "error": "unknown endpoint"]))
@@ -508,7 +542,9 @@ private final class ControlOnlyHost {
 
 private let parsedArguments = parseArguments(CommandLine.arguments)
 if parsedArguments.readyFile.isEmpty {
-    writeError("usage: SyntheticAXEditor --ready-file <path> [--control-only] [--initial-a text] [--initial-b text] [--focus a|b]")
+    writeError(
+        "usage: SyntheticAXEditor --ready-file <path> [--control-only] [--onscreen] [--initial-a text] [--initial-b text] [--focus a|b]"
+    )
     exit(2)
 }
 

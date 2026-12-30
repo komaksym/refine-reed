@@ -66,6 +66,65 @@ public enum LaunchPresentation {
             && environment["GITHUB_ACTIONS"] == "true"
             && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
     }
+
+    /// Strictly hosted-CI test gate used by the packaged Option+C verifier.
+    public static func isHostedTestOverrideEnabled(environment: [String: String]) -> Bool {
+        environment["REED_TEST_OPENROUTER_OVERRIDE"] == "1"
+            && environment["GITHUB_ACTIONS"] == "true"
+            && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+    }
+
+    public static func hostedTestOverrides(environment: [String: String]) -> HostedTestOverrides {
+        guard isHostedTestOverrideEnabled(environment: environment) else { return .none }
+        let endpoint = environment["REED_TEST_OPENROUTER_ENDPOINT"].flatMap { raw -> URL? in
+            guard let url = URL(string: raw), OpenRouterClient.isLoopbackHTTPEndpoint(url) else { return nil }
+            return url
+        }
+        let trimmedKey = environment["REED_TEST_OPENROUTER_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = trimmedKey.flatMap { $0.isEmpty ? nil : $0 }
+        return HostedTestOverrides(openRouterEndpoint: endpoint, openRouterAPIKey: apiKey)
+    }
+}
+
+public struct HostedTestOverrides: Equatable, Sendable {
+    public let openRouterEndpoint: URL?
+    public let openRouterAPIKey: String?
+
+    public init(openRouterEndpoint: URL? = nil, openRouterAPIKey: String? = nil) {
+        self.openRouterEndpoint = openRouterEndpoint
+        self.openRouterAPIKey = openRouterAPIKey
+    }
+
+    public static let none = HostedTestOverrides()
+}
+
+final class HostedTestSecretStore: SecretStore {
+    private let lock = NSLock()
+    private var key: String?
+
+    init(apiKey: String) {
+        self.key = apiKey
+    }
+
+    func readAPIKey() throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return key
+    }
+
+    func writeAPIKey(_ key: String) throws {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.lock()
+        defer { lock.unlock() }
+        self.key = trimmed.isEmpty ? nil : trimmed
+    }
+
+    func deleteAPIKey() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        key = nil
+    }
 }
 
 @MainActor
@@ -201,7 +260,12 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         }
         coachingService = CoachingService(store: historyStore)
         configStore = UserDefaultsConfigStore()
-        secretStore = KeychainSecretStore()
+        let overrides = LaunchPresentation.hostedTestOverrides(environment: ProcessInfo.processInfo.environment)
+        if let apiKey = overrides.openRouterAPIKey {
+            secretStore = HostedTestSecretStore(apiKey: apiKey)
+        } else {
+            secretStore = KeychainSecretStore()
+        }
         trustMonitor = AccessibilityTrustMonitor(
             onRefresh: { [weak self] trusted in
                 self?.model?.applyAccessibilityStatus(trusted)
@@ -335,7 +399,11 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         if let model {
             return model
         }
-        let client = OpenRouterClient(transport: URLSessionTransport())
+        let overrides = LaunchPresentation.hostedTestOverrides(environment: ProcessInfo.processInfo.environment)
+        let client = OpenRouterClient(
+            transport: URLSessionTransport(),
+            endpoint: overrides.openRouterEndpoint ?? OpenRouterClient.defaultEndpoint
+        )
         let configStore = self.configStore!
         let secretStore = self.secretStore!
         let coordinator = SuggestionCoordinator(

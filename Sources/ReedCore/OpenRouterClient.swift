@@ -223,12 +223,21 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
         "localhost",
     ]
 
+    public static func isLoopbackHTTPEndpoint(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http",
+            let host = url.host?.lowercased(), !host.isEmpty
+        else {
+            return false
+        }
+        return loopbackHosts.contains(host)
+    }
+
     public static func isAllowedEndpoint(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else {
             return false
         }
         if scheme == "https" { return true }
-        return scheme == "http" && loopbackHosts.contains(host)
+        return isLoopbackHTTPEndpoint(url)
     }
 
     static func networkMessage(for code: URLError.Code) -> String {

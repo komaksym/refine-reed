@@ -27,6 +27,7 @@ private struct VerificationFailure: Error, CustomStringConvertible {
 private struct VerifierOptions {
     let appURL: URL
     let artifactsURL: URL
+    let repoRoot: URL
 }
 
 private struct SettingsUI {
@@ -114,7 +115,11 @@ private func parseOptions() -> VerifierOptions {
     let artifactsURL =
         artifactsPath.map { URL(fileURLWithPath: $0) }
         ?? repoRoot.appendingPathComponent("artifacts").appendingPathComponent("interaction-verification")
-    return VerifierOptions(appURL: appURL.standardizedFileURL, artifactsURL: artifactsURL.standardizedFileURL)
+    return VerifierOptions(
+        appURL: appURL.standardizedFileURL,
+        artifactsURL: artifactsURL.standardizedFileURL,
+        repoRoot: repoRoot.standardizedFileURL
+    )
 }
 
 private func runProcess(
@@ -1209,6 +1214,891 @@ private func logText(at url: URL) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
+// MARK: - Hosted packaged Option+C end-to-end verification
+
+private let optCCardWindowLayer = 3
+
+private struct OptCWindowInfo {
+    let windowNumber: Int
+    let layer: Int
+    let bounds: CGRect
+    let name: String
+}
+
+private struct OptCEditorState {
+    let pid: Int
+    let isActive: Bool
+    let windowIsKey: Bool
+    let focusedField: String?
+    let frontmostPID: Int
+    let fields: [String: String]
+
+    init?(json: [String: Any]) {
+        guard
+            let pid = json["pid"] as? Int,
+            let isActive = json["is_active"] as? Bool,
+            let windowIsKey = json["window_is_key"] as? Bool,
+            let frontmostPID = json["frontmost_pid"] as? Int,
+            let rawFields = json["fields"] as? [String: Any]
+        else { return nil }
+        var parsedFields: [String: String] = [:]
+        for (key, value) in rawFields {
+            if let field = value as? [String: Any], let text = field["text"] as? String {
+                parsedFields[key] = text
+            }
+        }
+        self.pid = pid
+        self.isActive = isActive
+        self.windowIsKey = windowIsKey
+        self.focusedField = json["focused_field"] as? String
+        self.frontmostPID = frontmostPID
+        self.fields = parsedFields
+    }
+
+    var summary: String {
+        "pid=\(pid) active=\(isActive) key=\(windowIsKey) focused=\(focusedField ?? "nil") "
+            + "frontmost_pid=\(frontmostPID) text=\(fields["a"] ?? "")"
+    }
+}
+
+private final class OptCHTTPResult: @unchecked Sendable {
+    var data: Data?
+    var error: Error?
+    var statusCode = 0
+}
+
+private let optCControlSession: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.connectionProxyDictionary = [:]
+    configuration.timeoutIntervalForRequest = 3
+    configuration.timeoutIntervalForResource = 5
+    configuration.httpCookieAcceptPolicy = .never
+    configuration.urlCache = nil
+    return URLSession(configuration: configuration)
+}()
+
+private func optCHTTPJSON(
+    port: Int,
+    method: String,
+    path: String,
+    body: [String: Any]? = nil
+) throws -> [String: Any] {
+    guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else {
+        throw VerificationFailure(message: "invalid loopback editor control URL")
+    }
+    var request = URLRequest(url: url)
+    request.httpMethod = method
+    request.timeoutInterval = 3
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let body {
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    }
+    let semaphore = DispatchSemaphore(value: 0)
+    let result = OptCHTTPResult()
+    optCControlSession.dataTask(with: request) { data, response, error in
+        result.data = data
+        result.error = error
+        result.statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        semaphore.signal()
+    }.resume()
+    guard semaphore.wait(timeout: .now() + 4) == .success else {
+        throw VerificationFailure(message: "loopback editor control \(method) \(path) timed out")
+    }
+    if let error = result.error {
+        throw VerificationFailure(
+            message: "loopback editor control \(method) \(path) failed: \(error.localizedDescription)"
+        )
+    }
+    guard (200..<300).contains(result.statusCode), let data = result.data,
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+        let bodyText = result.data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        throw VerificationFailure(
+            message: "loopback editor control \(method) \(path) returned HTTP \(result.statusCode): \(bodyText)"
+        )
+    }
+    return object
+}
+
+private func optCEditorState(port: Int) throws -> OptCEditorState {
+    let json = try optCHTTPJSON(port: port, method: "GET", path: "/state")
+    guard let state = OptCEditorState(json: json) else {
+        throw VerificationFailure(message: "invalid SyntheticAXEditor state payload: \(json)")
+    }
+    return state
+}
+
+private func optCOnScreenWindows(for pid: Int32) -> [OptCWindowInfo] {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        return []
+    }
+    var windows: [OptCWindowInfo] = []
+    for item in rawList {
+        guard let ownerPID = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, ownerPID == pid else {
+            continue
+        }
+        let isOnscreen =
+            (item[kCGWindowIsOnscreen as String] as? Bool)
+            ?? (item[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
+        guard isOnscreen else { continue }
+        let layer = (item[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+        let number = (item[kCGWindowNumber as String] as? NSNumber)?.intValue ?? 0
+        let alpha = (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+        guard alpha > 0 else { continue }
+        var rect = CGRect.zero
+        if let bounds = item[kCGWindowBounds as String] as? [String: Any] {
+            let x = (bounds["X"] as? NSNumber)?.doubleValue ?? 0
+            let y = (bounds["Y"] as? NSNumber)?.doubleValue ?? 0
+            let width = (bounds["Width"] as? NSNumber)?.doubleValue ?? 0
+            let height = (bounds["Height"] as? NSNumber)?.doubleValue ?? 0
+            rect = CGRect(x: x, y: y, width: width, height: height)
+        }
+        let name = item[kCGWindowName as String] as? String ?? ""
+        windows.append(OptCWindowInfo(windowNumber: number, layer: layer, bounds: rect, name: name))
+    }
+    return windows
+}
+
+private func optCCardWindows(for pid: Int32) -> [OptCWindowInfo] {
+    optCOnScreenWindows(for: pid).filter { window in
+        window.layer == optCCardWindowLayer && window.bounds.width >= 200 && window.bounds.height >= 30
+    }
+}
+
+private func optCWindowSummary(for pid: Int32) -> String {
+    let windows = optCOnScreenWindows(for: pid)
+    if windows.isEmpty { return "none" }
+    return windows.map { window in
+        let rect = window.bounds
+        return "layer=\(window.layer) id=\(window.windowNumber) "
+            + "rect=\(Int(rect.origin.x)),\(Int(rect.origin.y)),\(Int(rect.width))x\(Int(rect.height)) "
+            + "name=\(window.name)"
+    }.joined(separator: "; ")
+}
+
+private func optCMainWindowPresent(for pid: Int32) -> Bool {
+    optCOnScreenWindows(for: pid).contains { window in
+        window.layer == 0 && window.bounds.width >= 700 && window.bounds.height >= 500
+    }
+}
+
+private func optCWaitForMainWindow(pid: Int32, timeout: TimeInterval) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if !processAlive(pid) { return false }
+        if optCMainWindowPresent(for: pid) { return true }
+        usleep(100_000)
+    }
+    return false
+}
+
+private func optCActivateEditor(editorPID: Int32, port: Int) {
+    let axEditor = AXUIElementCreateApplication(editorPID)
+    _ = AXUIElementSetMessagingTimeout(axEditor, 2.0)
+    _ = setAXBool(axEditor, "AXFrontmost", true)
+    _ = try? optCHTTPJSON(port: port, method: "POST", path: "/activate", body: ["field": "a"])
+}
+
+private func optCEnsureEditorFrontmost(editorPID: Int32, port: Int, timeout: TimeInterval) throws -> OptCEditorState {
+    let deadline = Date().addingTimeInterval(timeout)
+    var lastState: OptCEditorState?
+    var lastError: String?
+    while Date() < deadline {
+        optCActivateEditor(editorPID: editorPID, port: port)
+        usleep(120_000)
+        do {
+            let state = try optCEditorState(port: port)
+            lastState = state
+            if state.isActive, state.windowIsKey, state.focusedField == "a", state.frontmostPID == Int(editorPID) {
+                return state
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+        usleep(120_000)
+    }
+    let detail = lastState?.summary ?? lastError ?? "no editor state"
+    throw VerificationFailure(message: "SyntheticAXEditor did not become frontmost with field a focused: \(detail)")
+}
+
+private let optCKeyCodes: [Character: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+    "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+    "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26,
+    "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35,
+    "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45,
+    "m": 46, ".": 47, " ": 49,
+]
+
+private func optCTypeText(_ text: String) throws {
+    let source = CGEventSource(stateID: .hidSystemState)
+    for character in text {
+        guard let keyCode = optCKeyCodes[character] else {
+            throw VerificationFailure(message: "no CGEvent key code mapping for character \(character)")
+        }
+        guard
+            let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+            let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        else {
+            throw VerificationFailure(message: "could not create CGEvent for character \(character)")
+        }
+        down.flags = []
+        up.flags = []
+        down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        down.post(tap: .cghidEventTap)
+        usleep(12_000)
+        up.post(tap: .cghidEventTap)
+        usleep(18_000)
+    }
+}
+
+private func buildOptCEditorFixture(repoRoot: URL, destination: URL) throws -> URL {
+    let fileManager = FileManager.default
+    let source = repoRoot.appendingPathComponent("scripts/fixtures/SyntheticAXEditor/main.swift")
+    let plist = repoRoot.appendingPathComponent("scripts/fixtures/SyntheticAXEditor/Info.plist")
+    guard fileManager.isReadableFile(atPath: source.path), fileManager.isReadableFile(atPath: plist.path) else {
+        throw VerificationFailure(message: "missing SyntheticAXEditor fixture sources under \(repoRoot.path)")
+    }
+    let app = destination.appendingPathComponent("SyntheticAXEditor.app")
+    let macos = app.appendingPathComponent("Contents/MacOS")
+    let resources = app.appendingPathComponent("Contents/Resources")
+    try? fileManager.removeItem(at: app)
+    try fileManager.createDirectory(at: macos, withIntermediateDirectories: true)
+    try fileManager.createDirectory(at: resources, withIntermediateDirectories: true)
+    let binary = macos.appendingPathComponent("SyntheticAXEditor")
+    let compile = try runProcess(
+        "/usr/bin/xcrun",
+        [
+            "swiftc", "-swift-version", "5", "-warnings-as-errors",
+            "-framework", "AppKit", source.path, "-o", binary.path,
+        ]
+    )
+    guard compile.status == 0, fileManager.isExecutableFile(atPath: binary.path) else {
+        let stderr = String(decoding: compile.stderr, as: UTF8.self).suffix(1200)
+        throw VerificationFailure(
+            message: "SyntheticAXEditor fixture failed to compile (exit \(compile.status)): \(stderr)"
+        )
+    }
+    let targetPlist = app.appendingPathComponent("Contents/Info.plist")
+    try fileManager.copyItem(at: plist, to: targetPlist)
+    let lint = try runProcess("/usr/bin/plutil", ["-lint", targetPlist.path])
+    guard lint.status == 0 else {
+        throw VerificationFailure(message: "SyntheticAXEditor Info.plist is invalid")
+    }
+    let sign = try runProcess("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app.path])
+    guard sign.status == 0 else {
+        let stderr = String(decoding: sign.stderr, as: UTF8.self).suffix(600)
+        throw VerificationFailure(message: "SyntheticAXEditor ad-hoc signing failed: \(stderr)")
+    }
+    return binary
+}
+
+private func optCReadJSONFile(at url: URL) -> [String: Any]? {
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+private func optCWaitForJSONFile(at url: URL, timeout: TimeInterval) -> [String: Any]? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if let object = optCReadJSONFile(at: url) { return object }
+        usleep(50_000)
+    }
+    return nil
+}
+
+private final class OptCMockOpenRouter: @unchecked Sendable {
+    let host = "127.0.0.1"
+    let port: UInt16
+
+    private let listenFD: Int32
+    private let queue = DispatchQueue(label: "refine-reed-opt-c-mock-openrouter")
+    private let lock = NSLock()
+    private var stopped = false
+    private var recordedUserTexts: [String] = []
+
+    init() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw VerificationFailure(message: "mock OpenRouter socket failed: \(errno)")
+        }
+        var reuse: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bindResult = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                bind(fd, socketAddress, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindResult == 0 else {
+            let code = errno
+            close(fd)
+            throw VerificationFailure(message: "mock OpenRouter bind failed: \(code)")
+        }
+        guard listen(fd, 8) == 0 else {
+            let code = errno
+            close(fd)
+            throw VerificationFailure(message: "mock OpenRouter listen failed: \(code)")
+        }
+        var bound = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameResult = withUnsafeMutablePointer(to: &bound) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                getsockname(fd, socketAddress, &length)
+            }
+        }
+        guard nameResult == 0 else {
+            let code = errno
+            close(fd)
+            throw VerificationFailure(message: "mock OpenRouter getsockname failed: \(code)")
+        }
+        guard bound.sin_family == sa_family_t(AF_INET),
+            bound.sin_addr.s_addr == inet_addr("127.0.0.1")
+        else {
+            close(fd)
+            throw VerificationFailure(message: "mock OpenRouter listener is not bound to 127.0.0.1")
+        }
+        listenFD = fd
+        port = UInt16(bigEndian: bound.sin_port)
+        queue.async { [weak self] in self?.acceptLoop() }
+    }
+
+    deinit {
+        stop()
+    }
+
+    var endpointURLString: String {
+        "http://127.0.0.1:\(port)/api/v1/chat/completions"
+    }
+
+    var requests: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedUserTexts
+    }
+
+    var requestCount: Int {
+        requests.count
+    }
+
+    func stop() {
+        lock.lock()
+        let alreadyStopped = stopped
+        stopped = true
+        lock.unlock()
+        guard !alreadyStopped else { return }
+        shutdown(listenFD, SHUT_RDWR)
+        close(listenFD)
+    }
+
+    private func acceptLoop() {
+        while true {
+            let client = accept(listenFD, nil, nil)
+            if client < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            var noSignal: Int32 = 1
+            _ = setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            handle(client)
+            close(client)
+        }
+    }
+
+    private func handle(_ client: Int32) {
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let separator = Data("\r\n\r\n".utf8)
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        var headerRange: Range<Data.Index>?
+        var contentLength = 0
+        while headerRange == nil {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                read(client, raw.baseAddress, raw.count)
+            }
+            if count <= 0 { return }
+            data.append(contentsOf: buffer[0..<count])
+            if data.count > 1_048_576 { return }
+            if let range = data.range(of: separator) {
+                headerRange = range
+                let headerText = String(decoding: data[..<range.lowerBound], as: UTF8.self)
+                for line in headerText.components(separatedBy: "\r\n").dropFirst() {
+                    let parts = line.split(separator: ":", maxSplits: 1)
+                    guard parts.count == 2 else { continue }
+                    if parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
+                        contentLength = Int(parts[1].trimmingCharacters(in: .whitespaces)) ?? 0
+                    }
+                }
+            }
+        }
+        guard let headerRange else { return }
+        let bodyStart = headerRange.upperBound
+        while data.count < bodyStart + contentLength {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                read(client, raw.baseAddress, raw.count)
+            }
+            if count <= 0 { return }
+            data.append(contentsOf: buffer[0..<count])
+            if data.count > 1_048_576 { return }
+        }
+        let bodyEnd = min(data.count, bodyStart + contentLength)
+        let body = data.subdata(in: bodyStart..<bodyEnd)
+        let userText = Self.userText(from: body)
+        lock.lock()
+        recordedUserTexts.append(userText)
+        lock.unlock()
+
+        let content: String
+        if userText.contains("my nama is maksym") {
+            content = Self.suggestionJSON(
+                "My name is Maksym.",
+                "Capitalize the sentence and proper noun, fix the spelling of name, and add a period.",
+                "spelling"
+            )
+        } else {
+            content = Self.suggestionJSON(userText, "No changes.", "style")
+        }
+        let payload = Self.chatCompletion(content: content)
+        let head =
+            "HTTP/1.1 200 OK\r\n"
+            + "Content-Type: application/json\r\n"
+            + "Content-Length: \(payload.count)\r\n"
+            + "Connection: close\r\n\r\n"
+        var response = Data(head.utf8)
+        response.append(payload)
+        response.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let written = write(client, base + offset, raw.count - offset)
+                if written <= 0 { break }
+                offset += written
+            }
+        }
+    }
+
+    private static func userText(from body: Data) -> String {
+        guard
+            let raw = try? JSONSerialization.jsonObject(with: body),
+            let object = raw as? [String: Any],
+            let messages = object["messages"] as? [[String: Any]],
+            let last = messages.last,
+            let content = last["content"] as? String
+        else { return "" }
+        return content
+    }
+
+    private static func suggestionJSON(_ suggestion: String, _ explanation: String, _ category: String) -> String {
+        let object: [String: String] = [
+            "suggestion": suggestion,
+            "explanation": explanation,
+            "category": category,
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    private static func chatCompletion(content: String) -> Data {
+        let object: [String: Any] = [
+            "id": "chatcmpl-opt-c-test",
+            "object": "chat.completion",
+            "model": "google/gemma-4-26b-a4b-it",
+            "choices": [
+                [
+                    "index": 0,
+                    "message": ["role": "assistant", "content": content],
+                    "finish_reason": "stop",
+                ]
+            ],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+}
+
+private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
+    let fileManager = FileManager.default
+    let artifacts = options.artifactsURL.appendingPathComponent("opt-c")
+    let home = artifacts.appendingPathComponent("home")
+    let tmp = artifacts.appendingPathComponent("tmp")
+    let fixtureDirectory = artifacts.appendingPathComponent("fixture")
+    let editorLog = artifacts.appendingPathComponent("editor.log")
+    let appStdout = artifacts.appendingPathComponent("activation.stdout.log")
+    let appStderr = artifacts.appendingPathComponent("activation.stderr.log")
+    let evidenceURL = artifacts.appendingPathComponent("evidence.json")
+    var evidence: [String: Any] = [
+        "hosted": true,
+        "passed": false,
+        "suite": "packaged-opt-c",
+    ]
+    var server: OptCMockOpenRouter?
+    var editorProcess: Process?
+    var editorLogHandle: FileHandle?
+    var launchState: LaunchState?
+
+    defer {
+        if let process = editorProcess {
+            if process.isRunning { process.terminate() }
+            let deadline = Date().addingTimeInterval(2.0)
+            while process.isRunning && Date() < deadline { usleep(10_000) }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            process.waitUntilExit()
+        }
+        try? editorLogHandle?.close()
+        launchState?.cleanup()
+        server?.stop()
+    }
+
+    do {
+        if fileManager.fileExists(atPath: artifacts.path) {
+            try fileManager.removeItem(at: artifacts)
+        }
+        try fileManager.createDirectory(at: artifacts, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: home, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
+
+        let editorBinary = try buildOptCEditorFixture(repoRoot: options.repoRoot, destination: fixtureDirectory)
+        evidence["fixture_built"] = true
+
+        let mock = try OptCMockOpenRouter()
+        server = mock
+        evidence["mock_bind_port"] = Int(mock.port)
+
+        let readyURL = artifacts.appendingPathComponent("editor-ready.json")
+        guard fileManager.createFile(atPath: editorLog.path, contents: nil) else {
+            throw VerificationFailure(message: "could not create SyntheticAXEditor log file")
+        }
+        let logHandle = try FileHandle(forWritingTo: editorLog)
+        editorLogHandle = logHandle
+        let editor = Process()
+        editor.executableURL = editorBinary
+        editor.arguments = ["--ready-file", readyURL.path, "--onscreen", "--focus", "a"]
+        editor.standardOutput = logHandle
+        editor.standardError = logHandle
+        do {
+            try editor.run()
+        } catch {
+            throw VerificationFailure(
+                message: "could not launch SyntheticAXEditor fixture: \(error.localizedDescription)"
+            )
+        }
+        editorProcess = editor
+        let editorPID = editor.processIdentifier
+        evidence["editor_pid"] = Int(editorPID)
+
+        guard
+            let ready = optCWaitForJSONFile(at: readyURL, timeout: 8.0),
+            let readyPID = ready["pid"] as? Int, readyPID == Int(editorPID),
+            let mode = ready["mode"] as? String, mode == "editor",
+            let bindHost = ready["bind_host"] as? String, bindHost == "127.0.0.1",
+            let bindPort = ready["bind_port"] as? Int, (1...65_535).contains(bindPort)
+        else {
+            let log = logText(at: editorLog)
+            throw VerificationFailure(
+                message: "SyntheticAXEditor did not write a valid loopback ready file: "
+                    + "\(optCReadJSONFile(at: readyURL) ?? [:]) log=\(log.suffix(400))"
+            )
+        }
+        let editorPort = bindPort
+        evidence["editor_bind"] = "127.0.0.1:\(editorPort)"
+
+        launchState = LaunchState()
+        let launchEnvironment: [String: String] = [
+            "HOME": home.path,
+            "CFFIXED_USER_HOME": home.path,
+            "TMPDIR": tmp.path,
+            "REED_SKIP_AX_PROMPT": "1",
+            "REED_SKIP_LOGIN_ITEM": "1",
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "github-hosted",
+            "REED_TEST_OPENROUTER_OVERRIDE": "1",
+            "REED_TEST_OPENROUTER_ENDPOINT": mock.endpointURLString,
+            "REED_TEST_OPENROUTER_API_KEY": "fixture-key-not-real",
+        ]
+        var mergedEnvironment = ProcessInfo.processInfo.environment
+        mergedEnvironment.removeValue(forKey: "REED_FORCE_UNTRUSTED_FOR_TEST")
+        for (key, value) in launchEnvironment { mergedEnvironment[key] = value }
+        var openArguments = ["-n"]
+        for (key, value) in launchEnvironment.sorted(by: { $0.key < $1.key }) {
+            openArguments.append(contentsOf: ["--env", "\(key)=\(value)"])
+        }
+        openArguments.append(contentsOf: [
+            "--stdout", appStdout.path,
+            "--stderr", appStderr.path,
+            options.appURL.path,
+        ])
+        let openResult = try runProcess(openBinary, openArguments, environment: mergedEnvironment)
+        guard openResult.status == 0 else {
+            let openError = String(decoding: openResult.stderr, as: UTF8.self).prefix(300)
+            throw VerificationFailure(
+                message: "packaged opt-c launch failed with exit \(openResult.status): \(openError)"
+            )
+        }
+
+        guard let state = launchState else {
+            throw VerificationFailure(message: "launch state was not initialized")
+        }
+        var appPID: Int32?
+        let launchDeadline = Date().addingTimeInterval(8.0)
+        while Date() < launchDeadline {
+            let newPIDs = refinePIDs().subtracting(state.baselinePIDs)
+            if let pid = newPIDs.sorted().first {
+                appPID = pid
+                state.createdPIDs.formUnion(newPIDs)
+                break
+            }
+            usleep(100_000)
+        }
+        guard let appPID else {
+            throw VerificationFailure(message: "packaged opt-c launch did not create a new RefineReed process")
+        }
+        evidence["app_pid"] = Int(appPID)
+
+        guard optCWaitForMainWindow(pid: appPID, timeout: 10.0) else {
+            throw VerificationFailure(
+                message: "packaged app did not show its launch window (windows=\(optCWindowSummary(for: appPID)); "
+                    + "stderr=\(logText(at: appStderr).suffix(400)))"
+            )
+        }
+        evidence["main_window_present"] = true
+
+        let initialEditorState = try optCEnsureEditorFrontmost(
+            editorPID: editorPID,
+            port: editorPort,
+            timeout: 8.0
+        )
+        evidence["editor_frontmost"] = true
+        evidence["editor_focused_field"] = initialEditorState.focusedField ?? ""
+        usleep(300_000)
+
+        let original = "my nama is maksym"
+        let suggested = "My name is Maksym."
+
+        guard optCCardWindows(for: appPID).isEmpty else {
+            throw VerificationFailure(
+                message: "suggestion card window was visible before any suggestion: "
+                    + "\(optCWindowSummary(for: appPID))"
+            )
+        }
+
+        // Negative control: Option+C before a suggestion is ready must reach the
+        // frontmost editor and type a cedilla, proving CGEvent delivery and scoping.
+        postKey(8, flags: .maskAlternate)
+        let typedCedilla = waitFor(timeout: 2.0) {
+            (try? optCEditorState(port: editorPort))?.fields["a"] == "ç"
+        }
+        guard typedCedilla else {
+            let state = try? optCEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "negative control Option+C did not type ç into the frontmost editor before a suggestion: "
+                    + "\(state?.summary ?? "no editor state")"
+            )
+        }
+        evidence["negative_control_text"] = "ç"
+        evidence["negative_control_mock_requests"] = mock.requestCount
+        guard mock.requestCount == 0 else {
+            throw VerificationFailure(
+                message: "negative control Option+C triggered a mock OpenRouter request: \(mock.requests)"
+            )
+        }
+        guard optCCardWindows(for: appPID).isEmpty else {
+            throw VerificationFailure(
+                message: "negative control Option+C showed a suggestion card: \(optCWindowSummary(for: appPID))"
+            )
+        }
+
+        _ = try optCHTTPJSON(
+            port: editorPort,
+            method: "POST",
+            path: "/text",
+            body: ["field": "a", "text": "", "selection": [0, 0]]
+        )
+        let cleared = waitFor(timeout: 2.0) {
+            (try? optCEditorState(port: editorPort))?.fields["a"] == ""
+        }
+        guard cleared else {
+            let state = try? optCEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "could not clear the synthetic editor after the negative control: "
+                    + "\(state?.summary ?? "no editor state")"
+            )
+        }
+        usleep(350_000)
+        guard mock.requestCount == 0 else {
+            throw VerificationFailure(
+                message: "clearing the negative control text still uploaded to the mock: \(mock.requests)"
+            )
+        }
+
+        try optCTypeText(original)
+        let typedOriginal = waitFor(timeout: 2.0) {
+            (try? optCEditorState(port: editorPort))?.fields["a"] == original
+        }
+        guard typedOriginal else {
+            let state = try? optCEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "CGEvent typing did not produce the original editor text: \(state?.summary ?? "no state")"
+            )
+        }
+        evidence["typed_with_cgevent"] = true
+
+        let gotRequest = waitFor(timeout: 6.0) { mock.requestCount >= 1 }
+        guard gotRequest else {
+            let state = try? optCEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "packaged app did not call the mock OpenRouter after typing; "
+                    + "editor=\(state?.summary ?? "no state") windows=\(optCWindowSummary(for: appPID)) "
+                    + "stderr=\(logText(at: appStderr).suffix(400))"
+            )
+        }
+        guard mock.requestCount == 1 else {
+            throw VerificationFailure(
+                message: "expected exactly one mock OpenRouter request after typing, got \(mock.requestCount): "
+                    + "\(mock.requests)"
+            )
+        }
+        guard mock.requests.first?.contains(original) == true else {
+            throw VerificationFailure(
+                message: "mock OpenRouter request did not contain the typed sentence: \(mock.requests)"
+            )
+        }
+        evidence["mock_requests_after_typing"] = mock.requestCount
+
+        let settleDeadline = Date().addingTimeInterval(1.0)
+        while Date() < settleDeadline {
+            if !optCCardWindows(for: appPID).isEmpty {
+                throw VerificationFailure(
+                    message: "suggestion card appeared without Option+C (windows=\(optCWindowSummary(for: appPID)))"
+                )
+            }
+            usleep(50_000)
+        }
+        let stateBeforeOptionC = try optCEditorState(port: editorPort)
+        guard stateBeforeOptionC.fields["a"] == original else {
+            throw VerificationFailure(
+                message: "editor text changed while waiting for the suggestion: \(stateBeforeOptionC.summary)"
+            )
+        }
+        guard mock.requestCount == 1 else {
+            throw VerificationFailure(
+                message: "mock OpenRouter received extra requests before Option+C: \(mock.requests)"
+            )
+        }
+        guard optCCardWindows(for: appPID).isEmpty else {
+            throw VerificationFailure(
+                message: "suggestion card was on screen before Option+C: \(optCWindowSummary(for: appPID))"
+            )
+        }
+        evidence["card_before_opt_c"] = false
+        evidence["window_layers_before_opt_c"] = optCWindowSummary(for: appPID)
+
+        postKey(8, flags: .maskAlternate)
+        let cardAppeared = waitFor(timeout: 3.0) {
+            !optCCardWindows(for: appPID).isEmpty
+        }
+        let cardsAfter = optCCardWindows(for: appPID)
+        let stateAfterOptionC = try optCEditorState(port: editorPort)
+        guard cardAppeared, let card = cardsAfter.first else {
+            throw VerificationFailure(
+                message: "Option+C with a ready suggestion did not reveal the suggestion card; "
+                    + "editor=\(stateAfterOptionC.summary) windows=\(optCWindowSummary(for: appPID)) "
+                    + "mock_requests=\(mock.requests)"
+            )
+        }
+        guard stateAfterOptionC.fields["a"] == original else {
+            throw VerificationFailure(
+                message: "Option+C leaked into the focused editor: expected \"\(original)\", "
+                    + "got \"\(stateAfterOptionC.fields["a"] ?? "")\""
+            )
+        }
+        evidence["card_after_opt_c"] = true
+        evidence["card_window"] = [
+            "layer": card.layer,
+            "window_number": card.windowNumber,
+            "width": Int(card.bounds.width),
+            "height": Int(card.bounds.height),
+        ]
+        evidence["text_after_opt_c"] = stateAfterOptionC.fields["a"] ?? ""
+        usleep(150_000)
+
+        postKey(48, flags: [])
+        let applied = waitFor(timeout: 3.0) {
+            (try? optCEditorState(port: editorPort))?.fields["a"] == suggested
+        }
+        guard applied else {
+            let state = try? optCEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "Tab did not apply the suggestion to the editor: expected \"\(suggested)\", "
+                    + "got \"\(state?.fields["a"] ?? "")\" windows=\(optCWindowSummary(for: appPID))"
+            )
+        }
+        let cardGone = waitFor(timeout: 2.0) { optCCardWindows(for: appPID).isEmpty }
+        let finalState = try optCEditorState(port: editorPort)
+        guard finalState.fields["a"] == suggested else {
+            throw VerificationFailure(
+                message: "editor text after Tab was \"\(finalState.fields["a"] ?? "")\", expected \"\(suggested)\""
+            )
+        }
+        guard cardGone else {
+            throw VerificationFailure(
+                message: "suggestion card remained on screen after Tab: \(optCWindowSummary(for: appPID))"
+            )
+        }
+        usleep(350_000)
+        guard mock.requestCount == 1 else {
+            throw VerificationFailure(
+                message: "applied text triggered an extra mock OpenRouter request: \(mock.requests)"
+            )
+        }
+        guard optCCardWindows(for: appPID).isEmpty else {
+            throw VerificationFailure(
+                message: "suggestion card reappeared after Tab: \(optCWindowSummary(for: appPID))"
+            )
+        }
+
+        evidence["text_after_tab"] = finalState.fields["a"] ?? ""
+        evidence["card_after_tab"] = false
+        evidence["mock_requests"] = mock.requestCount
+        evidence["passed"] = true
+        evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        try? writeJSON(evidence, to: evidenceURL)
+        print(
+            "opt-c: PASS app=\"\(options.appURL.lastPathComponent)\" editor_frontmost=true "
+                + "negative_control=\"ç\" card_before_opt_c=false card_after_opt_c=true "
+                + "text_after_opt_c=\"\(stateAfterOptionC.fields["a"] ?? "")\" "
+                + "text_after_tab=\"\(finalState.fields["a"] ?? "")\" "
+                + "card_after_tab=false mock_requests=\(mock.requestCount)"
+        )
+        fflush(stdout)
+        return 0
+    } catch {
+        let message = (error as? VerificationFailure)?.message ?? error.localizedDescription
+        launchState?.cleanup()
+        let stdoutText = logText(at: appStdout)
+        let stderrText = logText(at: appStderr)
+        evidence["passed"] = false
+        evidence["error"] = message
+        evidence["mock_requests_observed"] = server?.requests ?? []
+        evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        try? writeJSON(evidence, to: evidenceURL)
+        writeStandardError("opt-c: FAILED: \(message)")
+        if let server {
+            writeStandardError("opt-c: mock requests: \(server.requests)")
+        }
+        if !stdoutText.isEmpty { writeStandardError("opt-c: app stdout:\n\(stdoutText)") }
+        if !stderrText.isEmpty { writeStandardError("opt-c: app stderr:\n\(stderrText)") }
+        return 1
+    }
+}
+
 private func runVerification(_ options: VerifierOptions) -> Int32 {
     let app = options.appURL
     let executable = app.appendingPathComponent("Contents").appendingPathComponent("MacOS").appendingPathComponent(
@@ -2237,7 +3127,10 @@ private func main() -> Int32 {
         )
         return 2
     }
-    return runVerification(parseOptions())
+    let options = parseOptions()
+    let baseStatus = runVerification(options)
+    guard baseStatus == 0 else { return baseStatus }
+    return runOptCVerification(options)
 }
 
 exit(main())
