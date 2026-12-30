@@ -170,7 +170,7 @@ private final class CarbonSuggestionHotKeyDriver: SuggestionHotKeyDriver {
             hotKey.modifiers,
             EventHotKeyID(signature: hotKey.id.signature, id: hotKey.id.id),
             GetApplicationEventTarget(),
-            OptionBits(kEventHotKeyExclusive),
+            OptionBits(0),
             &ref
         )
         guard status == noErr, let ref else { return nil }

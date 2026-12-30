@@ -162,7 +162,7 @@ SUMMARY="$(grep -E 'Test run with' "$SWIFT_LOG" | tail -1 || true)"
 say "swift test: ${SUMMARY:-passed}"
 
 MISSING_EVIDENCE=0
-for name in happy-path stale-focus existing-field; do
+for name in happy-path stale-focus existing-field opt-c-reveal; do
     if [ ! -s "$EVIDENCE/$name.json" ]; then
         say "verify-ax: FAIL: missing evidence artifact $name.json; AX tests were skipped or did not run"
         MISSING_EVIDENCE=1
@@ -181,6 +181,7 @@ base = pathlib.Path(sys.argv[1])
 happy = json.loads((base / "happy-path.json").read_text(encoding="utf-8"))
 stale = json.loads((base / "stale-focus.json").read_text(encoding="utf-8"))
 existing = json.loads((base / "existing-field.json").read_text(encoding="utf-8"))
+opt_c = json.loads((base / "opt-c-reveal.json").read_text(encoding="utf-8"))
 
 assert happy["editor_pid"] != happy["test_pid"], happy
 assert happy["bundle_id"] == "com.refinereed.fixture.SyntheticAXEditor", happy
@@ -206,14 +207,24 @@ assert existing["requests_after_edit"] == 1, existing
 assert existing["edited_text"] != existing["initial_text"], existing
 assert existing["helper_is_active"] is False, existing
 
+assert opt_c["original"] == "my nama is maksym", opt_c
+assert opt_c["text_after_opt_c"] == "my nama is maksym", opt_c
+assert opt_c["text_after_tab"] == "My name is Maksym.", opt_c
+assert opt_c["revealed_by_hotkey"] is True, opt_c
+assert opt_c["applied_by_hotkey"] is True, opt_c
+assert opt_c["server_requests"] == 1, opt_c
+assert opt_c["helper_is_active"] is False, opt_c
+
 print(
-    "evidence: happy_pid={} test_pid={} requests={} stale_requests={} existing_before={} existing_after={}".format(
+    "evidence: happy_pid={} test_pid={} requests={} stale_requests={} existing_before={} existing_after={} opt_c_revealed={} opt_c_applied={}".format(
         happy["editor_pid"],
         happy["test_pid"],
         happy["server_requests"],
         stale["server_requests"],
         existing["requests_before_edit"],
         existing["requests_after_edit"],
+        opt_c["revealed_by_hotkey"],
+        opt_c["applied_by_hotkey"],
     )
 )
 PY

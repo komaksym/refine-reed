@@ -517,6 +517,31 @@ struct NativeOverlayKeyboardTests {
         #expect(driver.activeHotKeys.isEmpty)
     }
 
+    @Test("Real Carbon hotkey driver registers Option+C, Tab and Esc cleanly without paramErr")
+    func realCarbonHotKeyDriverRegistersCleanly() {
+        let suggestion = makeSuggestion()
+        var phase: WatcherPhase = .suggesting(suggestion)
+        var cardVisible = false
+        let monitor = SuggestionKeyMonitor(
+            cardVisibleProvider: { cardVisible },
+            phaseProvider: { phase },
+            canApplyProvider: { true },
+            actionHandler: { _ in }
+        )
+        defer { monitor.stop() }
+
+        monitor.start()
+        #expect(monitor.isMonitoring)
+
+        cardVisible = true
+        monitor.start()
+        #expect(monitor.isMonitoring)
+
+        phase = .idle
+        monitor.start()
+        #expect(!monitor.isMonitoring)
+    }
+
     @Test("Wave geometry stays under affected word rects with red removed and blue inserted waves")
     func waveGeometry() throws {
         let firstWord = CGRect(x: 100, y: 200, width: 64, height: 18)

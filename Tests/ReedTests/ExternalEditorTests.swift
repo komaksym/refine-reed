@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 import Darwin
 import Foundation
 import Network
@@ -660,6 +661,43 @@ private func pumpBriefly(_ seconds: TimeInterval) async {
     }
 }
 
+@MainActor
+private func pumpEventsUntil(
+    timeout: TimeInterval = 4,
+    _ condition: @MainActor () -> Bool
+) async -> Bool {
+    let app = NSApplication.shared
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if condition() { return true }
+        while let event = app.nextEvent(
+            matching: .any,
+            until: nil,
+            inMode: .default,
+            dequeue: true
+        ) {
+            app.sendEvent(event)
+            if condition() { return true }
+        }
+        spinMainRunLoop(0.002)
+        try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    return condition()
+}
+
+private func postGlobalKey(virtualKey: CGKeyCode, flags: CGEventFlags = []) throws {
+    guard
+        let down = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
+        let up = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false)
+    else {
+        throw AXHarnessFailure.protocolViolation("Could not synthesize CGEvent for key \(virtualKey)")
+    }
+    down.flags = flags
+    up.flags = flags
+    down.post(tap: .cghidEventTap)
+    up.post(tap: .cghidEventTap)
+}
+
 private func writeEvidence(_ name: String, payload: [String: Any]) throws {
     guard
         let directoryPath = ProcessInfo.processInfo.environment[AXHarnessEnvironment.evidenceDirectoryKey],
@@ -958,6 +996,137 @@ struct ExternalEditorTests {
                 "requests_after_edit": server.requests.count,
                 "edited_text": finalState.fields["a"]?.text ?? "",
                 "suggestion_original": suggestion.original,
+                "helper_is_active": finalState.isActive,
+            ]
+        )
+    }
+
+    @Test("English suggestion registers real Option+C hotkey, reveals card via CGEvent, and applies via Tab")
+    func optCRevealsAndTabAppliesEnglishSuggestion() async throws {
+        let fixturePath = try AXHarnessEnvironment.requireFixturePath()
+        let _ = NSApplication.shared
+        let original = "my nama is maksym"
+        let suggested = "My name is Maksym."
+        let server = LoopbackMockOpenRouter { request in
+            let user = requestUserText(request)
+            if user.contains("my nama is maksym") {
+                return .chatCompletion(
+                    content: suggestionJSON(
+                        suggested,
+                        "Capitalize the sentence and proper noun, fix the spelling of name, and add a period.",
+                        "spelling"
+                    )
+                )
+            }
+            return .chatCompletion(content: suggestionJSON(user, "No changes.", "style"))
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let editor = try await SyntheticEditorFixture.launch(fixturePath: fixturePath)
+        defer { editor.shutdown() }
+        let harness = try makeHarness(server: server, editor: editor)
+        defer { harness.watcher.stop() }
+
+        let cardController = SuggestionCardController(presentsWindows: false)
+        var revealedByHotkey = false
+        var appliedByHotkey = false
+        let keyMonitor = SuggestionKeyMonitor(
+            cardVisibleProvider: { cardController.isVisible },
+            phaseProvider: { harness.coordinator.phase },
+            canApplyProvider: { harness.coordinator.canApply },
+            actionHandler: { action in
+                switch action {
+                case .toggleReveal:
+                    revealedByHotkey = true
+                    if cardController.isVisible {
+                        cardController.conceal()
+                    } else {
+                        cardController.reveal()
+                    }
+                case .apply:
+                    appliedByHotkey = true
+                    harness.coordinator.acceptSuggestion()
+                case .dismiss:
+                    harness.coordinator.dismiss()
+                case .ignore:
+                    break
+                }
+            }
+        )
+        defer { keyMonitor.stop() }
+
+        let syncMonitor: @MainActor () -> Void = {
+            if SuggestionKeyScope.isActive(
+                cardVisible: cardController.isVisible,
+                phase: harness.coordinator.phase,
+                canApply: harness.coordinator.canApply
+            ) {
+                keyMonitor.start()
+            } else {
+                keyMonitor.stop()
+            }
+        }
+        cardController.onVisibilityChange = { _ in syncMonitor() }
+        harness.coordinator.onStateChange = { phase in
+            harness.recorder.phases.append(phase)
+            cardController.update(
+                phase: phase,
+                coordinator: harness.coordinator,
+                anchor: nil,
+                revealOnHover: true
+            )
+            syncMonitor()
+        }
+
+        try await editor.setText(
+            field: "a",
+            text: original,
+            selection: NSRange(location: (original as NSString).length, length: 0)
+        )
+        let gotSuggestion = await pumpEventsUntil {
+            harness.coordinator.phase.suggestion != nil
+        }
+        #expect(gotSuggestion)
+        #expect(!cardController.isVisible)
+        #expect(keyMonitor.isMonitoring)
+
+        try postGlobalKey(virtualKey: CGKeyCode(kVK_ANSI_C), flags: .maskAlternate)
+        let revealed = await pumpEventsUntil {
+            cardController.isVisible
+        }
+        #expect(revealed)
+        #expect(revealedByHotkey)
+        #expect(keyMonitor.isMonitoring)
+
+        let stateAfterOptC = try await editor.state()
+        #expect(stateAfterOptC.fields["a"]?.text == original)
+
+        try postGlobalKey(virtualKey: CGKeyCode(SuggestionKeyRouter.tabKeyCode))
+        let applied = await pumpEventsUntil {
+            harness.coordinator.phase == .idle
+        }
+        #expect(applied)
+        #expect(appliedByHotkey)
+        #expect(!cardController.isVisible)
+        #expect(!keyMonitor.isMonitoring)
+
+        await pumpBriefly(0.05)
+        let finalState = try await editor.state()
+        #expect(finalState.fields["a"]?.text == suggested)
+        #expect(server.requests.count == 1)
+
+        try writeEvidence(
+            "opt-c-reveal",
+            payload: [
+                "editor_pid": Int(editor.pid),
+                "test_pid": Int(getpid()),
+                "original": original,
+                "text_after_opt_c": stateAfterOptC.fields["a"]?.text ?? "",
+                "text_after_tab": finalState.fields["a"]?.text ?? "",
+                "revealed_by_hotkey": revealedByHotkey,
+                "applied_by_hotkey": appliedByHotkey,
+                "server_requests": server.requests.count,
                 "helper_is_active": finalState.isActive,
             ]
         )

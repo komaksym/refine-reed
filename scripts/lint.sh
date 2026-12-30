@@ -46,8 +46,8 @@ fi
 if ! grep -q 'RegisterEventHotKey' Sources/ReedKit/SuggestionKeyMonitor.swift; then
     fail "SuggestionKeyMonitor must use RegisterEventHotKey"
 fi
-if ! grep -q 'kEventHotKeyExclusive' Sources/ReedKit/SuggestionKeyMonitor.swift; then
-    fail "SuggestionKeyMonitor must register exclusive hotkeys"
+if grep -q 'kEventHotKeyExclusive' Sources/ReedKit/SuggestionKeyMonitor.swift; then
+    fail "SuggestionKeyMonitor must not pass kEventHotKeyExclusive (returns paramErr -50 on macOS)"
 fi
 if ! grep -q 'keyCode' Sources/ReedKit/SuggestionKeyMonitor.swift; then
     fail "SuggestionKeyMonitor is missing key-code filtering"
