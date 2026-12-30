@@ -1,11 +1,11 @@
 # Refine Reed
 
-Local proofreading, correction history, and weekly writing coaching for Polish and English text input. It checks the active field after a typing pause and turns accepted fixes into progress feedback.
+Local proofreading, correction history, and weekly writing coaching for Polish and English text input. It checks the active field on demand when you press `⌃⇧Space` and turns accepted fixes into progress feedback.
 
 ## Language
 
 **Typing Watcher**:
-An always-on background observer that checks the active text field after a short typing pause, without requiring a manual on/off toggle.
+An always-on Accessibility observer that stays silent while you type and reads the active text field only when you press `⌃⇧Space`, without requiring a manual on/off toggle.
 _Avoid_: Keylogger, listener, toggleable checker
 
 **App Exclusion List**:
@@ -13,7 +13,7 @@ The set of applications and sensitive fields—such as terminals, code editors, 
 _Avoid_: Blocklist, ignore list, denylist
 
 **Language Gate**:
-The local filter run by the **Typing Watcher** that routes Polish and English excerpts to proofreading while suppressing pure Ukrainian, code, short fragments, and languages disabled by the **Proofreading Language Mode**.
+The local filter run by the **Typing Watcher** on each `⌃⇧Space` check that routes Polish and English excerpts to proofreading while suppressing pure Ukrainian, code, short fragments, and languages disabled by the **Proofreading Language Mode**.
 _Avoid_: Language detector, locale filter, classifier
 
 **Proofreading Language Mode**:
@@ -25,7 +25,7 @@ A proposed grammar, spelling, punctuation, or clarity fix for Polish or English 
 _Avoid_: Fix, autocomplete, grammar alert, translation
 
 **Floating Suggestion Card**:
-The compact overlay anchored near the affected words or text cursor that shows a **Correction Suggestion** on underline hover or `⌥C` (bound only while a suggestion is ready) and lets the writer apply or dismiss it without leaving the active app.
+The compact overlay anchored near the caret or field that opens immediately with a `Checking…` state after `⌃⇧Space`, then shows either a **Correction Suggestion** diff or a brief `Looks good` confirmation. It lets the writer apply or dismiss without leaving the active app.
 _Avoid_: Popup, tooltip, popover, banner
 
 **Mistake Category**:

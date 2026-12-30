@@ -270,9 +270,9 @@ public struct AppliedSuggestion: Equatable, Sendable {
 
 public enum WatcherPhase: Equatable, Sendable {
     case idle
-    case debouncing
     case checking
     case suggesting(Suggestion)
+    case clean
     case error(WatcherError)
 
     public var suggestion: Suggestion? {
@@ -284,20 +284,31 @@ public enum WatcherPhase: Equatable, Sendable {
         if case .error(let error) = self { return error }
         return nil
     }
+
+    /// True when a floating card should be on screen for this phase.
+    public var showsCard: Bool {
+        switch self {
+        case .checking, .suggesting, .clean, .error:
+            return true
+        case .idle:
+            return false
+        }
+    }
 }
 
 public enum WatcherEffect: Equatable, Sendable {
     case cancelPending
-    case scheduleDebounce(revision: Int, snapshot: FieldSnapshot)
     case requestSuggestion(revision: Int, snapshot: FieldSnapshot)
+    case scheduleCleanDismiss(revision: Int)
     case apply(AppliedSuggestion)
 }
 
 public enum WatcherEvent: Equatable, Sendable {
     case fieldChanged(FieldSnapshot)
     case selectionChanged(NSRange)
-    case debounceElapsed(revision: Int)
+    case checkRequested(FieldSnapshot)
     case reply(revision: Int, selection: NSRange, outcome: SuggestionOutcome)
+    case cleanElapsed(revision: Int)
     case applyRequested(
         editIDs: Set<Int>?,
         liveFieldID: String,
@@ -311,15 +322,14 @@ public enum WatcherEvent: Equatable, Sendable {
     case errorDismissed
 }
 
-/// Pure typed state machine for the Typing Watcher.
-/// Every asynchronous action is tied to a revision and selection so stale work cannot surface.
+/// Pure typed state machine for on-demand proofreading.
+/// Field edits and selection changes never schedule network work; only an explicit check does.
 public struct WatcherStateMachine: Sendable {
     public private(set) var phase: WatcherPhase = .idle
     public private(set) var active: FieldSnapshot?
     public private(set) var revision: Int = 0
+    public private(set) var lastSuppression: SuppressionReason?
     public var languageMode: ProofreadingLanguageMode
-    private var suppressedText: String?
-    private var suppressedFieldID: String?
 
     public init(languageMode: ProofreadingLanguageMode = .auto) {
         self.languageMode = languageMode
@@ -332,10 +342,12 @@ public struct WatcherStateMachine: Sendable {
             return handleFieldChanged(snapshot)
         case .selectionChanged(let range):
             return handleSelectionChanged(range)
-        case .debounceElapsed(let revision):
-            return handleDebounceElapsed(revision)
+        case .checkRequested(let snapshot):
+            return handleCheckRequested(snapshot)
         case .reply(let revision, let selection, let outcome):
             return handleReply(revision: revision, selection: selection, outcome: outcome)
+        case .cleanElapsed(let revision):
+            return handleCleanElapsed(revision)
         case .applyRequested(let editIDs, let liveFieldID, let liveText, let liveSelection):
             return handleApplyRequested(
                 editIDs: editIDs,
@@ -357,8 +369,7 @@ public struct WatcherStateMachine: Sendable {
             return [.cancelPending]
         case .focusLost:
             active = nil
-            suppressedText = nil
-            suppressedFieldID = nil
+            lastSuppression = nil
             phase = .idle
             revision += 1
             return [.cancelPending]
@@ -366,26 +377,6 @@ public struct WatcherStateMachine: Sendable {
     }
 
     private mutating func handleFieldChanged(_ snapshot: FieldSnapshot) -> [WatcherEffect] {
-        if let current = active,
-            let suppressed = suppressedText,
-            snapshot.fieldID == suppressedFieldID,
-            snapshot.text == suppressed
-        {
-            suppressedText = nil
-            suppressedFieldID = nil
-            self.active = snapshot
-            if snapshot.text == current.text && snapshot.selection == current.selection {
-                return []
-            }
-            phase = .idle
-            revision += 1
-            return [.cancelPending]
-        }
-
-        if let current = active, snapshot == current {
-            return []
-        }
-
         if let current = active,
             current.fieldID == snapshot.fieldID,
             current.text == snapshot.text
@@ -396,42 +387,21 @@ public struct WatcherStateMachine: Sendable {
                 return []
             }
             revision += 1
+            guard phase != .idle else { return [] }
             phase = .idle
             return [.cancelPending]
         }
 
-        let previous = active
-        suppressedText = nil
-        suppressedFieldID = nil
+        if let current = active, snapshot == current {
+            return []
+        }
+
+        let wasActive = phase != .idle
+        lastSuppression = nil
+        active = snapshot
+        phase = .idle
         revision += 1
-
-        let changedRange: NSRange?
-        if let previous, previous.fieldID == snapshot.fieldID, previous.text != snapshot.text {
-            changedRange = SentenceSegmenter.changedRange(from: previous.text, to: snapshot.text)
-        } else {
-            changedRange = nil
-        }
-        let excerpt = SentenceSegmenter.excerpt(
-            in: snapshot.text,
-            around: snapshot.selection,
-            changedRange: changedRange,
-            explicitRange: snapshot.sentenceRange,
-            previousText: previous?.fieldID == snapshot.fieldID ? previous?.text : nil
-        )
-        switch LanguageGate.evaluate(excerpt.text, mode: languageMode) {
-        case .suppress:
-            active = snapshot.withSentenceRange(excerpt.range)
-            phase = .idle
-            return [.cancelPending]
-        case .allow(let language):
-            let resolved = snapshot.withSentenceRange(excerpt.range).withLanguage(language)
-            active = resolved
-            phase = .debouncing
-            return [
-                .cancelPending,
-                .scheduleDebounce(revision: revision, snapshot: resolved),
-            ]
-        }
+        return wasActive ? [.cancelPending] : []
     }
 
     private mutating func handleSelectionChanged(_ range: NSRange) -> [WatcherEffect] {
@@ -444,10 +414,29 @@ public struct WatcherStateMachine: Sendable {
         return [.cancelPending]
     }
 
-    private mutating func handleDebounceElapsed(_ revision: Int) -> [WatcherEffect] {
-        guard revision == self.revision, phase == .debouncing, let active else { return [] }
-        phase = .checking
-        return [.requestSuggestion(revision: revision, snapshot: active)]
+    private mutating func handleCheckRequested(_ snapshot: FieldSnapshot) -> [WatcherEffect] {
+        guard phase == .idle else { return [] }
+        let excerpt = SentenceSegmenter.excerpt(
+            in: snapshot.text,
+            around: snapshot.selection,
+            explicitRange: snapshot.sentenceRange
+        )
+        let resolved = snapshot.withSentenceRange(excerpt.range)
+        switch LanguageGate.evaluate(excerpt.text, mode: languageMode) {
+        case .suppress(let reason):
+            lastSuppression = reason
+            active = resolved
+            phase = .idle
+            revision += 1
+            return []
+        case .allow(let language):
+            lastSuppression = nil
+            let checking = resolved.withLanguage(language)
+            active = checking
+            revision += 1
+            phase = .checking
+            return [.cancelPending, .requestSuggestion(revision: revision, snapshot: checking)]
+        }
     }
 
     private mutating func handleReply(
@@ -465,8 +454,8 @@ public struct WatcherStateMachine: Sendable {
 
         switch outcome {
         case .unchanged:
-            phase = .idle
-            return []
+            phase = .clean
+            return [.scheduleCleanDismiss(revision: revision)]
         case .failure(let error):
             phase = .error(error)
             return []
@@ -482,13 +471,13 @@ public struct WatcherStateMachine: Sendable {
             if trimmedSuggestion.isEmpty
                 || trimmedSuggestion == original.trimmingCharacters(in: .whitespacesAndNewlines)
             {
-                phase = .idle
-                return []
+                phase = .clean
+                return [.scheduleCleanDismiss(revision: revision)]
             }
             let edits = TextDiff.edits(original: original, suggestion: suggested)
             if edits.isEmpty {
-                phase = .idle
-                return []
+                phase = .clean
+                return [.scheduleCleanDismiss(revision: revision)]
             }
             let category = MistakeCategory.classify(
                 original: original,
@@ -514,6 +503,12 @@ public struct WatcherStateMachine: Sendable {
             phase = .suggesting(suggestion)
             return []
         }
+    }
+
+    private mutating func handleCleanElapsed(_ revision: Int) -> [WatcherEffect] {
+        guard revision == self.revision, phase == .clean else { return [] }
+        phase = .idle
+        return []
     }
 
     private mutating func handleApplyRequested(
@@ -620,8 +615,6 @@ public struct WatcherStateMachine: Sendable {
         guard let active else { return [] }
         let updated = active.with(text: newText, selection: newSelection)
         self.active = updated
-        suppressedText = newText
-        suppressedFieldID = updated.fieldID
         phase = .idle
         revision += 1
         return [.cancelPending]

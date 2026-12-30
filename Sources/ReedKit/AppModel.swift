@@ -148,18 +148,18 @@ public final class AppModel: ObservableObject {
 
     public var statusText: String {
         if !accessibilityTrusted { return "Accessibility needed" }
-        if apiKeyReadFailed { return "Watching · Keychain error" }
+        if apiKeyReadFailed { return "Ready · Keychain error" }
         switch watcherPhase {
         case .idle:
-            return hasAPIKey ? "Watching · Idle" : "Watching · Key needed"
-        case .debouncing:
-            return "Watching · Typing"
+            return hasAPIKey ? "Ready · ⌃⇧Space" : "Ready · Key needed"
         case .checking:
-            return "Watching · Checking"
+            return "Checking…"
         case .suggesting:
-            return "Suggestion ready · ⌥C"
+            return "Suggestion ready · Tab"
+        case .clean:
+            return "Looks good"
         case .error(let error):
-            if case .missingAPIKey = error { return "Watching · Key needed" }
+            if case .missingAPIKey = error { return "Ready · Key needed" }
             return "Check failed"
         }
     }

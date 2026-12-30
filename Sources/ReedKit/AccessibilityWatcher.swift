@@ -638,13 +638,14 @@ public final class AccessibilityWatcher {
 
     // MARK: - Reading fields
 
-    private func allowedPolicy(for element: any AXElementToken) -> ExclusionPolicy? {
+    private func allowedPolicy(for element: any AXElementToken, bundleID: String? = nil) -> ExclusionPolicy? {
         let policy = policyProvider()
-        guard !attachedBundleID.isEmpty, !policy.isAppExcluded(attachedBundleID) else { return nil }
+        let resolvedBundleID = bundleID ?? attachedBundleID
+        guard !resolvedBundleID.isEmpty, !policy.isAppExcluded(resolvedBundleID) else { return nil }
         let metadata = ax.metadata(of: element)
         guard
             policy.allowsField(
-                bundleID: attachedBundleID,
+                bundleID: resolvedBundleID,
                 role: metadata.role,
                 subrole: metadata.subrole,
                 placeholder: metadata.placeholder,
@@ -671,8 +672,13 @@ public final class AccessibilityWatcher {
         return !policyProvider().isAppExcluded(bundle)
     }
 
-    private func makeAllowedSnapshot(for element: any AXElementToken) -> FieldSnapshot? {
-        guard allowedPolicy(for: element) != nil else { return nil }
+    private func makeAllowedSnapshot(
+        for element: any AXElementToken,
+        pid: pid_t? = nil,
+        bundleID: String? = nil
+    ) -> FieldSnapshot? {
+        let resolvedBundleID = bundleID ?? attachedBundleID
+        guard allowedPolicy(for: element, bundleID: resolvedBundleID) != nil else { return nil }
         guard let value = ax.readValue(of: element) else { return nil }
         let length = (value as NSString).length
         var selection = ax.readSelection(of: element) ?? NSRange(location: length, length: 0)
@@ -684,10 +690,10 @@ public final class AccessibilityWatcher {
         selection = NSRange(location: clampedLocation, length: clampedLength)
         let fieldFrame = ax.readFrame(of: element)
         let caretRect = readCaretBounds(element, selection: selection, textLength: length)
-        let fieldID = "\(observedPID):\(element.elementHash)"
+        let fieldID = "\(pid ?? observedPID):\(element.elementHash)"
         return FieldSnapshot(
             fieldID: fieldID,
-            appBundleID: attachedBundleID,
+            appBundleID: resolvedBundleID,
             text: value,
             selection: selection,
             fieldFrame: fieldFrame,
@@ -729,6 +735,42 @@ public final class AccessibilityWatcher {
         guard let liveFieldID = lastFieldID, let snapshot = makeAllowedSnapshot(for: fresh) else { return nil }
         guard snapshot.fieldID == liveFieldID else { return nil }
         return snapshot.withSentenceRange(activeSentenceRange)
+    }
+
+    /// Reads the live focused editable field from the frontmost allowed app on demand.
+    /// Works even when the field already had text before the app attached, or was just edited.
+    public func captureCurrentFocusedSnapshot() -> FieldSnapshot? {
+        guard isRunning, workspace.isAccessibilityTrusted else { return nil }
+        guard let front = workspace.frontmostApplication(),
+            front.pid > 0,
+            front.pid != ownPID,
+            let bundleID = front.bundleID,
+            !bundleID.isEmpty
+        else { return nil }
+        let policy = policyProvider()
+        guard !policy.isAppExcluded(bundleID) else { return nil }
+
+        if front.pid != observedPID || bundleID != attachedBundleID {
+            attach(to: front)
+        }
+        guard observedPID == front.pid, attachedBundleID == bundleID else { return nil }
+        guard let element = ax.focusedElement(pid: front.pid) else { return nil }
+        guard allowedPolicy(for: element, bundleID: bundleID) != nil else { return nil }
+        guard let snapshot = makeAllowedSnapshot(for: element, pid: front.pid, bundleID: bundleID) else {
+            return nil
+        }
+        let excerpt = SentenceSegmenter.excerpt(in: snapshot.text, around: snapshot.selection)
+        if let old = focusedElement, !old.isSameElement(as: element) {
+            observation.unobserve(element: old)
+        }
+        observation.observe(element: element)
+        focusedElement = element
+        lastValue = snapshot.text
+        lastSelection = snapshot.selection
+        lastFieldID = snapshot.fieldID
+        activeSentenceRange = excerpt.range
+        hasActiveField = true
+        return snapshot.withSentenceRange(excerpt.range)
     }
 
     // MARK: - Replacing fields
@@ -877,115 +919,19 @@ public final class AccessibilityWatcher {
         hasActiveField = true
     }
 
-    // MARK: - Bounds for suggestion-relative changes
-
-    func boundsForSentenceRelativeRange(_ range: NSRange) -> [CGRect] {
-        guard isRunning, observedPID != 0, isCurrentFrontmostAllowed(), workspace.isAccessibilityTrusted else {
-            return []
-        }
-        guard let focusedElement else { return [] }
-        guard let fresh = ax.focusedElement(pid: observedPID), fresh.isSameElement(as: focusedElement) else {
-            return []
-        }
-        guard allowedPolicy(for: fresh) != nil else { return [] }
-        guard let fullText = lastValue, let sentenceRange = activeSentenceRange, let fieldID = lastFieldID else {
-            return []
-        }
-        let fullNS = fullText as NSString
-        guard isValidRange(sentenceRange, in: fullNS.length) else { return [] }
-        guard "\(observedPID):\(fresh.elementHash)" == fieldID else { return [] }
-        guard let liveValue = ax.readValue(of: fresh), liveValue == fullText else { return [] }
-        if let lastSelection, let liveSelection = ax.readSelection(of: fresh), liveSelection != lastSelection {
-            return []
-        }
-        guard range.location != NSNotFound, range.location >= 0, range.length >= 0,
-            range.location <= sentenceRange.length,
-            range.length <= sentenceRange.length - range.location
-        else {
-            return []
-        }
-        let absoluteRange = NSRange(location: sentenceRange.location + range.location, length: range.length)
-        return queryBounds(for: absoluteRange, fullText: fullText, element: fresh)
-    }
-
-    private func queryBounds(
-        for range: NSRange,
-        fullText: String,
-        element: any AXElementToken
-    ) -> [CGRect] {
-        let fullNS = fullText as NSString
-        guard isValidRange(range, in: fullNS.length) else { return [] }
-        if range.length == 0 {
-            var candidates = [range]
-            let location = range.location
-            if location < fullNS.length {
-                let unit = fullNS.character(at: location)
-                let whitespace = unit == 32 || unit == 9 || unit == 10 || unit == 13
-                if !whitespace {
-                    candidates.append(NSRange(location: location, length: 1))
-                } else if location > 0 {
-                    candidates.append(NSRange(location: location - 1, length: 1))
-                }
-            } else if location > 0 {
-                candidates.append(NSRange(location: location - 1, length: 1))
-            }
-            for candidate in candidates {
-                if let rect = ax.boundsForRange(candidate, of: element), isValidRect(rect) {
-                    return [rect]
-                }
-            }
-            return []
-        }
-        let segments = lineSegments(for: range, in: fullNS)
-        var rects: [CGRect] = []
-        for segment in segments {
-            if let rect = ax.boundsForRange(segment, of: element), isValidRect(rect, requireWidth: true) {
-                rects.append(rect)
-            }
-        }
-        if rects.isEmpty, let rect = ax.boundsForRange(range, of: element), isValidRect(rect, requireWidth: true) {
-            rects = [rect]
-        }
-        return rects
-    }
-
-    private func lineSegments(for range: NSRange, in ns: NSString) -> [NSRange] {
-        let end = range.location + range.length
-        var segments: [NSRange] = []
-        var start = range.location
-        var index = range.location
-        while index < end {
-            let unit = ns.character(at: index)
-            if unit == 10 || unit == 13 {
-                if index > start {
-                    segments.append(NSRange(location: start, length: index - start))
-                }
-                if unit == 13 && index + 1 < end && ns.character(at: index + 1) == 10 {
-                    index += 1
-                }
-                start = index + 1
-            }
-            index += 1
-        }
-        if end > start {
-            segments.append(NSRange(location: start, length: end - start))
-        }
-        return segments.isEmpty ? [range] : segments
-    }
-
     private func isValidRange(_ range: NSRange, in length: Int) -> Bool {
         guard range.location != NSNotFound, range.location >= 0, range.length >= 0 else { return false }
         return range.location <= length && range.length <= length - range.location
     }
 
-    private func isValidRect(_ rect: CGRect, requireWidth: Bool = false) -> Bool {
+    private func isValidRect(_ rect: CGRect) -> Bool {
         guard rect.origin.x.isFinite, rect.origin.y.isFinite,
             rect.size.width.isFinite, rect.size.height.isFinite,
             rect.size.height > 0
         else {
             return false
         }
-        return requireWidth ? rect.size.width > 0 : rect.size.width >= 0
+        return rect.size.width >= 0
     }
 }
 
@@ -1001,6 +947,10 @@ public final class AXTextSurface: TextEditingSurface {
         watcher.currentFocusedSnapshot()
     }
 
+    public func captureCurrentSnapshot() -> FieldSnapshot? {
+        watcher.captureCurrentFocusedSnapshot()
+    }
+
     @discardableResult
     public func replaceText(with newText: String, selection: NSRange) -> Bool {
         watcher.replaceFocusedText(with: newText, selection: selection)
@@ -1009,10 +959,5 @@ public final class AXTextSurface: TextEditingSurface {
     @discardableResult
     public func replaceText(_ replacement: TextReplacement) -> Bool {
         watcher.replaceFocusedText(replacement)
-    }
-
-    /// Returns AppKit screen rects for a UTF-16 range relative to the active suggestion's sentence.
-    public func boundsForChange(_ range: NSRange) -> [CGRect] {
-        watcher.boundsForSentenceRelativeRange(range)
     }
 }

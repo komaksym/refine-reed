@@ -376,67 +376,6 @@ struct AXPrivacyReplacementTests {
         #expect(changes.isEmpty)
     }
 
-    @Test("Bounds for change map suggestion-relative UTF-16 ranges with offset and multiline")
-    @MainActor
-    func boundsForChange() {
-        let (watcher, workspace, ax, observation) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 7007, bundleID: "com.apple.TextEdit")
-        let original = "Wstęp. Wczoraj\nposzłem do sklepu. Koniec."
-        let edited = "Wstęp. Wczoraj\nposzedłem do sklepu. Koniec."
-        let sentenceRange = (edited as NSString).range(of: "Wczoraj\nposzedłem do sklepu.")
-        let firstLine = (edited as NSString).range(of: "Wczoraj")
-        let secondLine = (edited as NSString).range(of: "poszedłem do sklepu.")
-        let element = FakeAXElement(
-            id: "field-bounds",
-            value: original,
-            selection: NSRange(location: (original as NSString).length, length: 0)
-        )
-        element.boundsProvider = { range in
-            CGRect(x: CGFloat(range.location) * 10, y: 200, width: CGFloat(range.length) * 10, height: 20)
-        }
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = element
-        var changes: [FieldSnapshot] = []
-        watcher.onFieldChanged = { changes.append($0) }
-        watcher.start()
-
-        element.value = edited
-        element.selection = NSRange(location: sentenceRange.location + sentenceRange.length, length: 0)
-        observation.triggerElement(element, kAXValueChangedNotification as String)
-        #expect(changes.count == 1)
-        #expect(changes[0].sentenceRange == sentenceRange)
-
-        let surface = AXTextSurface(watcher: watcher)
-        element.boundsQueries = []
-        let relative = NSRange(location: 0, length: sentenceRange.length)
-        let rects = surface.boundsForChange(relative)
-        #expect(rects.count == 2)
-        #expect(element.boundsQueries == [firstLine, secondLine])
-        #expect(rects[0].origin.x == CGFloat(firstLine.location) * 10)
-        #expect(rects[1].origin.x == CGFloat(secondLine.location) * 10)
-
-        element.boundsQueries = []
-        let offsetRelative = NSRange(location: 2, length: 4)
-        let offsetRects = surface.boundsForChange(offsetRelative)
-        let expectedAbsolute = NSRange(location: sentenceRange.location + 2, length: 4)
-        #expect(element.boundsQueries == [expectedAbsolute])
-        #expect(offsetRects.count == 1)
-        #expect(offsetRects[0].origin.x == CGFloat(expectedAbsolute.location) * 10)
-
-        element.boundsQueries = []
-        #expect(surface.boundsForChange(NSRange(location: sentenceRange.length + 1, length: 1)).isEmpty)
-
-        element.boundsProvider = nil
-        ax.boundsFailures = ["\(secondLine.location):\(secondLine.length)"]
-        let partiallyUnsupported = surface.boundsForChange(relative)
-        #expect(partiallyUnsupported.count == 1)
-
-        element.boundsProvider = nil
-        element.boundsQueries = []
-        element.value = edited + " Zmiana"
-        #expect(surface.boundsForChange(relative).isEmpty)
-    }
-
     @Test("Switching focus between editable fields notifies focus loss once and before reading the new field")
     func focusChangeNotifiesFocusLost() {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()
@@ -496,7 +435,9 @@ struct AXPrivacyReplacementTests {
 @Suite("Watcher and coordinator integration")
 @MainActor
 struct WatcherCoordinatorIntegrationTests {
-    @Test("Focus, selection, sensitive fields and excluded apps create zero requests; real edit sends sentence only")
+    @Test(
+        "Typing, focus, selection, sensitive fields and excluded apps create zero requests; on-demand check sends sentence only"
+    )
     func zeroRequestsAndMinimizedApply() async throws {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()
         let app = AXAppIdentity(pid: 8008, bundleID: "com.apple.TextEdit")
@@ -527,7 +468,7 @@ struct WatcherCoordinatorIntegrationTests {
             surface: surface,
             history: history,
             now: { makeDate(2026, 12, 23, 12) },
-            debounceNanoseconds: 5_000_000
+            cleanDismissNanoseconds: 80_000_000
         )
         watcher.onFieldChanged = { snapshot in
             coordinator.fieldChanged(snapshot)
@@ -568,6 +509,8 @@ struct WatcherCoordinatorIntegrationTests {
         try await Task.sleep(nanoseconds: 30_000_000)
         #expect(sensitive.valueReadCount == 0)
         #expect(client.requests.isEmpty)
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .idle)
 
         let terminal = AXAppIdentity(pid: 9009, bundleID: "com.apple.Terminal")
         let terminalField = FakeAXElement(id: "terminal", value: "haslo")
@@ -586,6 +529,11 @@ struct WatcherCoordinatorIntegrationTests {
         element.selection = NSRange(location: sentenceRange.location + sentenceRange.length, length: 0)
         observation.triggerElement(element, kAXValueChangedNotification as String)
 
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(client.requests.isEmpty)
+        #expect(coordinator.phase == .idle)
+
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.currentSuggestion != nil })
         #expect(client.requests == ["Lubie kawe."])
         let suggestion = try #require(coordinator.currentSuggestion)
@@ -603,5 +551,52 @@ struct WatcherCoordinatorIntegrationTests {
         #expect(records.count == 1)
         #expect(records[0].original == "Lubie kawe.")
         #expect(records[0].suggestion == "Lubię kawę.")
+    }
+
+    @Test("On-demand capture reads the live focused field and ignores excluded or sensitive targets")
+    func captureCurrentFocusedSnapshotIsOnDemandAndSafe() throws {
+        let (watcher, workspace, ax, observation) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 8009, bundleID: "com.apple.TextEdit")
+        let element = FakeAXElement(
+            id: "live-capture",
+            value: "Pierwsze zdanie. Lubie kawe.",
+            selection: NSRange(location: 29, length: 0)
+        )
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let snapshot = try #require(watcher.captureCurrentFocusedSnapshot())
+        #expect(snapshot.text == "Pierwsze zdanie. Lubie kawe.")
+        #expect(snapshot.sentenceText == "Lubie kawe.")
+        #expect(snapshot.fieldID.hasPrefix("\(app.pid):"))
+
+        element.value = "Pierwsze zdanie. Lubie kawe. Dalej."
+        element.selection = NSRange(location: (element.value as NSString).length, length: 0)
+        let edited = try #require(watcher.captureCurrentFocusedSnapshot())
+        #expect(edited.sentenceText == "Dalej.")
+
+        element.metadata = AXFieldMetadata(
+            role: "AXTextField",
+            subrole: "AXSecureTextField",
+            placeholder: nil,
+            title: nil,
+            help: nil,
+            description: nil
+        )
+        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
+
+        element.metadata = AXFieldMetadata(
+            role: "AXTextArea",
+            subrole: nil,
+            placeholder: nil,
+            title: nil,
+            help: nil,
+            description: nil
+        )
+        let terminal = AXAppIdentity(pid: 9008, bundleID: "com.apple.Terminal")
+        workspace.frontmost = terminal
+        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
+        _ = observation
     }
 }

@@ -48,8 +48,7 @@ struct NSTextViewE2ETests {
         server: MockOpenRouterServer,
         surface: NSTextViewSurface,
         history: HistoryStore,
-        languageMode: ProofreadingLanguageMode = .auto,
-        debounce: UInt64 = 10_000_000
+        languageMode: ProofreadingLanguageMode = .auto
     ) -> SuggestionCoordinator {
         let client = OpenRouterClient(
             transport: makeTestTransport(timeout: 4),
@@ -63,23 +62,14 @@ struct NSTextViewE2ETests {
             surface: surface,
             history: history,
             now: { makeDate(2026, 12, 23, 12) },
-            debounceNanoseconds: debounce
+            cleanDismissNanoseconds: 80_000_000
         )
     }
 
-    @Test("AX-style flow checks Polish text, applies selective NSTextView edits, stores history and ignores echo")
+    @Test("AX-style flow checks only on demand, applies selective NSTextView edits, stores history and ignores echo")
     func fullFlowWithSelectiveEdits() async throws {
         let server = MockOpenRouterServer { request in
             let user = requestUserText(request)
-            if user.contains("iherbate") {
-                return .chatCompletion(
-                    content: suggestionJSON(
-                        "Wczoraj poszedłem do sklepu i kupiłem kawę i herbatę.",
-                        "Poprawiono pisownię i dodano przecinek?",
-                        "spelling"
-                    )
-                )
-            }
             if user.contains("Wczoraj poszłem do sklepu i kupilem kawe.") {
                 return .chatCompletion(
                     content: suggestionJSON(
@@ -87,6 +77,11 @@ struct NSTextViewE2ETests {
                         "Poprawiono formy czasowników oraz diakrytyki.",
                         "inflection"
                     )
+                )
+            }
+            if user.contains("Poszłem do domu.") {
+                return .chatCompletion(
+                    content: suggestionJSON("Poszedłem do domu.", "Poprawiono formę czasu przeszłego.", "inflection")
                 )
             }
             return .chatCompletion(content: suggestionJSON(user, "Bez zmian.", "style"))
@@ -109,7 +104,12 @@ struct NSTextViewE2ETests {
         coordinator.onStateChange = { phases.append($0) }
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
-        #expect(coordinator.phase == .debouncing)
+        #expect(coordinator.phase == .idle)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        #expect(server.requests.isEmpty)
+
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .checking)
 
         #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
         guard let suggestion = coordinator.currentSuggestion else {
@@ -135,7 +135,6 @@ struct NSTextViewE2ETests {
         #expect(textView.selectedRange() == NSRange(location: preview.utf16.count, length: 0))
         #expect(textView.undoManager?.canUndo == true)
 
-        #expect(phases.contains(.debouncing))
         #expect(phases.contains(.checking))
         #expect(phases.contains { $0.suggestion != nil })
         #expect(phases.last == .idle)
@@ -173,15 +172,20 @@ struct NSTextViewE2ETests {
         #expect(server.requests.count == 1)
         #expect(try history.fetchCorrections().count == 1)
 
-        // New typing after echo resumes the watcher normally.
-        let typed = preview + " iherbate"
+        // New typing stays silent until the next explicit on-demand check.
+        let typed = preview + " Poszłem do domu."
         textView.string = typed
         textView.setSelectedRange(NSRange(location: (typed as NSString).length, length: 0))
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(coordinator.phase == .idle)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        #expect(server.requests.count == 1)
+
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
         #expect(server.requests.count == 2)
-        #expect(coordinator.currentSuggestion?.original == typed)
-        #expect(coordinator.currentSuggestion?.suggested == "Wczoraj poszedłem do sklepu i kupiłem kawę i herbatę.")
+        #expect(coordinator.currentSuggestion?.original == "Poszłem do domu.")
+        #expect(coordinator.currentSuggestion?.suggested == "Poszedłem do domu.")
     }
 
     @Test("Esc dismisses the card, keeps NSTextView intact and records nothing")
@@ -205,6 +209,8 @@ struct NSTextViewE2ETests {
         let coordinator = makeCoordinator(server: server, surface: surface, history: history)
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(coordinator.phase == .idle)
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
         #expect(coordinator.currentSuggestion?.suggested == "Lubię kawę.")
 
@@ -233,9 +239,10 @@ struct NSTextViewE2ETests {
         defer { window.close() }
         let surface = NSTextViewSurface(textView: textView)
         let history = try HistoryStore(path: ":memory:")
-        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 2) { server.requests.count == 1 })
         #expect(coordinator.phase == .checking)
 
@@ -252,7 +259,7 @@ struct NSTextViewE2ETests {
         #expect(try history.fetchCorrections().isEmpty)
     }
 
-    @Test("Out-of-order delayed HTTP reply is rejected in favor of newer text")
+    @Test("Out-of-order delayed HTTP reply is rejected in favor of a fresh on-demand check")
     func staleResponseRejected() async throws {
         let server = MockOpenRouterServer { request in
             let user = requestUserText(request)
@@ -274,15 +281,18 @@ struct NSTextViewE2ETests {
         defer { window.close() }
         let surface = NSTextViewSurface(textView: textView)
         let history = try HistoryStore(path: ":memory:")
-        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 2) { server.requests.count == 1 })
 
         let second = "Lubie kawe i herbate."
         textView.string = second
         textView.setSelectedRange(NSRange(location: (second as NSString).length, length: 0))
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(coordinator.phase == .idle)
+        coordinator.triggerCheck()
 
         // Second reply returns fast; then the delayed first reply must be ignored.
         #expect(await waitUntil(timeout: 2) { coordinator.currentSuggestion?.original == second })
@@ -312,9 +322,10 @@ struct NSTextViewE2ETests {
         defer { window.close() }
         let surface = NSTextViewSurface(textView: textView)
         let history = try HistoryStore(path: ":memory:")
-        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 3) { coordinator.phase.error == .rateLimited(retryAfter: 5) })
         #expect(textView.string == original)
         #expect(server.requests.count == 1)
@@ -350,11 +361,12 @@ struct NSTextViewE2ETests {
             server: server,
             surface: surface,
             history: history,
-            languageMode: .polishOnly,
-            debounce: 5_000_000
+            languageMode: .polishOnly
         )
         polishOnlyCoordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        polishOnlyCoordinator.triggerCheck()
         #expect(polishOnlyCoordinator.phase == .idle)
+        #expect(polishOnlyCoordinator.lastSuppression == .languageDisabled)
         try await Task.sleep(nanoseconds: 60_000_000)
         #expect(server.requests.isEmpty)
 
@@ -362,10 +374,11 @@ struct NSTextViewE2ETests {
             server: server,
             surface: surface,
             history: history,
-            languageMode: .auto,
-            debounce: 5_000_000
+            languageMode: .auto
         )
         autoCoordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(autoCoordinator.phase == .idle)
+        autoCoordinator.triggerCheck()
         #expect(await waitUntil(timeout: 3) { autoCoordinator.phase.suggestion != nil })
         #expect(autoCoordinator.currentSuggestion?.language == .english)
         #expect(server.requests.count == 1)

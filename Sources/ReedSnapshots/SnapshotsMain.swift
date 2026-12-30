@@ -280,8 +280,7 @@ enum ReedSnapshotRenderer {
             apiKeyProvider: { try secretStore.readAPIKey() },
             surface: SnapshotSurface(),
             history: store,
-            now: { now },
-            debounceNanoseconds: 1_000_000_000
+            now: { now }
         )
         let model = AppModel(
             historyStore: store,
@@ -633,8 +632,7 @@ enum ReedSnapshotRenderer {
             apiKeyProvider: { try firstRunSecretStore.readAPIKey() },
             surface: SnapshotSurface(),
             history: firstRunStore,
-            now: { now },
-            debounceNanoseconds: 1_000_000_000
+            now: { now }
         )
         let firstRunModel = AppModel(
             historyStore: firstRunStore,

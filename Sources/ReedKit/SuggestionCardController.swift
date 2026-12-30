@@ -79,7 +79,6 @@ public final class SuggestionCardController {
     private var panel: SuggestionCardPanel?
     private var visualEffect: SuggestionCardEffectView?
     private var hostingView: NSHostingView<AnyView>?
-    private var pendingContentBuilder: ((CGFloat, CGFloat?) -> AnyView)?
     private var lastAnchor: CGRect?
     private var currentShowWhy = false
     private var lastSuggestionRevision: Int?
@@ -98,12 +97,20 @@ public final class SuggestionCardController {
     public func update(
         phase: WatcherPhase,
         coordinator: SuggestionCoordinator,
-        anchor: CGRect?,
-        revealOnHover: Bool = false
+        anchor: CGRect?
     ) {
         self.coordinator = coordinator
         if let anchor { lastAnchor = anchor }
         switch phase {
+        case .checking:
+            lastSuggestionRevision = nil
+            lastPresentation = nil
+            currentShowWhy = false
+            let builder: (CGFloat, CGFloat?) -> AnyView = { width, _ in
+                AnyView(SuggestionPendingCardView(cardWidth: width))
+            }
+            present(builder)
+
         case .suggesting(let suggestion):
             if lastSuggestionRevision != suggestion.revision {
                 lastSuggestionRevision = suggestion.revision
@@ -115,14 +122,16 @@ public final class SuggestionCardController {
                 showWhy: currentShowWhy
             )
             lastPresentation = presentation
-            let builder = makeSuggestionContentBuilder(
-                presentation: presentation,
-                coordinator: coordinator
-            )
-            pendingContentBuilder = builder
-            if isVisible || !revealOnHover {
-                present(builder)
+            present(makeSuggestionContentBuilder(presentation: presentation, coordinator: coordinator))
+
+        case .clean:
+            lastSuggestionRevision = nil
+            lastPresentation = nil
+            currentShowWhy = false
+            let builder: (CGFloat, CGFloat?) -> AnyView = { width, _ in
+                AnyView(SuggestionCleanCardView(cardWidth: width))
             }
+            present(builder)
 
         case .error(let error):
             lastSuggestionRevision = nil
@@ -146,38 +155,27 @@ public final class SuggestionCardController {
                 )
                 return AnyView(content)
             }
-            pendingContentBuilder = builder
             currentShowWhy = false
             present(builder)
 
-        case .idle, .debouncing, .checking:
+        case .idle:
             lastSuggestionRevision = nil
             lastPresentation = nil
             hide()
         }
     }
 
-    public func reveal() {
-        guard !isVisible, let builder = pendingContentBuilder else { return }
-        present(builder)
-    }
-
-    public func conceal() {
+    public func hide() {
         if presentsWindows {
             panel?.orderOut(nil)
         }
+        lastAnchor = nil
         let wasVisible = isVisible
         isVisible = false
         lastFrame = nil
         if wasVisible {
             onVisibilityChange?(false)
         }
-    }
-
-    public func hide() {
-        pendingContentBuilder = nil
-        lastAnchor = nil
-        conceal()
     }
 
     public func toggleWhyForPreview() {

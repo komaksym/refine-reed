@@ -29,7 +29,7 @@ struct WatcherStateMachineTests {
     ) -> FieldSnapshot {
         let snap = snapshot(text, selection: selection)
         _ = machine.handle(.fieldChanged(snap))
-        _ = machine.handle(.debounceElapsed(revision: machine.revision))
+        _ = machine.handle(.checkRequested(snap))
         _ = machine.handle(
             .reply(
                 revision: machine.revision,
@@ -49,25 +49,92 @@ struct WatcherStateMachineTests {
         return nil
     }
 
-    @Test("Typed phase sequence runs idle to debouncing to checking to suggesting")
-    func typedTransitions() {
+    private func hasRequest(_ effects: [WatcherEffect]) -> Bool {
+        effects.contains {
+            if case .requestSuggestion = $0 { return true }
+            return false
+        }
+    }
+
+    @Test("Typing never schedules background checks or requests")
+    func typingNeverSchedulesBackgroundWork() {
         var machine = WatcherStateMachine()
         #expect(machine.phase == .idle)
 
-        let snap = snapshot("Wczoraj poszłem do sklepu.")
-        let debounceEffects = machine.handle(.fieldChanged(snap))
-        #expect(machine.phase == .debouncing)
+        let first = snapshot("Lubie kawe.")
+        let firstEffects = machine.handle(.fieldChanged(first))
+        #expect(machine.phase == .idle)
+        #expect(firstEffects.isEmpty)
+        #expect(!hasRequest(firstEffects))
+        #expect(machine.active?.text == "Lubie kawe.")
         #expect(machine.revision == 1)
-        #expect(debounceEffects.contains(.scheduleDebounce(revision: 1, snapshot: snap)))
-        #expect(debounceEffects.contains(.cancelPending))
 
-        let checkEffects = machine.handle(.debounceElapsed(revision: 1))
+        let second = snapshot("Lubie kawe. Wczoraj poszłem do sklepu.")
+        let secondEffects = machine.handle(.fieldChanged(second))
+        #expect(machine.phase == .idle)
+        #expect(secondEffects.isEmpty)
+        #expect(!hasRequest(secondEffects))
+        #expect(machine.active?.text == second.text)
+        #expect(machine.revision == 2)
+    }
+
+    @Test("On-demand check runs the gate and enters checking with a request")
+    func checkRequestedEntersChecking() {
+        var machine = WatcherStateMachine()
+        let snap = snapshot("Wczoraj poszłem do sklepu.")
+        let effects = machine.handle(.checkRequested(snap))
+
         #expect(machine.phase == .checking)
-        #expect(checkEffects == [.requestSuggestion(revision: 1, snapshot: snap)])
+        #expect(machine.lastSuppression == nil)
+        let expected = snap.withSentenceRange(NSRange(location: 0, length: snap.text.utf16.count)).withLanguage(.polish)
+        #expect(effects == [.cancelPending, .requestSuggestion(revision: 1, snapshot: expected)])
+    }
+
+    @Test("Language gate suppresses without scheduling any request")
+    func gateSuppressesWithoutRequest() {
+        let cases: [(text: String, mode: ProofreadingLanguageMode, reason: SuppressionReason)] = [
+            ("", .auto, .empty),
+            ("Hi", .auto, .tooShort),
+            ("let value = 42", .auto, .code),
+            ("Це українське речення для перевірки.", .auto, .pureUkrainian),
+            ("This is pure English text.", .polishOnly, .languageDisabled),
+            ("Wczoraj poszłem do sklepu.", .englishOnly, .languageDisabled),
+        ]
+        for (text, mode, reason) in cases {
+            var machine = WatcherStateMachine(languageMode: mode)
+            let snap = snapshot(text)
+            let effects = machine.handle(.checkRequested(snap))
+            #expect(machine.phase == .idle, "Expected idle for \(text)")
+            #expect(machine.lastSuppression == reason, "Expected \(reason) for \(text)")
+            #expect(effects.isEmpty, "Expected no request effects for \(text)")
+        }
+
+        var machine = WatcherStateMachine()
+        let tooLong = String(repeating: "a", count: LanguageGate.maxCharacters + 1)
+        #expect(machine.handle(.checkRequested(snapshot(tooLong))).isEmpty)
+        #expect(machine.lastSuppression == .tooLong)
+        #expect(machine.phase == .idle)
+    }
+
+    @Test("Allowed English text marks the snapshot language")
+    func allowedEnglishMarksLanguage() {
+        var machine = WatcherStateMachine()
+        let snap = snapshot("This is pure English text.")
+        _ = machine.handle(.checkRequested(snap))
+        #expect(machine.phase == .checking)
+        #expect(machine.active?.language == .english)
+    }
+
+    @Test("Suggestion reply runs from checking to suggesting")
+    func suggestionReplyEntersSuggesting() {
+        var machine = WatcherStateMachine()
+        let snap = snapshot("Wczoraj poszłem do sklepu.")
+        _ = machine.handle(.checkRequested(snap))
+        #expect(machine.phase == .checking)
 
         let replyEffects = machine.handle(
             .reply(
-                revision: 1,
+                revision: machine.revision,
                 selection: snap.selection,
                 outcome: .suggestion(
                     SuggestionPayload(
@@ -94,42 +161,39 @@ struct WatcherStateMachineTests {
         #expect(dismissEffects.contains(.cancelPending))
     }
 
-    @Test("Local gate keeps Ukrainian, short English labels, code, and disabled languages idle")
-    func gateSuppressesWithoutScheduling() {
-        let suppressed = [
-            "Save changes",
-            "Це українське речення для перевірки.",
-            "let value = 42",
-        ]
-        for text in suppressed {
-            var machine = WatcherStateMachine()
-            let effects = machine.handle(.fieldChanged(snapshot(text)))
-            #expect(machine.phase == .idle, "Should stay idle for \(text)")
-            for effect in effects {
-                if case .scheduleDebounce = effect {
-                    Issue.record("Unexpected debounce for suppressed text: \(text)")
-                }
-            }
-        }
+    @Test("Unchanged reply enters clean and schedules auto-dismiss")
+    func unchangedReplyEntersClean() {
+        var machine = WatcherStateMachine()
+        let snap = snapshot("Wczoraj poszłem do sklepu.")
+        _ = machine.handle(.checkRequested(snap))
+        let effects = machine.handle(.reply(revision: machine.revision, selection: snap.selection, outcome: .unchanged))
+        #expect(machine.phase == .clean)
+        #expect(effects == [.scheduleCleanDismiss(revision: machine.revision)])
 
-        var polishOnly = WatcherStateMachine(languageMode: .polishOnly)
-        #expect(polishOnly.handle(.fieldChanged(snapshot("This is pure English text."))) == [.cancelPending])
-        #expect(polishOnly.phase == .idle)
+        #expect(machine.handle(.cleanElapsed(revision: machine.revision + 99)).isEmpty)
+        #expect(machine.phase == .clean)
 
-        var englishOnly = WatcherStateMachine(languageMode: .englishOnly)
-        #expect(englishOnly.handle(.fieldChanged(snapshot("Wczoraj poszłem do sklepu."))) == [.cancelPending])
-        #expect(englishOnly.phase == .idle)
+        #expect(machine.handle(.cleanElapsed(revision: machine.revision)).isEmpty)
+        #expect(machine.phase == .idle)
+    }
 
-        var auto = WatcherStateMachine(languageMode: .auto)
-        let effects = auto.handle(.fieldChanged(snapshot("This is pure English text.")))
-        #expect(auto.phase == .debouncing)
-        #expect(auto.active?.language == .english)
-        #expect(
-            effects.contains {
-                if case .scheduleDebounce(_, let snap) = $0 { return snap.language == .english }
-                return false
-            }
+    @Test("Identical suggestion text enters clean instead of suggesting")
+    func identicalSuggestionEntersClean() {
+        var machine = WatcherStateMachine()
+        let snap = snapshot("To jest poprawne zdanie.")
+        _ = machine.handle(.checkRequested(snap))
+        let effects = machine.handle(
+            .reply(
+                revision: machine.revision,
+                selection: snap.selection,
+                outcome: .suggestion(
+                    SuggestionPayload(
+                        suggestion: "To jest poprawne zdanie.", explanation: "Brak zmian.", category: .style)
+                )
+            )
         )
+        #expect(machine.phase == .clean)
+        #expect(effects == [.scheduleCleanDismiss(revision: machine.revision)])
     }
 
     @Test("Stale replies are rejected after newer input")
@@ -137,17 +201,19 @@ struct WatcherStateMachineTests {
         var machine = WatcherStateMachine()
         let first = snapshot("Lubie kawe")
         _ = machine.handle(.fieldChanged(first))
-        _ = machine.handle(.debounceElapsed(revision: 1))
+        _ = machine.handle(.checkRequested(first))
         #expect(machine.phase == .checking)
+        let firstRevision = machine.revision
 
         let second = snapshot("Lubie kawe i herbate")
-        _ = machine.handle(.fieldChanged(second))
-        #expect(machine.phase == .debouncing)
-        #expect(machine.revision == 2)
+        let editEffects = machine.handle(.fieldChanged(second))
+        #expect(machine.phase == .idle)
+        #expect(editEffects.contains(.cancelPending))
+        #expect(machine.revision == firstRevision + 1)
 
         let staleEffects = machine.handle(
             .reply(
-                revision: 1,
+                revision: firstRevision,
                 selection: first.selection,
                 outcome: .suggestion(
                     SuggestionPayload(suggestion: "Lubię kawę", explanation: "x", category: .spelling)
@@ -155,17 +221,18 @@ struct WatcherStateMachineTests {
             )
         )
         #expect(staleEffects.isEmpty)
-        #expect(machine.phase == .debouncing)
+        #expect(machine.phase == .idle)
         #expect(machine.active?.text == second.text)
 
-        #expect(machine.handle(.debounceElapsed(revision: 1)).isEmpty)
-        #expect(machine.phase == .debouncing)
-
-        _ = machine.handle(.debounceElapsed(revision: 2))
+        _ = machine.handle(.checkRequested(second))
         #expect(machine.phase == .checking)
+        #expect(
+            machine.handle(.reply(revision: firstRevision, selection: first.selection, outcome: .unchanged)).isEmpty)
+        #expect(machine.phase == .checking)
+
         _ = machine.handle(
             .reply(
-                revision: 2,
+                revision: machine.revision,
                 selection: second.selection,
                 outcome: .suggestion(
                     SuggestionPayload(
@@ -184,34 +251,67 @@ struct WatcherStateMachineTests {
         #expect(suggestion.suggested == "Lubię kawę i herbatę")
     }
 
-    @Test("Selection change invalidates pending check and visible suggestion")
+    @Test("Selection change cancels checking, suggesting and clean states")
     func selectionChangeInvalidates() {
-        var machine = WatcherStateMachine()
+        var checking = WatcherStateMachine()
         let snap = snapshot("Lubie kawe")
-        _ = machine.handle(.fieldChanged(snap))
-        _ = machine.handle(.debounceElapsed(revision: 1))
-
-        let changed = machine.handle(.selectionChanged(NSRange(location: 2, length: 0)))
+        _ = checking.handle(.fieldChanged(snap))
+        _ = checking.handle(.checkRequested(snap))
+        let changed = checking.handle(.selectionChanged(NSRange(location: 2, length: 0)))
         #expect(changed.contains(.cancelPending))
-        #expect(machine.phase == .idle)
-        #expect(machine.revision == 2)
-
-        let stale = machine.handle(
+        #expect(checking.phase == .idle)
+        let staleRevision = checking.revision - 1
+        let stale = checking.handle(
             .reply(
-                revision: 1,
+                revision: staleRevision,
                 selection: snap.selection,
                 outcome: .suggestion(SuggestionPayload(suggestion: "Lubię kawę", explanation: "x", category: .spelling))
             )
         )
         #expect(stale.isEmpty)
-        #expect(machine.phase == .idle)
+        #expect(checking.phase == .idle)
 
-        var machine2 = WatcherStateMachine()
-        _ = makeSuggestion(&machine2, text: "Lubie kawe", suggested: "Lubię kawę", category: .spelling)
-        #expect(machine2.phase.suggestion != nil)
-        let dismissed = machine2.handle(.selectionChanged(NSRange(location: 1, length: 0)))
+        var suggesting = WatcherStateMachine()
+        _ = makeSuggestion(&suggesting, text: "Lubie kawe", suggested: "Lubię kawę", category: .spelling)
+        #expect(suggesting.phase.suggestion != nil)
+        let dismissed = suggesting.handle(.selectionChanged(NSRange(location: 1, length: 0)))
         #expect(dismissed.contains(.cancelPending))
-        #expect(machine2.phase == .idle)
+        #expect(suggesting.phase == .idle)
+
+        var clean = WatcherStateMachine()
+        let cleanSnap = snapshot("To jest poprawne zdanie.")
+        _ = clean.handle(.checkRequested(cleanSnap))
+        _ = clean.handle(.reply(revision: clean.revision, selection: cleanSnap.selection, outcome: .unchanged))
+        #expect(clean.phase == .clean)
+        let cleanCancelled = clean.handle(.selectionChanged(NSRange(location: 1, length: 0)))
+        #expect(cleanCancelled.contains(.cancelPending))
+        #expect(clean.phase == .idle)
+    }
+
+    @Test("Field edits cancel checking, suggesting and clean states")
+    func fieldEditInvalidates() {
+        var checking = WatcherStateMachine()
+        let snap = snapshot("Lubie kawe")
+        _ = checking.handle(.checkRequested(snap))
+        #expect(checking.phase == .checking)
+        let checkingEdit = checking.handle(.fieldChanged(snapshot("Lubie kawe i herbate")))
+        #expect(checkingEdit.contains(.cancelPending))
+        #expect(checking.phase == .idle)
+
+        var suggesting = WatcherStateMachine()
+        _ = makeSuggestion(&suggesting, text: "Lubie kawe", suggested: "Lubię kawę", category: .spelling)
+        let suggestingEdit = suggesting.handle(.fieldChanged(snapshot("Lubie kawe i herbate")))
+        #expect(suggestingEdit.contains(.cancelPending))
+        #expect(suggesting.phase == .idle)
+
+        var clean = WatcherStateMachine()
+        let cleanSnap = snapshot("To jest poprawne zdanie.")
+        _ = clean.handle(.checkRequested(cleanSnap))
+        _ = clean.handle(.reply(revision: clean.revision, selection: cleanSnap.selection, outcome: .unchanged))
+        #expect(clean.phase == .clean)
+        let cleanEdit = clean.handle(.fieldChanged(snapshot("To jest poprawne zdanie. Dalej")))
+        #expect(cleanEdit.contains(.cancelPending))
+        #expect(clean.phase == .idle)
     }
 
     @Test("Apply is rejected when live text, field, or selection changed")
@@ -418,7 +518,7 @@ struct WatcherStateMachineTests {
         #expect(machine.phase.suggestion != nil)
     }
 
-    @Test("Applied echo is suppressed and new typing resumes")
+    @Test("Applied echo is suppressed and new typing never auto-checks")
     func appliedEchoSuppressed() {
         var machine = WatcherStateMachine()
         let snap = makeSuggestion(&machine)
@@ -447,64 +547,45 @@ struct WatcherStateMachineTests {
         #expect(machine.phase == .idle)
         #expect(machine.revision == revisionBefore)
 
+        let typedText = applied.newText + " Dalej"
         let typed = snapshot(
-            applied.newText + " Dalej",
-            selection: NSRange(location: (applied.newText + " Dalej").utf16.count, length: 0))
+            typedText,
+            selection: NSRange(location: typedText.utf16.count, length: 0)
+        )
         let typedEffects = machine.handle(.fieldChanged(typed))
-        #expect(machine.phase == .debouncing)
-        #expect(
-            typedEffects.contains {
-                if case .scheduleDebounce = $0 { return true }
-                return false
-            })
+        #expect(machine.phase == .idle)
+        #expect(typedEffects.isEmpty)
+        #expect(!hasRequest(typedEffects))
+
+        let manual = machine.handle(.checkRequested(typed))
+        #expect(machine.phase != .idle || machine.lastSuppression != nil)
+        if machine.phase == .checking {
+            #expect(hasRequest(manual))
+        }
     }
 
-    @Test("Failure and unchanged replies resolve to error and idle")
-    func failureAndUnchanged() {
+    @Test("Failure reply surfaces error and error dismissal clears pending work")
+    func failureReplySurfacesError() {
         var machine = WatcherStateMachine()
         let snap = snapshot("Wczoraj poszłem do sklepu.")
-        _ = machine.handle(.fieldChanged(snap))
-        _ = machine.handle(.debounceElapsed(revision: 1))
-        _ = machine.handle(.reply(revision: 1, selection: snap.selection, outcome: .unchanged))
-        #expect(machine.phase == .idle)
-
-        var machine2 = WatcherStateMachine()
-        let snap2 = snapshot("Wczoraj poszłem do sklepu.")
-        _ = machine2.handle(.fieldChanged(snap2))
-        _ = machine2.handle(.debounceElapsed(revision: 1))
-        _ = machine2.handle(
-            .reply(revision: 1, selection: snap2.selection, outcome: .failure(.rateLimited(retryAfter: 12)))
-        )
-        #expect(machine2.phase == .error(.rateLimited(retryAfter: 12)))
-        let dismissed = machine2.handle(.errorDismissed)
-        #expect(machine2.phase == .idle)
-        #expect(dismissed.contains(.cancelPending))
-    }
-
-    @Test("Unchanged suggestion text stays idle")
-    func unchangedSuggestionStaysIdle() {
-        var machine = WatcherStateMachine()
-        let snap = snapshot("To jest poprawne zdanie.")
-        _ = machine.handle(.fieldChanged(snap))
-        _ = machine.handle(.debounceElapsed(revision: 1))
+        _ = machine.handle(.checkRequested(snap))
         _ = machine.handle(
             .reply(
-                revision: 1,
-                selection: snap.selection,
-                outcome: .suggestion(
-                    SuggestionPayload(
-                        suggestion: "To jest poprawne zdanie.", explanation: "Brak zmian.", category: .style)
-                )
-            )
+                revision: machine.revision, selection: snap.selection, outcome: .failure(.rateLimited(retryAfter: 12)))
         )
+        #expect(machine.phase == .error(.rateLimited(retryAfter: 12)))
+        let dismissed = machine.handle(.errorDismissed)
         #expect(machine.phase == .idle)
+        #expect(dismissed.contains(.cancelPending))
     }
 
     @Test("Focus loss clears active state and cancels work")
     func focusLossClears() {
         var machine = WatcherStateMachine()
-        _ = machine.handle(.fieldChanged(snapshot("Lubie kawe")))
-        #expect(machine.phase == .debouncing)
+        let snap = snapshot("Lubie kawe")
+        _ = machine.handle(.fieldChanged(snap))
+        _ = machine.handle(.checkRequested(snap))
+        #expect(machine.phase == .checking)
         let effects = machine.handle(.focusLost)
         #expect(effects.contains(.cancelPending))
         #expect(machine.phase == .idle)

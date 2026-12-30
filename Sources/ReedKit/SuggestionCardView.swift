@@ -149,6 +149,64 @@ public struct SuggestionCardView: View {
     }
 }
 
+public struct SuggestionPendingCardView: View {
+    public let cardWidth: CGFloat
+
+    public init(cardWidth: CGFloat = 420) {
+        self.cardWidth = cardWidth
+    }
+
+    public var body: some View {
+        HStack(spacing: ReedTheme.Spacing.sm) {
+            ProgressView()
+                .controlSize(.small)
+                .tint(ReedTheme.accent)
+            Text("Checking…")
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.ink)
+                .accessibilityIdentifier("card.checkingStatus")
+            Spacer(minLength: ReedTheme.Spacing.sm)
+            ReedKeycap(label: "Esc")
+        }
+        .padding(ReedTheme.Spacing.lg)
+        .frame(width: cardWidth, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                .fill(ReedTheme.panel)
+        )
+        .accessibilityIdentifier("card.pending")
+    }
+}
+
+public struct SuggestionCleanCardView: View {
+    public let cardWidth: CGFloat
+
+    public init(cardWidth: CGFloat = 420) {
+        self.cardWidth = cardWidth
+    }
+
+    public var body: some View {
+        HStack(spacing: ReedTheme.Spacing.sm) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.accent)
+            Text("Looks good")
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.ink)
+                .accessibilityIdentifier("card.cleanStatus")
+            Spacer(minLength: ReedTheme.Spacing.sm)
+            ReedKeycap(label: "Esc")
+        }
+        .padding(ReedTheme.Spacing.lg)
+        .frame(width: cardWidth, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                .fill(ReedTheme.panel)
+        )
+        .accessibilityIdentifier("card.clean")
+    }
+}
+
 private struct EditChipFlowLayout: Layout {
     var spacing: CGFloat = ReedTheme.Spacing.sm
 

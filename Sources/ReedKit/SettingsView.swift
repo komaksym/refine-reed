@@ -253,7 +253,7 @@ public struct SettingsView: View {
                     Text("Proofreading language")
                         .font(ReedTheme.Fonts.rowTitle)
                         .foregroundStyle(ReedTheme.ink)
-                    Text("Auto checks Polish and English locally.")
+                    Text("Press ⌃⇧Space to check Polish and English on demand.")
                         .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -544,7 +544,7 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ReedLockFooter(
                     text:
-                        "Event-driven Accessibility value notifications only. No keystroke logging, no screen capture.",
+                        "Typing never uploads. Refine Reed reads the focused field only when you press ⌃⇧Space.",
                     symbol: "waveform.path.ecg"
                 )
                 ReedDivider()

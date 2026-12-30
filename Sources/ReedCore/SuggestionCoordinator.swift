@@ -36,6 +36,7 @@ public struct TextReplacement: Equatable, Sendable {
 @MainActor
 public protocol TextEditingSurface: AnyObject {
     func currentSnapshot() -> FieldSnapshot?
+    func captureCurrentSnapshot() -> FieldSnapshot?
     @discardableResult
     func replaceText(with newText: String, selection: NSRange) -> Bool
     @discardableResult
@@ -43,6 +44,11 @@ public protocol TextEditingSurface: AnyObject {
 }
 
 extension TextEditingSurface {
+    /// Live frontmost-field read used by an explicit on-demand check.
+    public func captureCurrentSnapshot() -> FieldSnapshot? {
+        currentSnapshot()
+    }
+
     @discardableResult
     public func replaceText(_ replacement: TextReplacement) -> Bool {
         guard let live = currentSnapshot(),
@@ -57,7 +63,7 @@ extension TextEditingSurface {
     }
 }
 
-/// Drives the typed watcher state machine with debounce, HTTP checks, selective apply, and history.
+/// Drives the typed state machine for on-demand checks, selective apply, and history.
 @MainActor
 public final class SuggestionCoordinator {
     public private(set) var machine = WatcherStateMachine()
@@ -65,7 +71,7 @@ public final class SuggestionCoordinator {
     public var onStateChange: ((WatcherPhase) -> Void)?
     public var onSuggestionApplied: ((AppliedSuggestion) -> Void)?
 
-    public var debounceNanoseconds: UInt64
+    public var cleanDismissNanoseconds: UInt64
 
     private let client: any SuggestionCompleting
     private let configProvider: () -> AppConfig
@@ -73,8 +79,8 @@ public final class SuggestionCoordinator {
     private let surface: any TextEditingSurface
     private let history: HistoryStore
     private let now: () -> Date
-    private var debounceTask: Task<Void, Never>?
     private var requestTask: Task<Void, Never>?
+    private var cleanTask: Task<Void, Never>?
     private var lastSuggestionRevision: Int?
 
     public init(
@@ -84,7 +90,7 @@ public final class SuggestionCoordinator {
         surface: any TextEditingSurface,
         history: HistoryStore,
         now: @escaping () -> Date = Date.init,
-        debounceNanoseconds: UInt64 = 650_000_000
+        cleanDismissNanoseconds: UInt64 = 1_200_000_000
     ) {
         self.client = client
         self.configProvider = configProvider
@@ -92,12 +98,13 @@ public final class SuggestionCoordinator {
         self.surface = surface
         self.history = history
         self.now = now
-        self.debounceNanoseconds = debounceNanoseconds
+        self.cleanDismissNanoseconds = cleanDismissNanoseconds
     }
 
     public var phase: WatcherPhase { machine.phase }
     public var activeSnapshot: FieldSnapshot? { machine.active }
     public var currentSuggestion: Suggestion? { machine.phase.suggestion }
+    public var lastSuppression: SuppressionReason? { machine.lastSuppression }
 
     public var previewEdits: [SelectiveEdit] {
         guard let suggestion = currentSuggestion else { return [] }
@@ -116,6 +123,16 @@ public final class SuggestionCoordinator {
 
     public var canApply: Bool {
         currentSuggestion != nil && !enabledEditIDs.isEmpty
+    }
+
+    /// Explicit on-demand check: toggles an active card off, otherwise reads the live focused field.
+    public func triggerCheck() {
+        guard machine.phase == .idle else {
+            dispatch(.dismissed)
+            return
+        }
+        guard let snapshot = surface.captureCurrentSnapshot() else { return }
+        dispatch(.checkRequested(snapshot))
     }
 
     public func fieldChanged(_ snapshot: FieldSnapshot) {
@@ -174,8 +191,8 @@ public final class SuggestionCoordinator {
     /// Re-runs the last active field after an error, used by the error card's Retry action.
     public func retryLastCheck() {
         guard case .error = machine.phase, let active = machine.active else { return }
-        dispatch(.focusLost)
-        dispatch(.fieldChanged(active))
+        dispatch(.dismissed)
+        dispatch(.checkRequested(active))
     }
 
     @discardableResult
@@ -237,22 +254,22 @@ public final class SuggestionCoordinator {
         for effect in effects {
             switch effect {
             case .cancelPending:
-                debounceTask?.cancel()
-                debounceTask = nil
                 requestTask?.cancel()
                 requestTask = nil
+                cleanTask?.cancel()
+                cleanTask = nil
 
-            case .scheduleDebounce(let revision, _):
-                debounceTask?.cancel()
-                let nanoseconds = debounceNanoseconds
-                debounceTask = Task { @MainActor [weak self] in
+            case .scheduleCleanDismiss(let revision):
+                cleanTask?.cancel()
+                let nanoseconds = cleanDismissNanoseconds
+                cleanTask = Task { @MainActor [weak self] in
                     do {
                         try await Task.sleep(nanoseconds: nanoseconds)
                     } catch {
                         return
                     }
                     guard let self, !Task.isCancelled else { return }
-                    self.dispatch(.debounceElapsed(revision: revision))
+                    self.dispatch(.cleanElapsed(revision: revision))
                 }
 
             case .requestSuggestion(let revision, let snapshot):

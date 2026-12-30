@@ -162,7 +162,7 @@ SUMMARY="$(grep -E 'Test run with' "$SWIFT_LOG" | tail -1 || true)"
 say "swift test: ${SUMMARY:-passed}"
 
 MISSING_EVIDENCE=0
-for name in happy-path stale-focus existing-field opt-c-reveal; do
+for name in happy-path stale-focus existing-field on-demand-trigger; do
     if [ ! -s "$EVIDENCE/$name.json" ]; then
         say "verify-ax: FAIL: missing evidence artifact $name.json; AX tests were skipped or did not run"
         MISSING_EVIDENCE=1
@@ -181,11 +181,12 @@ base = pathlib.Path(sys.argv[1])
 happy = json.loads((base / "happy-path.json").read_text(encoding="utf-8"))
 stale = json.loads((base / "stale-focus.json").read_text(encoding="utf-8"))
 existing = json.loads((base / "existing-field.json").read_text(encoding="utf-8"))
-opt_c = json.loads((base / "opt-c-reveal.json").read_text(encoding="utf-8"))
+on_demand = json.loads((base / "on-demand-trigger.json").read_text(encoding="utf-8"))
 
 assert happy["editor_pid"] != happy["test_pid"], happy
 assert happy["bundle_id"] == "com.refinereed.fixture.SyntheticAXEditor", happy
 assert happy["field_id"].startswith(f"{happy['editor_pid']}:"), happy
+assert happy["requests_after_typing"] == 0, happy
 assert happy["server_requests"] == 1, happy
 assert happy["echo_no_reupload"] is True, happy
 assert happy["history_records"] == 1, happy
@@ -203,28 +204,34 @@ assert stale["focused_field_after"] == "b", stale
 assert stale["helper_is_active"] is False, stale
 
 assert existing["requests_before_edit"] == 0, existing
-assert existing["requests_after_edit"] == 1, existing
+assert existing["requests_after_typing"] == 0, existing
+assert existing["requests_after_trigger"] == 1, existing
 assert existing["edited_text"] != existing["initial_text"], existing
 assert existing["helper_is_active"] is False, existing
 
-assert opt_c["original"] == "my nama is maksym", opt_c
-assert opt_c["text_after_opt_c"] == "my nama is maksym", opt_c
-assert opt_c["text_after_tab"] == "My name is Maksym.", opt_c
-assert opt_c["revealed_by_hotkey"] is True, opt_c
-assert opt_c["applied_by_hotkey"] is True, opt_c
-assert opt_c["server_requests"] == 1, opt_c
-assert opt_c["helper_is_active"] is False, opt_c
+assert on_demand["original"] == "my nama is maksym", on_demand
+assert on_demand["requests_after_typing"] == 0, on_demand
+assert on_demand["text_after_trigger"] == "my nama is maksym", on_demand
+assert on_demand["text_after_tab"] == "My name is Maksym.", on_demand
+assert on_demand["triggered_by_hotkey"] is True, on_demand
+assert on_demand["applied_by_hotkey"] is True, on_demand
+assert on_demand["checking_phase_observed"] is True, on_demand
+assert on_demand["card_visible_while_suggesting"] is True, on_demand
+assert on_demand["server_requests"] == 1, on_demand
+assert on_demand["helper_is_active"] is False, on_demand
 
 print(
-    "evidence: happy_pid={} test_pid={} requests={} stale_requests={} existing_before={} existing_after={} opt_c_revealed={} opt_c_applied={}".format(
+    "evidence: happy_pid={} test_pid={} requests={} typing_requests={} stale_requests={} existing_before={} existing_after_typing={} existing_after_trigger={} on_demand_triggered={} on_demand_applied={}".format(
         happy["editor_pid"],
         happy["test_pid"],
         happy["server_requests"],
+        happy["requests_after_typing"],
         stale["server_requests"],
         existing["requests_before_edit"],
-        existing["requests_after_edit"],
-        opt_c["revealed_by_hotkey"],
-        opt_c["applied_by_hotkey"],
+        existing["requests_after_typing"],
+        existing["requests_after_trigger"],
+        on_demand["triggered_by_hotkey"],
+        on_demand["applied_by_hotkey"],
     )
 )
 PY

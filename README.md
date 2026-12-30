@@ -2,7 +2,7 @@
 
 # refine-reed
 
-Native macOS 14+ writing assistant for Polish and English in pure SwiftPM. Refine Reed watches editable text fields through macOS Accessibility, checks Polish or English after a typing pause, shows a translucent diff card with wavy underlines and selective edits, and turns accepted changes into a searchable local history and weekly coaching report.
+Native macOS 14+ writing assistant for Polish and English in pure SwiftPM. Refine Reed reads the focused editable field through macOS Accessibility only when you press `⌃⇧Space`, checks Polish or English on demand, shows a floating `Checking…` card followed by a diff card with wavy underlines and selective edits, and turns accepted changes into a searchable local history and weekly coaching report.
 
 ## Build and verify
 
@@ -19,11 +19,11 @@ Tests never call live OpenRouter, register login items, touch a real Keychain, o
 
 1. Run `scripts/package.sh`, open `dist/Refine Reed.app`, and grant Accessibility access in System Settings when the menu bar app asks.
 2. Open Settings from the menu bar, paste one OpenRouter API key (stored in the macOS Keychain), and adjust the single model ID (`google/gemma-4-26b-a4b-it` provisional default), the Language mode (`Auto`, `Polish only`, or `English only`), or the separate optional Polish and English prompt overrides.
-3. Write Polish or English in any app. After a typing pause, the card appears above the field. Use `Tab` to apply enabled edits or `Esc` to dismiss. `Why` explains the change; multiple hunks can be toggled individually before applying.
+3. Write Polish or English in any app. Typing stays silent; press `⌃⇧Space` to check the active sentence on demand. A `Checking…` card appears above the field immediately, then shows a diff card or a brief `Looks good` confirmation. Use `Tab` to apply enabled edits or `Esc` to dismiss. `Why` explains the change; multiple hunks can be toggled individually before applying.
 
 ## Privacy and behavior
 
-- The always-on Typing Watcher reacts only to Accessibility value, selection, and focus notifications. It does not install key event taps or log keystrokes. `Tab` and `Esc` routing inspects only key codes while the card is visible.
+- The always-on Typing Watcher observes Accessibility focus, selection, and value notifications so it can cancel stale cards, but typing never uploads text. Only an explicit `⌃⇧Space` reads the live focused field. It does not install key event taps or log keystrokes. `⌃⇧Space` stays registered for the app lifetime, and `Tab`/`Esc` routing inspects only key codes while the card is visible.
 - The App Exclusion List skips terminals, code editors, and password managers. Secure and sensitive fields are skipped locally, along with pure Ukrainian, code, disabled languages, and short English fragments under three words or twelve letters.
 - The local Language Gate routes pure or dominant Polish and English separately. English text may include Polish names such as Łukasz, and Polish text may keep borrowed English or Ukrainian words. Neither direction translates foreign words. Allowed excerpts go to the single configured OpenRouter model, with explanations always returned in English. Keys and field text stay out of logs.
 - Accepted corrections, activity counts, and coaching reports live in local SQLite under Application Support and record their proofreading language. Legacy rows default to Polish. Insights supports All, Polish, and English filters, diacritic-insensitive search, date ranges, category charts, and recurring edits.
@@ -32,7 +32,7 @@ Tests never call live OpenRouter, register login items, touch a real Keychain, o
 ## Package layout
 
 - `Sources/ReedCore` — pure domain: Language Gate for Polish and English, exclusion policy, typed watcher state machine, selective diff, prompt builder, OpenRouter client, Keychain/config boundaries, SQLite history, insights, and coaching schedule.
-- `Sources/ReedKit` — AppKit and SwiftUI: Accessibility watcher, menu bar controller, floating translucent card, wavy underline overlay, key routing, window and SwiftUI views, app model, idle memory probe.
+- `Sources/ReedKit` — AppKit and SwiftUI: Accessibility watcher, menu bar controller, floating translucent card, key routing, window and SwiftUI views, app model, idle memory probe.
 - `Sources/ReedReed` — menu bar app entry point and `--idle-probe`.
 - `Sources/ReedSnapshots` — deterministic local snapshot renderer for visual proof.
 - `Tests/ReedTests` — Swift Testing suites and mock HTTP server.

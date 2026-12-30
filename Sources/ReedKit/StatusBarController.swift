@@ -9,7 +9,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     public var onOpenSettings: () -> Void = {}
     public var onGenerateCoaching: () -> Void = {}
     public var onMenuWillOpen: () -> Void = {}
-    public var statusProvider: () -> String = { "Watching" }
+    public var statusProvider: () -> String = { "Ready · ⌃⇧Space" }
     public var needsAttentionProvider: () -> Bool = { false }
 
     private let statusItem: NSStatusItem
@@ -22,7 +22,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         if let button = statusItem.button {
             button.image = Self.makeStatusImage()
             button.image?.isTemplate = true
-            button.toolTip = "Refine Reed — always on"
+            button.toolTip = "Refine Reed — press ⌃⇧Space to check"
             button.setAccessibilityLabel("Refine Reed")
         }
         menu.delegate = self

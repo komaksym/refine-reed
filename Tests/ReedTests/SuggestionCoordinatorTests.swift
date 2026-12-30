@@ -68,7 +68,7 @@ struct SuggestionCoordinatorTests {
         key: String? = "test-key-not-real",
         config: AppConfig = .defaultConfig,
         now: @escaping () -> Date = { makeDate(2026, 12, 23, 12) },
-        debounce: UInt64 = 5_000_000
+        cleanDismiss: UInt64 = 60_000_000
     ) -> SuggestionCoordinator {
         SuggestionCoordinator(
             client: client,
@@ -77,11 +77,11 @@ struct SuggestionCoordinatorTests {
             surface: surface,
             history: history,
             now: now,
-            debounceNanoseconds: debounce
+            cleanDismissNanoseconds: cleanDismiss
         )
     }
 
-    @Test("Polish field flows through debounce, check, suggestion, selective apply and history")
+    @Test("Typing alone never calls the client; on-demand check flows to selective apply and history")
     func fullFlowWithSelectiveApply() async throws {
         let surface = FakeTextSurface(snapshot: makeSnapshot("Lubie kawe"))
         let history = try HistoryStore(path: ":memory:")
@@ -98,7 +98,11 @@ struct SuggestionCoordinatorTests {
         coordinator.onStateChange = { phases.append($0) }
 
         coordinator.fieldChanged(surface.currentSnapshot()!)
-        #expect(coordinator.phase == .debouncing)
+        #expect(coordinator.phase == .idle)
+        #expect(coordinator.currentSuggestion == nil)
+
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .checking)
         #expect(coordinator.currentSuggestion == nil)
 
         let reachedSuggestion = await waitUntil { coordinator.phase.suggestion != nil }
@@ -151,7 +155,7 @@ struct SuggestionCoordinatorTests {
         #expect(appliedStats.wordsChecked == 2)
         #expect(appliedStats.suggestionsDismissed == 0)
 
-        #expect(phases.contains(.debouncing))
+        #expect(!phases.contains(.idle) || phases.contains(.checking))
         #expect(phases.contains(.checking))
         #expect(phases.contains { $0.suggestion != nil })
         #expect(phases.last == .idle)
@@ -163,6 +167,91 @@ struct SuggestionCoordinatorTests {
         #expect(try history.fetchCorrections().count == 1)
     }
 
+    @Test("Trigger toggles off active checking, suggesting, clean and error states")
+    func triggerTogglesOff() async throws {
+        let surface = FakeTextSurface(snapshot: makeSnapshot("Lubie kawe"))
+        let history = try HistoryStore(path: ":memory:")
+        let client = ControllableClient()
+        let coordinator = makeCoordinator(client: client, surface: surface, history: history)
+
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .checking)
+        #expect(await waitUntil { client.requests.count == 1 })
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .idle)
+        client.completeNext(
+            with: .success(SuggestionPayload(suggestion: "Lubię kawę", explanation: "x", category: .spelling))
+        )
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(coordinator.phase == .idle)
+        #expect(coordinator.currentSuggestion == nil)
+
+        let dictating = ControllableClient()
+        dictating.completeNext(
+            with: .success(SuggestionPayload(suggestion: "Lubię kawę", explanation: "x", category: .spelling))
+        )
+        let second = makeCoordinator(client: dictating, surface: surface, history: history)
+        second.triggerCheck()
+        #expect(await waitUntil { second.phase.suggestion != nil })
+        second.triggerCheck()
+        #expect(second.phase == .idle)
+        #expect(surface.replaced.isEmpty)
+
+        let cleanSurface = FakeTextSurface(snapshot: makeSnapshot("To jest poprawne zdanie."))
+        let cleanClient = StubSuggestionClient { _, _, _ in nil }
+        let cleanCoordinator = makeCoordinator(
+            client: cleanClient,
+            surface: cleanSurface,
+            history: history,
+            cleanDismiss: 5_000_000_000
+        )
+        cleanCoordinator.triggerCheck()
+        #expect(await waitUntil { cleanCoordinator.phase == .clean })
+        cleanCoordinator.triggerCheck()
+        #expect(cleanCoordinator.phase == .idle)
+
+        let errorClient = StubSuggestionClient { _, _, _ in
+            throw WatcherError.http(status: 401, message: "Invalid key")
+        }
+        let errorCoordinator = makeCoordinator(client: errorClient, surface: surface, history: history)
+        errorCoordinator.triggerCheck()
+        #expect(await waitUntil { errorCoordinator.phase.error != nil })
+        errorCoordinator.triggerCheck()
+        #expect(errorCoordinator.phase == .idle)
+    }
+
+    @Test("Unchanged reply shows clean state and auto-dismisses; typing cancels it immediately")
+    func cleanStateAutoDismissesAndTypingCancels() async throws {
+        let surface = FakeTextSurface(snapshot: makeSnapshot("To jest poprawne zdanie."))
+        let history = try HistoryStore(path: ":memory:")
+        let client = StubSuggestionClient { _, _, _ in nil }
+        let coordinator = makeCoordinator(
+            client: client,
+            surface: surface,
+            history: history,
+            cleanDismiss: 80_000_000
+        )
+
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .checking)
+        #expect(await waitUntil { coordinator.phase == .clean })
+        #expect(await waitUntil(timeout: 1.0) { coordinator.phase == .idle })
+
+        let secondClient = StubSuggestionClient { _, _, _ in nil }
+        let second = makeCoordinator(
+            client: secondClient,
+            surface: surface,
+            history: history,
+            cleanDismiss: 5_000_000_000
+        )
+        second.triggerCheck()
+        #expect(await waitUntil { second.phase == .clean })
+        second.fieldChanged(surface.snapshot!.with(text: "To jest poprawne zdanie. Dalej"))
+        #expect(second.phase == .idle)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        #expect(second.phase == .idle)
+    }
+
     @Test("Stale reply is dropped after newer typing and fresh reply wins")
     func staleReplyRejected() async throws {
         let surface = FakeTextSurface(snapshot: makeSnapshot("Lubie kawe"))
@@ -172,6 +261,7 @@ struct SuggestionCoordinatorTests {
 
         let first = surface.currentSnapshot()!
         coordinator.fieldChanged(first)
+        coordinator.triggerCheck()
         #expect(await waitUntil { client.requests.count == 1 })
         #expect(coordinator.phase == .checking)
 
@@ -182,19 +272,22 @@ struct SuggestionCoordinatorTests {
         )
         let second = surface.currentSnapshot()!
         coordinator.fieldChanged(second)
-        #expect(coordinator.phase == .debouncing)
+        #expect(coordinator.phase == .idle)
         #expect(coordinator.machine.revision == 2)
 
         client.completeNext(
             with: .success(SuggestionPayload(suggestion: "Lubię kawę", explanation: "stale", category: .spelling))
         )
-        #expect(await waitUntil { client.requests.count == 2 })
-        #expect(coordinator.phase == .checking)
+        try await Task.sleep(nanoseconds: 40_000_000)
+        #expect(coordinator.phase == .idle)
         #expect(coordinator.currentSuggestion == nil)
         let staleStats = try history.stats(range: .allTime)
         #expect(staleStats.sentencesChecked == 0)
         #expect(staleStats.wordsChecked == 0)
 
+        coordinator.triggerCheck()
+        #expect(await waitUntil { client.requests.count == 2 })
+        #expect(coordinator.phase == .checking)
         client.completeNext(
             with: .success(
                 SuggestionPayload(suggestion: "Lubię kawę i herbatę", explanation: "fresh", category: .spelling)
@@ -217,6 +310,7 @@ struct SuggestionCoordinatorTests {
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
 
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { client.requests.count == 1 })
         #expect(coordinator.phase == .checking)
 
@@ -242,6 +336,7 @@ struct SuggestionCoordinatorTests {
         }
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.suggestion != nil })
 
         surface.snapshot = surface.snapshot?.with(selection: NSRange(location: 1, length: 0))
@@ -261,6 +356,7 @@ struct SuggestionCoordinatorTests {
         }
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.suggestion != nil })
 
         surface.snapshot = surface.snapshot?.with().withFieldID("field-2")
@@ -278,6 +374,7 @@ struct SuggestionCoordinatorTests {
         let coordinator = makeCoordinator(client: client, surface: surface, history: history, key: nil)
 
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.error == .missingAPIKey })
         #expect(client.requests.isEmpty)
     }
@@ -294,10 +391,11 @@ struct SuggestionCoordinatorTests {
             apiKeyProvider: { throw secretError },
             surface: surface,
             history: history,
-            debounceNanoseconds: 5_000_000
+            cleanDismissNanoseconds: 60_000_000
         )
 
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.error == .keychain(secretError.message) })
         #expect(coordinator.phase.error != .missingAPIKey)
         #expect(client.requests.isEmpty)
@@ -316,6 +414,7 @@ struct SuggestionCoordinatorTests {
         }
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.error == .http(status: 401, message: "Invalid key") })
         let failedStats = try history.stats(range: .allTime)
         #expect(failedStats.sentencesChecked == 0)
@@ -339,6 +438,7 @@ struct SuggestionCoordinatorTests {
         }
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.suggestion != nil })
 
         coordinator.acceptSuggestion()
@@ -347,18 +447,29 @@ struct SuggestionCoordinatorTests {
         #expect(try history.fetchCorrections().isEmpty)
     }
 
-    @Test("Ukrainian, short English labels and code never reach the client; English respects language mode")
+    @Test("Suppressed texts stay idle with zero requests; disabled languages respect the mode")
     func gatePreventsRequests() async throws {
         let surface = FakeTextSurface(snapshot: makeSnapshot("Save changes"))
         let history = try HistoryStore(path: ":memory:")
         let client = ControllableClient()
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
 
-        for text in ["Save changes", "Це українське речення.", "let value = 42"] {
+        let suppressed: [(String, SuppressionReason)] = [
+            ("Save changes", .tooShort),
+            ("Це українське речення.", .pureUkrainian),
+            ("let value = 42", .code),
+        ]
+        for (text, reason) in suppressed {
             surface.snapshot = makeSnapshot(text)
             coordinator.fieldChanged(surface.currentSnapshot()!)
-            #expect(coordinator.phase == .idle)
+            coordinator.triggerCheck()
+            #expect(coordinator.phase == .idle, "Should stay idle for \(text)")
+            #expect(coordinator.lastSuppression == reason, "Expected \(reason) for \(text)")
         }
+        surface.snapshot = makeSnapshot("")
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .idle)
+        #expect(coordinator.lastSuppression == .empty)
         try await Task.sleep(nanoseconds: 30_000_000)
         #expect(client.requests.isEmpty)
 
@@ -370,8 +481,9 @@ struct SuggestionCoordinatorTests {
         )
         surface.snapshot = makeSnapshot("This is English text.")
         polishOnly.fieldChanged(surface.currentSnapshot()!)
-        try await Task.sleep(nanoseconds: 30_000_000)
+        polishOnly.triggerCheck()
         #expect(polishOnly.phase == .idle)
+        #expect(polishOnly.lastSuppression == .languageDisabled)
         #expect(client.requests.isEmpty)
 
         let englishOnly = makeCoordinator(
@@ -382,8 +494,9 @@ struct SuggestionCoordinatorTests {
         )
         surface.snapshot = makeSnapshot("Lubie kawe.")
         englishOnly.fieldChanged(surface.currentSnapshot()!)
-        try await Task.sleep(nanoseconds: 30_000_000)
+        englishOnly.triggerCheck()
         #expect(englishOnly.phase == .idle)
+        #expect(englishOnly.lastSuppression == .languageDisabled)
         #expect(client.requests.isEmpty)
     }
 
@@ -403,6 +516,7 @@ struct SuggestionCoordinatorTests {
         }
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.suggestion != nil })
         #expect(coordinator.currentSuggestion?.language == .english)
         coordinator.acceptSuggestion()
@@ -422,6 +536,7 @@ struct SuggestionCoordinatorTests {
         }
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
         coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.phase.suggestion != nil })
         coordinator.dismiss()
         #expect(coordinator.phase == .idle)

@@ -58,8 +58,7 @@ struct AppModelTests {
             apiKeyProvider: { try secretStore.readAPIKey() },
             surface: surface,
             history: history,
-            now: nowProvider ?? { now },
-            debounceNanoseconds: 1_000_000
+            now: nowProvider ?? { now }
         )
         let launch = FakeLaunchAtLogin()
         let model = AppModel(
@@ -160,7 +159,7 @@ struct AppModelTests {
         fixture.secretStore.readError = readError
         model.refreshAPIKeyStatus()
         #expect(!model.hasAPIKey)
-        #expect(model.statusText == "Watching · Keychain error")
+        #expect(model.statusText == "Ready · Keychain error")
         #expect(model.keyMessageIsError)
         #expect(model.keyMessage == readError.message)
         #expect(readError.message != SecretStoreError.read(errSecAuthFailed).message)
@@ -376,17 +375,28 @@ struct AppModelTests {
 
         let granted = try makeFixture(accessibility: true, keyPresent: true)
         granted.model.setWatcherPhase(.idle)
-        #expect(granted.model.statusText == "Watching · Idle")
+        #expect(granted.model.statusText == "Ready · ⌃⇧Space")
         #expect(!granted.model.needsAttention)
-        granted.model.setWatcherPhase(.debouncing)
-        #expect(granted.model.statusText == "Watching · Typing")
         granted.model.setWatcherPhase(.checking)
-        #expect(granted.model.statusText == "Watching · Checking")
+        #expect(granted.model.statusText == "Checking…")
+        granted.model.setWatcherPhase(.clean)
+        #expect(granted.model.statusText == "Looks good")
+        let suggestion = Suggestion(
+            original: "Lubie kawe.",
+            suggested: "Lubię kawę.",
+            explanation: "Added diacritics.",
+            category: .spelling,
+            edits: TextDiff.edits(original: "Lubie kawe.", suggestion: "Lubię kawę."),
+            selection: NSRange(location: 11, length: 0),
+            revision: 1
+        )
+        granted.model.setWatcherPhase(.suggesting(suggestion))
+        #expect(granted.model.statusText == "Suggestion ready · Tab")
         granted.model.setWatcherPhase(.error(.rateLimited(retryAfter: 3)))
         #expect(granted.model.statusText == "Check failed")
         #expect(granted.model.needsAttention)
         granted.model.setWatcherPhase(.error(.missingAPIKey))
-        #expect(granted.model.statusText == "Watching · Key needed")
+        #expect(granted.model.statusText == "Ready · Key needed")
     }
 
     @Test("A granted accessibility provider updates the model")
@@ -401,8 +411,7 @@ struct AppModelTests {
             apiKeyProvider: { try secretStore.readAPIKey() },
             surface: surface,
             history: history,
-            now: { makeDate(2026, 12, 23, 12) },
-            debounceNanoseconds: 1_000_000
+            now: { makeDate(2026, 12, 23, 12) }
         )
         var trusted = false
         let model = AppModel(
@@ -419,7 +428,7 @@ struct AppModelTests {
         trusted = true
         model.refreshAccessibilityStatus()
         #expect(model.accessibilityTrusted)
-        #expect(model.statusText == "Watching · Idle")
+        #expect(model.statusText == "Ready · ⌃⇧Space")
     }
 
     @Test("Accessibility refresh follows the live trust check and never fakes a grant")
@@ -434,8 +443,7 @@ struct AppModelTests {
             apiKeyProvider: { try secretStore.readAPIKey() },
             surface: surface,
             history: history,
-            now: { makeDate(2026, 12, 23, 12) },
-            debounceNanoseconds: 1_000_000
+            now: { makeDate(2026, 12, 23, 12) }
         )
         var trusted = false
         var promptCalls = 0
@@ -475,7 +483,7 @@ struct AppModelTests {
         model.refreshAccessibilityStatus()
         #expect(promptCalls == 1)
         #expect(model.accessibilityTrusted)
-        #expect(model.statusText == "Watching · Idle")
+        #expect(model.statusText == "Ready · ⌃⇧Space")
         #expect(model.accessibilityPermission == AccessibilityPermissionState(isTrusted: true))
         #expect(!model.accessibilityPermission.showsRequestAction)
         #expect(!model.accessibilityPermission.showsSystemSettingsAction)

@@ -161,10 +161,15 @@ struct CoordinatorSentenceSafetyTests {
             surface: surface,
             history: history,
             now: { makeDate(2026, 12, 23, 12) },
-            debounceNanoseconds: 5_000_000
+            cleanDismissNanoseconds: 80_000_000
         )
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(coordinator.phase == .idle)
+        try await Task.sleep(nanoseconds: 40_000_000)
+        #expect(client.requests.isEmpty)
+
+        coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.currentSuggestion != nil })
         #expect(client.requests == ["Wczoraj poszłem do sklepu."])
         let suggestion = try #require(coordinator.currentSuggestion)
@@ -196,8 +201,8 @@ struct CoordinatorSentenceSafetyTests {
         #expect(coordinator.phase == .idle)
     }
 
-    @Test("Stale debounce is cancelled when another sentence is edited")
-    func staleDebounceCancelled() async throws {
+    @Test("Typing stays silent and the explicit on-demand check sends only the active sentence")
+    func typingSilentAndOnDemandUsesActiveSentence() async throws {
         let first = "Pierwsze zdanie jest złe. Drugie zdanie."
         let firstRange = (first as NSString).range(of: "Pierwsze zdanie jest złe.")
         let surface = FakeTextSurface(
@@ -212,8 +217,7 @@ struct CoordinatorSentenceSafetyTests {
             configProvider: { .defaultConfig },
             apiKeyProvider: { "test-key-not-real" },
             surface: surface,
-            history: history,
-            debounceNanoseconds: 30_000_000
+            history: history
         )
 
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
@@ -224,12 +228,16 @@ struct CoordinatorSentenceSafetyTests {
             selection: NSRange(location: secondRange.location + secondRange.length, length: 0)
         )
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(client.requests.isEmpty)
+        #expect(coordinator.phase == .idle)
+
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 2) { !client.requests.isEmpty })
-        try await Task.sleep(nanoseconds: 40_000_000)
         #expect(client.requests == ["Drugie zdanie jest nowe."])
     }
 
-    @Test("Unchanged text with caret motion never schedules a request")
+    @Test("Unchanged text with caret motion never sends a request")
     func caretMotionDoesNotSchedule() async throws {
         let text = "Lubie kawe."
         let surface = FakeTextSurface(snapshot: snapshot(text))
@@ -242,8 +250,7 @@ struct CoordinatorSentenceSafetyTests {
             configProvider: { .defaultConfig },
             apiKeyProvider: { "test-key-not-real" },
             surface: surface,
-            history: history,
-            debounceNanoseconds: 5_000_000
+            history: history
         )
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
         coordinator.selectionChanged(NSRange(location: 2, length: 0))

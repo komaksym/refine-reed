@@ -10,6 +10,7 @@
 // text.
 
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Darwin
 import Foundation
@@ -1216,16 +1217,16 @@ private func logText(at url: URL) -> String {
 
 // MARK: - Hosted packaged Option+C end-to-end verification
 
-private let optCCardWindowLayer = 3
+private let onDemandCardWindowLayer = 3
 
-private struct OptCWindowInfo {
+private struct OnDemandWindowInfo {
     let windowNumber: Int
     let layer: Int
     let bounds: CGRect
     let name: String
 }
 
-private struct OptCEditorState {
+private struct OnDemandEditorState {
     let pid: Int
     let isActive: Bool
     let windowIsKey: Bool
@@ -1261,13 +1262,13 @@ private struct OptCEditorState {
     }
 }
 
-private final class OptCHTTPResult: @unchecked Sendable {
+private final class OnDemandHTTPResult: @unchecked Sendable {
     var data: Data?
     var error: Error?
     var statusCode = 0
 }
 
-private let optCControlSession: URLSession = {
+private let onDemandControlSession: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [:]
     configuration.timeoutIntervalForRequest = 3
@@ -1277,7 +1278,7 @@ private let optCControlSession: URLSession = {
     return URLSession(configuration: configuration)
 }()
 
-private func optCHTTPJSON(
+private func onDemandHTTPJSON(
     port: Int,
     method: String,
     path: String,
@@ -1295,8 +1296,8 @@ private func optCHTTPJSON(
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
     }
     let semaphore = DispatchSemaphore(value: 0)
-    let result = OptCHTTPResult()
-    optCControlSession.dataTask(with: request) { data, response, error in
+    let result = OnDemandHTTPResult()
+    onDemandControlSession.dataTask(with: request) { data, response, error in
         result.data = data
         result.error = error
         result.statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1321,20 +1322,20 @@ private func optCHTTPJSON(
     return object
 }
 
-private func optCEditorState(port: Int) throws -> OptCEditorState {
-    let json = try optCHTTPJSON(port: port, method: "GET", path: "/state")
-    guard let state = OptCEditorState(json: json) else {
+private func onDemandEditorState(port: Int) throws -> OnDemandEditorState {
+    let json = try onDemandHTTPJSON(port: port, method: "GET", path: "/state")
+    guard let state = OnDemandEditorState(json: json) else {
         throw VerificationFailure(message: "invalid SyntheticAXEditor state payload: \(json)")
     }
     return state
 }
 
-private func optCOnScreenWindows(for pid: Int32) -> [OptCWindowInfo] {
+private func onDemandOnScreenWindows(for pid: Int32) -> [OnDemandWindowInfo] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
         return []
     }
-    var windows: [OptCWindowInfo] = []
+    var windows: [OnDemandWindowInfo] = []
     for item in rawList {
         guard let ownerPID = (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, ownerPID == pid else {
             continue
@@ -1356,19 +1357,19 @@ private func optCOnScreenWindows(for pid: Int32) -> [OptCWindowInfo] {
             rect = CGRect(x: x, y: y, width: width, height: height)
         }
         let name = item[kCGWindowName as String] as? String ?? ""
-        windows.append(OptCWindowInfo(windowNumber: number, layer: layer, bounds: rect, name: name))
+        windows.append(OnDemandWindowInfo(windowNumber: number, layer: layer, bounds: rect, name: name))
     }
     return windows
 }
 
-private func optCCardWindows(for pid: Int32) -> [OptCWindowInfo] {
-    optCOnScreenWindows(for: pid).filter { window in
-        window.layer == optCCardWindowLayer && window.bounds.width >= 200 && window.bounds.height >= 30
+private func onDemandCardWindows(for pid: Int32) -> [OnDemandWindowInfo] {
+    onDemandOnScreenWindows(for: pid).filter { window in
+        window.layer == onDemandCardWindowLayer && window.bounds.width >= 200 && window.bounds.height >= 30
     }
 }
 
-private func optCWindowSummary(for pid: Int32) -> String {
-    let windows = optCOnScreenWindows(for: pid)
+private func onDemandWindowSummary(for pid: Int32) -> String {
+    let windows = onDemandOnScreenWindows(for: pid)
     if windows.isEmpty { return "none" }
     return windows.map { window in
         let rect = window.bounds
@@ -1378,38 +1379,38 @@ private func optCWindowSummary(for pid: Int32) -> String {
     }.joined(separator: "; ")
 }
 
-private func optCMainWindowPresent(for pid: Int32) -> Bool {
-    optCOnScreenWindows(for: pid).contains { window in
+private func onDemandMainWindowPresent(for pid: Int32) -> Bool {
+    onDemandOnScreenWindows(for: pid).contains { window in
         window.layer == 0 && window.bounds.width >= 700 && window.bounds.height >= 500
     }
 }
 
-private func optCWaitForMainWindow(pid: Int32, timeout: TimeInterval) -> Bool {
+private func onDemandWaitForMainWindow(pid: Int32, timeout: TimeInterval) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if !processAlive(pid) { return false }
-        if optCMainWindowPresent(for: pid) { return true }
+        if onDemandMainWindowPresent(for: pid) { return true }
         usleep(100_000)
     }
     return false
 }
 
-private func optCActivateEditor(editorPID: Int32, port: Int) {
+private func onDemandActivateEditor(editorPID: Int32, port: Int) {
     let axEditor = AXUIElementCreateApplication(editorPID)
     _ = AXUIElementSetMessagingTimeout(axEditor, 2.0)
     _ = setAXBool(axEditor, "AXFrontmost", true)
-    _ = try? optCHTTPJSON(port: port, method: "POST", path: "/activate", body: ["field": "a"])
+    _ = try? onDemandHTTPJSON(port: port, method: "POST", path: "/activate", body: ["field": "a"])
 }
 
-private func optCEnsureEditorFrontmost(editorPID: Int32, port: Int, timeout: TimeInterval) throws -> OptCEditorState {
+private func onDemandEnsureEditorFrontmost(editorPID: Int32, port: Int, timeout: TimeInterval) throws -> OnDemandEditorState {
     let deadline = Date().addingTimeInterval(timeout)
-    var lastState: OptCEditorState?
+    var lastState: OnDemandEditorState?
     var lastError: String?
     while Date() < deadline {
-        optCActivateEditor(editorPID: editorPID, port: port)
+        onDemandActivateEditor(editorPID: editorPID, port: port)
         usleep(120_000)
         do {
-            let state = try optCEditorState(port: port)
+            let state = try onDemandEditorState(port: port)
             lastState = state
             if state.isActive, state.windowIsKey, state.focusedField == "a", state.frontmostPID == Int(editorPID) {
                 return state
@@ -1423,7 +1424,7 @@ private func optCEnsureEditorFrontmost(editorPID: Int32, port: Int, timeout: Tim
     throw VerificationFailure(message: "SyntheticAXEditor did not become frontmost with field a focused: \(detail)")
 }
 
-private let optCKeyCodes: [Character: CGKeyCode] = [
+private let onDemandKeyCodes: [Character: CGKeyCode] = [
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
     "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
     "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26,
@@ -1432,10 +1433,10 @@ private let optCKeyCodes: [Character: CGKeyCode] = [
     "m": 46, ".": 47, " ": 49,
 ]
 
-private func optCTypeText(_ text: String) throws {
+private func onDemandTypeText(_ text: String) throws {
     let source = CGEventSource(stateID: .hidSystemState)
     for character in text {
-        guard let keyCode = optCKeyCodes[character] else {
+        guard let keyCode = onDemandKeyCodes[character] else {
             throw VerificationFailure(message: "no CGEvent key code mapping for character \(character)")
         }
         guard
@@ -1455,7 +1456,7 @@ private func optCTypeText(_ text: String) throws {
     }
 }
 
-private func buildOptCEditorFixture(repoRoot: URL, destination: URL) throws -> URL {
+private func buildOnDemandEditorFixture(repoRoot: URL, destination: URL) throws -> URL {
     let fileManager = FileManager.default
     let source = repoRoot.appendingPathComponent("scripts/fixtures/SyntheticAXEditor/main.swift")
     let plist = repoRoot.appendingPathComponent("scripts/fixtures/SyntheticAXEditor/Info.plist")
@@ -1496,29 +1497,32 @@ private func buildOptCEditorFixture(repoRoot: URL, destination: URL) throws -> U
     return binary
 }
 
-private func optCReadJSONFile(at url: URL) -> [String: Any]? {
+private func onDemandReadJSONFile(at url: URL) -> [String: Any]? {
     guard let data = try? Data(contentsOf: url) else { return nil }
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
-private func optCWaitForJSONFile(at url: URL, timeout: TimeInterval) -> [String: Any]? {
+private func onDemandWaitForJSONFile(at url: URL, timeout: TimeInterval) -> [String: Any]? {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
-        if let object = optCReadJSONFile(at: url) { return object }
+        if let object = onDemandReadJSONFile(at: url) { return object }
         usleep(50_000)
     }
     return nil
 }
 
-private final class OptCMockOpenRouter: @unchecked Sendable {
+private final class OnDemandMockOpenRouter: @unchecked Sendable {
     let host = "127.0.0.1"
     let port: UInt16
 
     private let listenFD: Int32
-    private let queue = DispatchQueue(label: "refine-reed-opt-c-mock-openrouter")
+    private let queue = DispatchQueue(label: "refine-reed-on-demand-mock-openrouter")
     private let lock = NSLock()
+    private let releaseGate = DispatchSemaphore(value: 0)
+    private let responseDelay: TimeInterval = 0.3
     private var stopped = false
     private var recordedUserTexts: [String] = []
+    private var responsesSent = 0
 
     init() throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -1588,12 +1592,24 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
         requests.count
     }
 
+    var responsesSentCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return responsesSent
+    }
+
+    func releaseResponse() {
+        releaseGate.signal()
+    }
+
     func stop() {
         lock.lock()
         let alreadyStopped = stopped
         stopped = true
         lock.unlock()
         guard !alreadyStopped else { return }
+        releaseGate.signal()
+        releaseGate.signal()
         shutdown(listenFD, SHUT_RDWR)
         close(listenFD)
     }
@@ -1656,15 +1672,21 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
         recordedUserTexts.append(userText)
         lock.unlock()
 
+        // Hold the response briefly so the verifier can observe the pending Checking… card
+        // on screen before the diff or clean state arrives.
+        Thread.sleep(forTimeInterval: responseDelay)
+        _ = releaseGate.wait(timeout: .now() + 4.0)
+
+        let originalText = Self.originalText(from: userText)
         let content: String
-        if userText.contains("my nama is maksym") {
+        if originalText.contains("my nama is maksym") {
             content = Self.suggestionJSON(
                 "My name is Maksym.",
                 "Capitalize the sentence and proper noun, fix the spelling of name, and add a period.",
                 "spelling"
             )
         } else {
-            content = Self.suggestionJSON(userText, "No changes.", "style")
+            content = Self.suggestionJSON(originalText, "No changes.", "style")
         }
         let payload = Self.chatCompletion(content: content)
         let head =
@@ -1674,6 +1696,9 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
             + "Connection: close\r\n\r\n"
         var response = Data(head.utf8)
         response.append(payload)
+        lock.lock()
+        responsesSent += 1
+        lock.unlock()
         response.withUnsafeBytes { raw in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
             var offset = 0
@@ -1696,6 +1721,10 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
         return content
     }
 
+    private static func originalText(from userText: String) -> String {
+        userText.components(separatedBy: "\n\n").last ?? userText
+    }
+
     private static func suggestionJSON(_ suggestion: String, _ explanation: String, _ category: String) -> String {
         let object: [String: String] = [
             "suggestion": suggestion,
@@ -1708,7 +1737,7 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
 
     private static func chatCompletion(content: String) -> Data {
         let object: [String: Any] = [
-            "id": "chatcmpl-opt-c-test",
+            "id": "chatcmpl-on-demand-test",
             "object": "chat.completion",
             "model": "google/gemma-4-26b-a4b-it",
             "choices": [
@@ -1723,7 +1752,7 @@ private final class OptCMockOpenRouter: @unchecked Sendable {
     }
 }
 
-private func optCStopProcess(_ process: Process?) {
+private func onDemandStopProcess(_ process: Process?) {
     guard let process else { return }
     if process.isRunning { process.terminate() }
     let deadline = Date().addingTimeInterval(2.0)
@@ -1732,9 +1761,9 @@ private func optCStopProcess(_ process: Process?) {
     process.waitUntilExit()
 }
 
-private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
+private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
     let fileManager = FileManager.default
-    let artifacts = options.artifactsURL.appendingPathComponent("opt-c")
+    let artifacts = options.artifactsURL.appendingPathComponent("on-demand")
     let home = artifacts.appendingPathComponent("home")
     let tmp = artifacts.appendingPathComponent("tmp")
     let fixtureDirectory = artifacts.appendingPathComponent("fixture")
@@ -1745,9 +1774,9 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
     var evidence: [String: Any] = [
         "hosted": true,
         "passed": false,
-        "suite": "packaged-opt-c",
+        "suite": "packaged-on-demand",
     ]
-    var server: OptCMockOpenRouter?
+    var server: OnDemandMockOpenRouter?
     var editorProcess: Process?
     var editorLogHandle: FileHandle?
     var appProcess: Process?
@@ -1755,9 +1784,9 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
     var appStderrHandle: FileHandle?
 
     defer {
-        optCStopProcess(editorProcess)
+        onDemandStopProcess(editorProcess)
         try? editorLogHandle?.close()
-        optCStopProcess(appProcess)
+        onDemandStopProcess(appProcess)
         try? appStdoutHandle?.close()
         try? appStderrHandle?.close()
         server?.stop()
@@ -1772,10 +1801,10 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
 
-        let editorBinary = try buildOptCEditorFixture(repoRoot: options.repoRoot, destination: fixtureDirectory)
+        let editorBinary = try buildOnDemandEditorFixture(repoRoot: options.repoRoot, destination: fixtureDirectory)
         evidence["fixture_built"] = true
 
-        let mock = try OptCMockOpenRouter()
+        let mock = try OnDemandMockOpenRouter()
         server = mock
         evidence["mock_bind_port"] = Int(mock.port)
 
@@ -1802,7 +1831,7 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         evidence["editor_pid"] = Int(editorPID)
 
         guard
-            let ready = optCWaitForJSONFile(at: readyURL, timeout: 8.0),
+            let ready = onDemandWaitForJSONFile(at: readyURL, timeout: 8.0),
             let readyPID = ready["pid"] as? Int, readyPID == Int(editorPID),
             let mode = ready["mode"] as? String, mode == "editor",
             let bindHost = ready["bind_host"] as? String, bindHost == "127.0.0.1",
@@ -1811,7 +1840,7 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
             let log = logText(at: editorLog)
             throw VerificationFailure(
                 message: "SyntheticAXEditor did not write a valid loopback ready file: "
-                    + "\(optCReadJSONFile(at: readyURL) ?? [:]) log=\(log.suffix(400))"
+                    + "\(onDemandReadJSONFile(at: readyURL) ?? [:]) log=\(log.suffix(400))"
             )
         }
         let editorPort = bindPort
@@ -1857,9 +1886,9 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         let appPID = app.processIdentifier
         evidence["app_pid"] = Int(appPID)
 
-        guard optCWaitForMainWindow(pid: appPID, timeout: 10.0) else {
+        guard onDemandWaitForMainWindow(pid: appPID, timeout: 10.0) else {
             throw VerificationFailure(
-                message: "packaged app did not show its launch window (windows=\(optCWindowSummary(for: appPID)); "
+                message: "packaged app did not show its launch window (windows=\(onDemandWindowSummary(for: appPID)); "
                     + "stderr=\(logText(at: appStderr).suffix(400)))"
             )
         }
@@ -1871,7 +1900,7 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
             ?? "unknown"
         evidence["app_initial_section"] = initialSection
 
-        let initialEditorState = try optCEnsureEditorFrontmost(
+        let initialEditorState = try onDemandEnsureEditorFrontmost(
             editorPID: editorPID,
             port: editorPort,
             timeout: 8.0
@@ -1883,88 +1912,92 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         let original = "my nama is maksym"
         let suggested = "My name is Maksym."
 
-        guard optCCardWindows(for: appPID).isEmpty else {
+        guard onDemandCardWindows(for: appPID).isEmpty else {
             throw VerificationFailure(
                 message: "suggestion card window was visible before any suggestion: "
-                    + "\(optCWindowSummary(for: appPID))"
+                    + "\(onDemandWindowSummary(for: appPID))"
             )
         }
 
-        // Negative control: Option+C before a suggestion is ready must reach the
-        // frontmost editor and type a cedilla, proving CGEvent delivery and scoping.
-        postKey(8, flags: .maskAlternate)
-        let typedCedilla = waitFor(timeout: 2.0) {
-            (try? optCEditorState(port: editorPort))?.fields["a"] == "ç"
-        }
-        guard typedCedilla else {
-            let state = try? optCEditorState(port: editorPort)
-            throw VerificationFailure(
-                message: "negative control Option+C did not type ç into the frontmost editor before a suggestion: "
-                    + "\(state?.summary ?? "no editor state")"
-            )
-        }
-        evidence["negative_control_text"] = "ç"
-        evidence["negative_control_mock_requests"] = mock.requestCount
-        guard mock.requestCount == 0 else {
-            throw VerificationFailure(
-                message: "negative control Option+C triggered a mock OpenRouter request: \(mock.requests)"
-            )
-        }
-        guard optCCardWindows(for: appPID).isEmpty else {
-            throw VerificationFailure(
-                message: "negative control Option+C showed a suggestion card: \(optCWindowSummary(for: appPID))"
-            )
-        }
-
-        _ = try optCHTTPJSON(
-            port: editorPort,
-            method: "POST",
-            path: "/text",
-            body: ["field": "a", "text": "", "selection": [0, 0]]
-        )
-        let cleared = waitFor(timeout: 2.0) {
-            (try? optCEditorState(port: editorPort))?.fields["a"] == ""
-        }
-        guard cleared else {
-            let state = try? optCEditorState(port: editorPort)
-            throw VerificationFailure(
-                message: "could not clear the synthetic editor after the negative control: "
-                    + "\(state?.summary ?? "no editor state")"
-            )
-        }
-        usleep(350_000)
-        guard mock.requestCount == 0 else {
-            throw VerificationFailure(
-                message: "clearing the negative control text still uploaded to the mock: \(mock.requests)"
-            )
-        }
-
-        try optCTypeText(original)
+        try onDemandTypeText(original)
         let typedOriginal = waitFor(timeout: 2.0) {
-            (try? optCEditorState(port: editorPort))?.fields["a"] == original
+            (try? onDemandEditorState(port: editorPort))?.fields["a"] == original
         }
         guard typedOriginal else {
-            let state = try? optCEditorState(port: editorPort)
+            let state = try? onDemandEditorState(port: editorPort)
             throw VerificationFailure(
                 message: "CGEvent typing did not produce the original editor text: \(state?.summary ?? "no state")"
             )
         }
         evidence["typed_with_cgevent"] = true
 
-        let gotRequest = waitFor(timeout: 6.0) { mock.requestCount >= 1 }
-        guard gotRequest else {
-            let state = try? optCEditorState(port: editorPort)
+        // Typing alone must never upload in the background or show a card.
+        let backgroundDeadline = Date().addingTimeInterval(1.0)
+        while Date() < backgroundDeadline {
+            if mock.requestCount != 0 {
+                throw VerificationFailure(
+                    message: "typing triggered a background mock OpenRouter request: \(mock.requests)"
+                )
+            }
+            if !onDemandCardWindows(for: appPID).isEmpty {
+                throw VerificationFailure(
+                    message: "a floating card appeared during typing without Control+Shift+Space: "
+                        + "\(onDemandWindowSummary(for: appPID))"
+                )
+            }
+            usleep(25_000)
+        }
+        let stateBeforeTrigger = try onDemandEditorState(port: editorPort)
+        guard stateBeforeTrigger.fields["a"] == original else {
             throw VerificationFailure(
-                message: "packaged app did not call the mock OpenRouter after typing; "
-                    + "initial_section=\(evidence["app_initial_section"] ?? "unknown") "
-                    + "editor=\(state?.summary ?? "no state") windows=\(optCWindowSummary(for: appPID)) "
-                    + "stderr=\(logText(at: appStderr).suffix(400))"
+                message: "editor text changed while waiting for the on-demand trigger: \(stateBeforeTrigger.summary)"
             )
         }
-        guard mock.requestCount == 1 else {
+        evidence["mock_requests_before_trigger"] = mock.requestCount
+        evidence["card_before_trigger"] = false
+        evidence["window_layers_before_trigger"] = onDemandWindowSummary(for: appPID)
+
+        // Real CGEvent Control+Shift+Space triggers the on-demand check.
+        postKey(CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
+        let cardAppeared = waitFor(timeout: 1.5) {
+            !onDemandCardWindows(for: appPID).isEmpty
+        }
+        guard cardAppeared, let card = onDemandCardWindows(for: appPID).first else {
+            let state = try? onDemandEditorState(port: editorPort)
             throw VerificationFailure(
-                message: "expected exactly one mock OpenRouter request after typing, got \(mock.requestCount): "
-                    + "\(mock.requests)"
+                message: "Control+Shift+Space did not show the pending floating card; "
+                    + "editor=\(state?.summary ?? "no state") windows=\(onDemandWindowSummary(for: appPID)) "
+                    + "mock_requests=\(mock.requests)"
+            )
+        }
+        let stateAfterTrigger = try onDemandEditorState(port: editorPort)
+        guard stateAfterTrigger.fields["a"] == original else {
+            throw VerificationFailure(
+                message: "Control+Shift+Space leaked into the focused editor: expected \"\(original)\", "
+                    + "got \"\(stateAfterTrigger.fields["a"] ?? "")\""
+            )
+        }
+        let checkingVisible = waitFor(timeout: 1.5) {
+            let byID = textByID(in: appAX, identifier: "card.checkingStatus")?.contains("Checking") == true
+            let byText = allVisibleText(in: appAX).contains { $0.contains("Checking") }
+            return (byID || byText) && !onDemandCardWindows(for: appPID).isEmpty
+        }
+        guard checkingVisible else {
+            throw VerificationFailure(
+                message: "pending Checking… card was not observable on screen before the diff; "
+                    + "visible_text=\(allVisibleText(in: appAX)) windows=\(onDemandWindowSummary(for: appPID))"
+            )
+        }
+        guard mock.responsesSentCount == 0 else {
+            throw VerificationFailure(message: "mock response arrived before the Checking… card was observed")
+        }
+        let gotRequest = waitFor(timeout: 2.0) { mock.requestCount == 1 }
+        guard gotRequest else {
+            let state = try? onDemandEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "Control+Shift+Space did not send exactly one mock OpenRouter request; "
+                    + "requests=\(mock.requests) editor=\(state?.summary ?? "no state") "
+                    + "stderr=\(logText(at: appStderr).suffix(400))"
             )
         }
         guard mock.requests.first?.contains(original) == true else {
@@ -1972,86 +2005,58 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
                 message: "mock OpenRouter request did not contain the typed sentence: \(mock.requests)"
             )
         }
-        evidence["mock_requests_after_typing"] = mock.requestCount
-
-        let settleDeadline = Date().addingTimeInterval(1.0)
-        while Date() < settleDeadline {
-            if !optCCardWindows(for: appPID).isEmpty {
-                throw VerificationFailure(
-                    message: "suggestion card appeared without Option+C (windows=\(optCWindowSummary(for: appPID)))"
-                )
-            }
-            usleep(50_000)
-        }
-        let stateBeforeOptionC = try optCEditorState(port: editorPort)
-        guard stateBeforeOptionC.fields["a"] == original else {
-            throw VerificationFailure(
-                message: "editor text changed while waiting for the suggestion: \(stateBeforeOptionC.summary)"
-            )
-        }
-        guard mock.requestCount == 1 else {
-            throw VerificationFailure(
-                message: "mock OpenRouter received extra requests before Option+C: \(mock.requests)"
-            )
-        }
-        guard optCCardWindows(for: appPID).isEmpty else {
-            throw VerificationFailure(
-                message: "suggestion card was on screen before Option+C: \(optCWindowSummary(for: appPID))"
-            )
-        }
-        evidence["card_before_opt_c"] = false
-        evidence["window_layers_before_opt_c"] = optCWindowSummary(for: appPID)
-
-        postKey(8, flags: .maskAlternate)
-        let cardAppeared = waitFor(timeout: 3.0) {
-            !optCCardWindows(for: appPID).isEmpty
-        }
-        let cardsAfter = optCCardWindows(for: appPID)
-        let stateAfterOptionC = try optCEditorState(port: editorPort)
-        guard cardAppeared, let card = cardsAfter.first else {
-            throw VerificationFailure(
-                message: "Option+C with a ready suggestion did not reveal the suggestion card; "
-                    + "editor=\(stateAfterOptionC.summary) windows=\(optCWindowSummary(for: appPID)) "
-                    + "mock_requests=\(mock.requests)"
-            )
-        }
-        guard stateAfterOptionC.fields["a"] == original else {
-            throw VerificationFailure(
-                message: "Option+C leaked into the focused editor: expected \"\(original)\", "
-                    + "got \"\(stateAfterOptionC.fields["a"] ?? "")\""
-            )
-        }
-        evidence["card_after_opt_c"] = true
+        evidence["card_after_trigger"] = true
+        evidence["checking_visible"] = true
+        evidence["checking_visible_before_response"] = true
         evidence["card_window"] = [
             "layer": card.layer,
             "window_number": card.windowNumber,
             "width": Int(card.bounds.width),
             "height": Int(card.bounds.height),
         ]
-        evidence["text_after_opt_c"] = stateAfterOptionC.fields["a"] ?? ""
-        usleep(150_000)
+        evidence["text_after_trigger"] = stateAfterTrigger.fields["a"] ?? ""
+        evidence["mock_requests_after_trigger"] = mock.requestCount
+
+        // Release the ~300 ms delayed mock response and wait for the diff card.
+        mock.releaseResponse()
+        let diffArrived = waitFor(timeout: 3.0) {
+            guard mock.responsesSentCount >= 1 else { return false }
+            let texts = allVisibleText(in: appAX)
+            return texts.contains {
+                $0.contains("Apply") || $0.contains("Why") || $0.contains("Dismiss") || $0.contains("Explanation")
+            }
+        }
+        guard diffArrived else {
+            throw VerificationFailure(
+                message: "suggestion diff card did not appear after the mock response; "
+                    + "visible_text=\(allVisibleText(in: appAX)) windows=\(onDemandWindowSummary(for: appPID)) "
+                    + "responses_sent=\(mock.responsesSentCount)"
+            )
+        }
+        usleep(120_000)
 
         postKey(48, flags: [])
         let applied = waitFor(timeout: 3.0) {
-            (try? optCEditorState(port: editorPort))?.fields["a"] == suggested
+            (try? onDemandEditorState(port: editorPort))?.fields["a"] == suggested
         }
         guard applied else {
-            let state = try? optCEditorState(port: editorPort)
+            let state = try? onDemandEditorState(port: editorPort)
             throw VerificationFailure(
                 message: "Tab did not apply the suggestion to the editor: expected \"\(suggested)\", "
-                    + "got \"\(state?.fields["a"] ?? "")\" windows=\(optCWindowSummary(for: appPID))"
+                    + "got \"\(state?.fields["a"] ?? "")\" windows=\(onDemandWindowSummary(for: appPID))"
             )
         }
-        let cardGone = waitFor(timeout: 2.0) { optCCardWindows(for: appPID).isEmpty }
-        let finalState = try optCEditorState(port: editorPort)
-        guard finalState.fields["a"] == suggested else {
+        let cardGone = waitFor(timeout: 2.0) { onDemandCardWindows(for: appPID).isEmpty }
+        let stateAfterTab = try onDemandEditorState(port: editorPort)
+        guard stateAfterTab.fields["a"] == suggested else {
             throw VerificationFailure(
-                message: "editor text after Tab was \"\(finalState.fields["a"] ?? "")\", expected \"\(suggested)\""
+                message:
+                    "editor text after Tab was \"\(stateAfterTab.fields["a"] ?? "")\", expected \"\(suggested)\""
             )
         }
         guard cardGone else {
             throw VerificationFailure(
-                message: "suggestion card remained on screen after Tab: \(optCWindowSummary(for: appPID))"
+                message: "suggestion card remained on screen after Tab: \(onDemandWindowSummary(for: appPID))"
             )
         }
         usleep(350_000)
@@ -2060,30 +2065,86 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
                 message: "applied text triggered an extra mock OpenRouter request: \(mock.requests)"
             )
         }
-        guard optCCardWindows(for: appPID).isEmpty else {
+        guard onDemandCardWindows(for: appPID).isEmpty else {
             throw VerificationFailure(
-                message: "suggestion card reappeared after Tab: \(optCWindowSummary(for: appPID))"
+                message: "suggestion card reappeared after Tab: \(onDemandWindowSummary(for: appPID))"
             )
         }
-
-        evidence["text_after_tab"] = finalState.fields["a"] ?? ""
+        evidence["text_after_tab"] = stateAfterTab.fields["a"] ?? ""
         evidence["card_after_tab"] = false
+
+        // Second trigger on already correct text: unchanged reply shows Looks good then auto-dismisses.
+        postKey(CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
+        let gotSecondRequest = waitFor(timeout: 2.0) { mock.requestCount == 2 }
+        guard gotSecondRequest else {
+            throw VerificationFailure(
+                message: "second Control+Shift+Space did not send a second mock OpenRouter request: \(mock.requests)"
+            )
+        }
+        let stateAfterSecondTrigger = try onDemandEditorState(port: editorPort)
+        guard stateAfterSecondTrigger.fields["a"] == suggested else {
+            throw VerificationFailure(
+                message: "second Control+Shift+Space leaked into the editor: expected \"\(suggested)\", "
+                    + "got \"\(stateAfterSecondTrigger.fields["a"] ?? "")\""
+            )
+        }
+        guard mock.requests.last?.contains(suggested) == true else {
+            throw VerificationFailure(
+                message: "second mock request did not contain the corrected sentence: \(mock.requests)"
+            )
+        }
+        evidence["text_after_second_trigger"] = stateAfterSecondTrigger.fields["a"] ?? ""
+        mock.releaseResponse()
+        let cleanVisible = waitFor(timeout: 2.5) {
+            let byID = textByID(in: appAX, identifier: "card.cleanStatus")?.contains("Looks good") == true
+            let byText = allVisibleText(in: appAX).contains { $0.contains("Looks good") }
+            return (byID || byText) && !onDemandCardWindows(for: appPID).isEmpty
+        }
+        guard cleanVisible else {
+            throw VerificationFailure(
+                message: "Looks good confirmation card did not appear after the unchanged reply; "
+                    + "visible_text=\(allVisibleText(in: appAX)) windows=\(onDemandWindowSummary(for: appPID)) "
+                    + "responses_sent=\(mock.responsesSentCount)"
+            )
+        }
+        evidence["clean_card_visible"] = true
+        let cleanDismissed = waitFor(timeout: 3.5) { onDemandCardWindows(for: appPID).isEmpty }
+        guard cleanDismissed else {
+            throw VerificationFailure(
+                message: "Looks good card did not auto-dismiss: \(onDemandWindowSummary(for: appPID))"
+            )
+        }
+        let finalState = try onDemandEditorState(port: editorPort)
+        guard finalState.fields["a"] == suggested else {
+            throw VerificationFailure(
+                message: "editor text changed after the clean confirmation: \"\(finalState.fields["a"] ?? "")\""
+            )
+        }
+        guard mock.requestCount == 2 else {
+            throw VerificationFailure(
+                message: "unexpected extra mock requests after the clean confirmation: \(mock.requests)"
+            )
+        }
+        evidence["clean_auto_dismissed"] = true
         evidence["mock_requests"] = mock.requestCount
+        evidence["text_final"] = finalState.fields["a"] ?? ""
         evidence["passed"] = true
         evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
         try? writeJSON(evidence, to: evidenceURL)
         print(
-            "opt-c: PASS app=\"\(options.appURL.lastPathComponent)\" editor_frontmost=true "
-                + "negative_control=\"ç\" card_before_opt_c=false card_after_opt_c=true "
-                + "text_after_opt_c=\"\(stateAfterOptionC.fields["a"] ?? "")\" "
-                + "text_after_tab=\"\(finalState.fields["a"] ?? "")\" "
-                + "card_after_tab=false mock_requests=\(mock.requestCount)"
+            "on-demand: PASS app=\"\(options.appURL.lastPathComponent)\" editor_frontmost=true "
+                + "mock_requests_before_trigger=0 card_before_trigger=false "
+                + "card_after_trigger=true checking_visible=true "
+                + "text_after_trigger=\"\(stateAfterTrigger.fields["a"] ?? "")\" "
+                + "mock_requests_after_trigger=1 text_after_tab=\"\(stateAfterTab.fields["a"] ?? "")\" "
+                + "card_after_tab=false clean_card_visible=true clean_auto_dismissed=true "
+                + "mock_requests=\(mock.requestCount)"
         )
         fflush(stdout)
         return 0
     } catch {
         let message = (error as? VerificationFailure)?.message ?? error.localizedDescription
-        optCStopProcess(appProcess)
+        onDemandStopProcess(appProcess)
         appProcess = nil
         let stdoutText = logText(at: appStdout)
         let stderrText = logText(at: appStderr)
@@ -2092,12 +2153,12 @@ private func runOptCVerification(_ options: VerifierOptions) -> Int32 {
         evidence["mock_requests_observed"] = server?.requests ?? []
         evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
         try? writeJSON(evidence, to: evidenceURL)
-        writeStandardError("opt-c: FAILED: \(message)")
+        writeStandardError("on-demand: FAILED: \(message)")
         if let server {
-            writeStandardError("opt-c: mock requests: \(server.requests)")
+            writeStandardError("on-demand: mock requests: \(server.requests)")
         }
-        if !stdoutText.isEmpty { writeStandardError("opt-c: app stdout:\n\(stdoutText)") }
-        if !stderrText.isEmpty { writeStandardError("opt-c: app stderr:\n\(stderrText)") }
+        if !stdoutText.isEmpty { writeStandardError("on-demand: app stdout:\n\(stdoutText)") }
+        if !stderrText.isEmpty { writeStandardError("on-demand: app stderr:\n\(stderrText)") }
         return 1
     }
 }
@@ -3133,7 +3194,7 @@ private func main() -> Int32 {
     let options = parseOptions()
     let baseStatus = runVerification(options)
     guard baseStatus == 0 else { return baseStatus }
-    return runOptCVerification(options)
+    return runOnDemandVerification(options)
 }
 
 exit(main())

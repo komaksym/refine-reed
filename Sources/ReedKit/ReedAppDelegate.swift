@@ -2,34 +2,6 @@ import AppKit
 import Foundation
 import ReedCore
 
-public enum SuggestionUnderlineBuilder {
-    static func spans(
-        for edits: [SelectiveEdit],
-        boundsForRange: (NSRange) -> [CGRect]
-    ) -> [UnderlineSpan] {
-        var spans: [UnderlineSpan] = []
-        for edit in edits {
-            if edit.originalRange.length > 0 {
-                let rects = boundsForRange(edit.originalRange).filter {
-                    UnderlineOverlayGeometry.isValidSpanRect($0, kind: .removed)
-                }
-                if !rects.isEmpty {
-                    spans.append(UnderlineSpan(range: edit.originalRange, kind: .removed, rects: rects))
-                }
-            } else {
-                let range = NSRange(location: edit.location, length: 0)
-                let rects = boundsForRange(range).filter {
-                    UnderlineOverlayGeometry.isValidSpanRect($0, kind: .inserted)
-                }
-                if !rects.isEmpty {
-                    spans.append(UnderlineSpan(range: range, kind: .inserted, rects: rects))
-                }
-            }
-        }
-        return spans
-    }
-}
-
 public enum LaunchPresentation {
     public static func needsSetup(accessibilityTrusted: Bool, hasAPIKey: Bool) -> Bool {
         !accessibilityTrusted || !hasAPIKey
@@ -67,7 +39,7 @@ public enum LaunchPresentation {
             && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
     }
 
-    /// Strictly hosted-CI test gate used by the packaged Option+C verifier.
+    /// Strictly hosted-CI test gate used by the packaged on-demand verifier.
     public static func isHostedTestOverrideEnabled(environment: [String: String]) -> Bool {
         environment["REED_TEST_OPENROUTER_OVERRIDE"] == "1"
             && environment["GITHUB_ACTIONS"] == "true"
@@ -142,7 +114,6 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var surface: AXTextSurface!
     private var watcher: AccessibilityWatcher!
     private var cardController: SuggestionCardController?
-    private var overlayController: UnderlineOverlayController?
     private var keyMonitor: SuggestionKeyMonitor?
     private var statusController: StatusBarController!
     private var windowController: ReedWindowController?
@@ -152,7 +123,6 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var trustMonitor: AccessibilityTrustMonitor?
     private var watcherPhase: WatcherPhase = .idle
     private var statusAPIKeyPresent: Bool?
-    private var lastOverlaySuggestionRevision: Int?
     private var statusKeychainError = false
     private var pendingScheduledReportID: Int64?
     private var hasPendingScheduledMessage = false
@@ -227,7 +197,6 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         keyMonitor?.stop()
         watcher?.stop()
         cardController?.hide()
-        overlayController?.hide()
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -310,20 +279,6 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             self.coordinator?.dismissError()
             self.showWindow(section: .settings)
         }
-        overlayController = UnderlineOverlayController()
-        overlayController?.keepOpenRectsProvider = { [weak self] in
-            guard let cardController = self?.cardController,
-                cardController.isVisible,
-                let cardFrame = cardController.lastFrame
-            else {
-                return []
-            }
-            return [cardFrame.insetBy(dx: -8, dy: -10)]
-        }
-        overlayController?.onHoverExit = { [weak self] in
-            self?.cardController?.conceal()
-        }
-
         cardController?.onVisibilityChange = { [weak self] _ in
             self?.syncKeyMonitor()
         }
@@ -348,7 +303,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             self.showWindow(section: .coaching)
         }
         statusController.statusProvider = { [weak self] in
-            self?.statusText ?? "Watching"
+            self?.statusText ?? "Ready · ⌃⇧Space"
         }
         statusController.needsAttentionProvider = { [weak self] in
             self?.needsAttention ?? false
@@ -412,8 +367,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             apiKeyProvider: { try secretStore.readAPIKey() },
             surface: surface,
             history: historyStore,
-            now: Date.init,
-            debounceNanoseconds: 650_000_000
+            now: Date.init
         )
         self.coordinator = coordinator
         coordinator.onStateChange = { [weak self] phase in
@@ -450,6 +404,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         statusAPIKeyPresent = model.hasAPIKey
         statusKeychainError = false
         watcherPhase = coordinator.phase
+        syncKeyMonitor()
         if hasPendingScheduledMessage {
             model.coachingMessage = "Your Sunday coaching report is ready."
             model.coachingMessageIsError = false
@@ -499,64 +454,17 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
 
         guard let coordinator else { return }
         let snapshot = coordinator.activeSnapshot
-        let fallbackAnchor = snapshot?.caretRect ?? snapshot?.fieldFrame
-        switch phase {
-        case .suggesting(let suggestion):
-            let isSameSuggestion = lastOverlaySuggestionRevision == suggestion.revision
-            lastOverlaySuggestionRevision = suggestion.revision
-            let spans = affectedSpans(for: coordinator.previewEdits)
-            let affectedAnchor = UnderlineOverlayGeometry.affectedBounds(of: spans)
-            let keepCardOpen = isSameSuggestion && (cardController?.isVisible ?? false)
-            cardController?.update(
-                phase: phase,
-                coordinator: coordinator,
-                anchor: keepCardOpen ? nil : (affectedAnchor ?? fallbackAnchor),
-                revealOnHover: true
-            )
-            if spans.isEmpty {
-                overlayController?.hide()
-            } else {
-                overlayController?.show(
-                    spans: spans,
-                    preserveReveal: keepCardOpen
-                ) { [weak self] in
-                    self?.cardController?.reveal()
-                }
-            }
-        case .error:
-            lastOverlaySuggestionRevision = nil
-            overlayController?.hide()
-            cardController?.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
-        case .idle, .debouncing, .checking:
-            lastOverlaySuggestionRevision = nil
-            overlayController?.hide()
-            cardController?.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
-        }
+        let anchor = snapshot?.caretRect ?? snapshot?.fieldFrame
+        cardController?.update(phase: phase, coordinator: coordinator, anchor: anchor)
         syncKeyMonitor()
     }
 
-    private func affectedSpans(for edits: [SelectiveEdit]) -> [UnderlineSpan] {
-        guard let surface = self.surface else { return [] }
-        return SuggestionUnderlineBuilder.spans(for: edits) { range in
-            surface.boundsForChange(range)
-        }
-    }
-
     private func syncKeyMonitor() {
-        guard let coordinator else {
+        guard coordinator != nil else {
             keyMonitor?.stop()
             return
         }
-        let active = SuggestionKeyScope.isActive(
-            cardVisible: cardController?.isVisible ?? false,
-            phase: coordinator.phase,
-            canApply: coordinator.canApply
-        )
-        if active {
-            ensureKeyMonitor().start()
-        } else {
-            keyMonitor?.stop()
-        }
+        ensureKeyMonitor().start()
     }
 
     private func ensureKeyMonitor() -> SuggestionKeyMonitor {
@@ -565,7 +473,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         }
         let monitor = SuggestionKeyMonitor(
             cardVisibleProvider: { [weak self] in self?.cardController?.isVisible ?? false },
-            phaseProvider: { [weak self] in self?.watcherPhase ?? .idle },
+            phaseProvider: { [weak self] in self?.coordinator?.phase ?? .idle },
             canApplyProvider: { [weak self] in self?.coordinator?.canApply ?? false },
             actionHandler: { [weak self] action in
                 self?.handleKeyAction(action)
@@ -585,17 +493,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 coordinator?.dismiss()
             }
-        case .toggleReveal:
-            guard let coordinator, case .suggesting = coordinator.phase,
-                let cardController
-            else { return }
-            if cardController.isVisible {
-                cardController.conceal()
-                overlayController?.clearReveal()
-            } else {
-                cardController.reveal()
-                overlayController?.pinReveal()
-            }
+        case .triggerCheck:
+            coordinator?.triggerCheck()
         case .ignore:
             break
         }
@@ -622,20 +521,20 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             return "Accessibility needed"
         }
         if statusKeychainError {
-            return "Watching · Keychain error"
+            return "Ready · Keychain error"
         }
         switch watcherPhase {
         case .idle:
-            guard let hasKey = statusAPIKeyPresent else { return "Watching" }
-            return hasKey ? "Watching · Idle" : "Watching · Key needed"
-        case .debouncing:
-            return "Watching · Typing"
+            guard let hasKey = statusAPIKeyPresent else { return "Ready · ⌃⇧Space" }
+            return hasKey ? "Ready · ⌃⇧Space" : "Ready · Key needed"
         case .checking:
-            return "Watching · Checking"
+            return "Checking…"
         case .suggesting:
-            return "Suggestion ready · ⌥C"
+            return "Suggestion ready · Tab"
+        case .clean:
+            return "Looks good"
         case .error(let error):
-            if case .missingAPIKey = error { return "Watching · Key needed" }
+            if case .missingAPIKey = error { return "Ready · Key needed" }
             return "Check failed"
         }
     }

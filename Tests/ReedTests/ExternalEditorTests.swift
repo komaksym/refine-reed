@@ -589,7 +589,7 @@ private func makeHarness(
         surface: surface,
         history: history,
         now: { makeDate(2026, 12, 23, 12) },
-        debounceNanoseconds: 40_000_000
+        cleanDismissNanoseconds: 100_000_000
     )
     let recorder = EventRecorder()
     coordinator.onStateChange = { recorder.phases.append($0) }
@@ -801,6 +801,15 @@ struct ExternalEditorTests {
         #expect(snapshot.appBundleID == AXHarnessEnvironment.expectedBundleID)
         #expect(snapshot.selection == NSRange(location: 8, length: 0))
 
+        // Typing alone must never upload in the background.
+        await pumpBriefly(0.4)
+        let requestsAfterTyping = server.requests.count
+        #expect(requestsAfterTyping == 0)
+        #expect(harness.coordinator.phase == .idle)
+
+        // Explicit on-demand trigger reads the live focused field and sends exactly one request.
+        harness.coordinator.triggerCheck()
+        #expect(harness.coordinator.phase == .checking)
         let gotSuggestion = await pumpUntil {
             harness.coordinator.phase.suggestion != nil
         }
@@ -845,6 +854,7 @@ struct ExternalEditorTests {
                 "bundle_id": snapshot.appBundleID,
                 "field_id": snapshot.fieldID,
                 "helper_control": "127.0.0.1:\(editor.bindPort)",
+                "requests_after_typing": requestsAfterTyping,
                 "server_requests": server.requests.count,
                 "echo_no_reupload": server.requests.count == 1,
                 "applied_text": applied.newText,
@@ -890,6 +900,10 @@ struct ExternalEditorTests {
             text: original,
             selection: NSRange(location: (original as NSString).length, length: 0)
         )
+        await pumpBriefly(0.3)
+        #expect(server.requests.isEmpty)
+
+        harness.coordinator.triggerCheck()
         let gotSuggestion = await pumpUntil {
             harness.coordinator.phase.suggestion != nil
         }
@@ -974,6 +988,16 @@ struct ExternalEditorTests {
             text: edited,
             selection: NSRange(location: (edited as NSString).length, length: 0)
         )
+        await pumpBriefly(0.4)
+        try #require(
+            server.requests.isEmpty,
+            "Typing in the synthetic editor must not trigger a background upload."
+        )
+        try #require(harness.coordinator.phase == .idle)
+        let requestsBeforeTrigger = server.requests.count
+
+        harness.coordinator.triggerCheck()
+        #expect(harness.coordinator.phase == .checking)
         let gotSuggestion = await pumpUntil {
             server.requests.count == 1 && harness.coordinator.currentSuggestion != nil
         }
@@ -993,7 +1017,8 @@ struct ExternalEditorTests {
                 "test_pid": Int(getpid()),
                 "initial_text": original,
                 "requests_before_edit": 0,
-                "requests_after_edit": server.requests.count,
+                "requests_after_typing": requestsBeforeTrigger,
+                "requests_after_trigger": server.requests.count,
                 "edited_text": finalState.fields["a"]?.text ?? "",
                 "suggestion_original": suggestion.original,
                 "helper_is_active": finalState.isActive,
@@ -1001,8 +1026,8 @@ struct ExternalEditorTests {
         )
     }
 
-    @Test("English suggestion registers real Option+C hotkey, reveals card via CGEvent, and applies via Tab")
-    func optCRevealsAndTabAppliesEnglishSuggestion() async throws {
+    @Test("Typing stays silent; real Control+Shift+Space triggers on-demand check, shows card, and Tab applies")
+    func onDemandHotKeyTriggersCheckAndTabAppliesEnglishSuggestion() async throws {
         let fixturePath = try AXHarnessEnvironment.requireFixturePath()
         let _ = NSApplication.shared
         let original = "my nama is maksym"
@@ -1029,7 +1054,7 @@ struct ExternalEditorTests {
         defer { harness.watcher.stop() }
 
         let cardController = SuggestionCardController(presentsWindows: false)
-        var revealedByHotkey = false
+        var triggeredByHotkey = false
         var appliedByHotkey = false
         let keyMonitor = SuggestionKeyMonitor(
             cardVisibleProvider: { cardController.isVisible },
@@ -1037,13 +1062,9 @@ struct ExternalEditorTests {
             canApplyProvider: { harness.coordinator.canApply },
             actionHandler: { action in
                 switch action {
-                case .toggleReveal:
-                    revealedByHotkey = true
-                    if cardController.isVisible {
-                        cardController.conceal()
-                    } else {
-                        cardController.reveal()
-                    }
+                case .triggerCheck:
+                    triggeredByHotkey = true
+                    harness.coordinator.triggerCheck()
                 case .apply:
                     appliedByHotkey = true
                     harness.coordinator.acceptSuggestion()
@@ -1055,27 +1076,14 @@ struct ExternalEditorTests {
             }
         )
         defer { keyMonitor.stop() }
+        keyMonitor.start()
+        #expect(keyMonitor.isMonitoring)
 
-        let syncMonitor: @MainActor () -> Void = {
-            if SuggestionKeyScope.isActive(
-                cardVisible: cardController.isVisible,
-                phase: harness.coordinator.phase,
-                canApply: harness.coordinator.canApply
-            ) {
-                keyMonitor.start()
-            } else {
-                keyMonitor.stop()
-            }
-        }
+        let syncMonitor: @MainActor () -> Void = { keyMonitor.start() }
         cardController.onVisibilityChange = { _ in syncMonitor() }
         harness.coordinator.onStateChange = { phase in
             harness.recorder.phases.append(phase)
-            cardController.update(
-                phase: phase,
-                coordinator: harness.coordinator,
-                anchor: nil,
-                revealOnHover: true
-            )
+            cardController.update(phase: phase, coordinator: harness.coordinator, anchor: nil)
             syncMonitor()
         }
 
@@ -1084,23 +1092,33 @@ struct ExternalEditorTests {
             text: original,
             selection: NSRange(location: (original as NSString).length, length: 0)
         )
+        let gotSnapshot = await pumpUntil {
+            harness.recorder.snapshots.contains { $0.text == original }
+        }
+        #expect(gotSnapshot)
+        await pumpBriefly(0.4)
+        #expect(server.requests.isEmpty)
+        #expect(harness.coordinator.phase == .idle)
+        #expect(!cardController.isVisible)
+
+        try postGlobalKey(virtualKey: CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
+        let checkingAppeared = await pumpEventsUntil {
+            triggeredByHotkey && cardController.isVisible && harness.coordinator.phase == .checking
+        }
+        #expect(checkingAppeared)
+        let stateAfterTrigger = try await editor.state()
+        #expect(stateAfterTrigger.fields["a"]?.text == original)
+
         let gotSuggestion = await pumpEventsUntil {
             harness.coordinator.phase.suggestion != nil
         }
         #expect(gotSuggestion)
-        #expect(!cardController.isVisible)
-        #expect(keyMonitor.isMonitoring)
-
-        try postGlobalKey(virtualKey: CGKeyCode(kVK_ANSI_C), flags: .maskAlternate)
-        let revealed = await pumpEventsUntil {
-            cardController.isVisible
-        }
-        #expect(revealed)
-        #expect(revealedByHotkey)
-        #expect(keyMonitor.isMonitoring)
-
-        let stateAfterOptC = try await editor.state()
-        #expect(stateAfterOptC.fields["a"]?.text == original)
+        let cardVisibleWhileSuggesting = cardController.isVisible
+        #expect(cardVisibleWhileSuggesting)
+        #expect(harness.coordinator.currentSuggestion?.original == original)
+        #expect(server.requests.count == 1)
+        let stateWhileSuggesting = try await editor.state()
+        #expect(stateWhileSuggesting.fields["a"]?.text == original)
 
         try postGlobalKey(virtualKey: CGKeyCode(SuggestionKeyRouter.tabKeyCode))
         let applied = await pumpEventsUntil {
@@ -1109,7 +1127,7 @@ struct ExternalEditorTests {
         #expect(applied)
         #expect(appliedByHotkey)
         #expect(!cardController.isVisible)
-        #expect(!keyMonitor.isMonitoring)
+        #expect(keyMonitor.isMonitoring)
 
         await pumpBriefly(0.05)
         let finalState = try await editor.state()
@@ -1117,15 +1135,18 @@ struct ExternalEditorTests {
         #expect(server.requests.count == 1)
 
         try writeEvidence(
-            "opt-c-reveal",
+            "on-demand-trigger",
             payload: [
                 "editor_pid": Int(editor.pid),
                 "test_pid": Int(getpid()),
                 "original": original,
-                "text_after_opt_c": stateAfterOptC.fields["a"]?.text ?? "",
+                "requests_after_typing": 0,
+                "text_after_trigger": stateAfterTrigger.fields["a"]?.text ?? "",
                 "text_after_tab": finalState.fields["a"]?.text ?? "",
-                "revealed_by_hotkey": revealedByHotkey,
+                "triggered_by_hotkey": triggeredByHotkey,
                 "applied_by_hotkey": appliedByHotkey,
+                "checking_phase_observed": harness.recorder.phases.contains(.checking),
+                "card_visible_while_suggesting": cardVisibleWhileSuggesting,
                 "server_requests": server.requests.count,
                 "helper_is_active": finalState.isActive,
             ]
