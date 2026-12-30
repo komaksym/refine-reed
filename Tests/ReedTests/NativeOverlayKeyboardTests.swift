@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 import ReedCore
 import Testing
@@ -110,7 +111,7 @@ struct NativeOverlayKeyboardTests {
         )
     }
 
-    @Test("Plain Tab applies only when enabled; Esc always dismisses suggestions and errors")
+    @Test("Plain Tab applies when enabled; Esc dismisses; Option+C toggles ready suggestions")
     func keyRoutingRequiresActionableSuggestion() {
         let suggestion = makeSuggestion()
         let suggesting = WatcherPhase.suggesting(suggestion)
@@ -119,6 +120,36 @@ struct NativeOverlayKeyboardTests {
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: suggesting, canApply: true) == .dismiss)
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: suggesting, canApply: false) == .ignore)
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: suggesting, canApply: false) == .dismiss)
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [.option], phase: suggesting, canApply: true
+            ) == .toggleReveal
+        )
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [.option], phase: suggesting, canApply: false
+            ) == .toggleReveal
+        )
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [], phase: suggesting, canApply: true
+            ) == .ignore
+        )
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [.option, .shift], phase: suggesting, canApply: true
+            ) == .ignore
+        )
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [.option, .command], phase: suggesting, canApply: true
+            ) == .ignore
+        )
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [.option, .control], phase: suggesting, canApply: true
+            ) == .ignore
+        )
 
         #expect(
             SuggestionKeyRouter.action(keyCode: 48, modifiers: [.shift], phase: suggesting, canApply: true) == .ignore)
@@ -140,6 +171,11 @@ struct NativeOverlayKeyboardTests {
         for phase in [WatcherPhase.idle, .debouncing, .checking] {
             #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: phase, canApply: true) == .ignore)
             #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: phase, canApply: true) == .ignore)
+            #expect(
+                SuggestionKeyRouter.action(
+                    keyCode: UInt16(kVK_ANSI_C), modifiers: [.option], phase: phase, canApply: true
+                ) == .ignore
+            )
         }
 
         #expect(
@@ -150,38 +186,54 @@ struct NativeOverlayKeyboardTests {
             SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: .error(.missingAPIKey), canApply: false)
                 == .ignore
         )
+        #expect(
+            SuggestionKeyRouter.action(
+                keyCode: UInt16(kVK_ANSI_C), modifiers: [.option], phase: .error(.missingAPIKey), canApply: false
+            ) == .ignore
+        )
     }
 
-    @Test("Key scope grants only Tab and Esc actions for a visible suggestion or error")
+    @Test("Key scope activates Option+C when suggesting and Tab/Esc only when card is visible")
     func keyScopeActivation() {
         let suggestion = makeSuggestion()
         #expect(
             SuggestionKeyScope.actions(cardVisible: false, phase: .suggesting(suggestion), canApply: true)
-                == []
+                == [.toggleReveal]
+        )
+        #expect(
+            SuggestionKeyScope.actions(cardVisible: false, phase: .suggesting(suggestion), canApply: false)
+                == [.toggleReveal]
         )
         #expect(
             SuggestionKeyScope.actions(cardVisible: true, phase: .suggesting(suggestion), canApply: true)
-                == [.apply, .dismiss]
+                == [.toggleReveal, .apply, .dismiss]
         )
         #expect(
             SuggestionKeyScope.actions(cardVisible: true, phase: .suggesting(suggestion), canApply: false)
-                == [.dismiss]
+                == [.toggleReveal, .dismiss]
         )
         #expect(SuggestionKeyScope.actions(cardVisible: false, phase: .idle, canApply: false) == [])
+        #expect(SuggestionKeyScope.actions(cardVisible: true, phase: .idle, canApply: true) == [])
+        #expect(SuggestionKeyScope.actions(cardVisible: false, phase: .debouncing, canApply: true) == [])
         #expect(SuggestionKeyScope.actions(cardVisible: true, phase: .checking, canApply: true) == [])
+        #expect(
+            SuggestionKeyScope.actions(cardVisible: false, phase: .error(.missingAPIKey), canApply: false) == []
+        )
         #expect(
             SuggestionKeyScope.actions(cardVisible: true, phase: .error(.missingAPIKey), canApply: false)
                 == [.dismiss]
         )
-        #expect(!SuggestionKeyScope.isActive(cardVisible: false, phase: .suggesting(suggestion), canApply: true))
+        #expect(SuggestionKeyScope.isActive(cardVisible: false, phase: .suggesting(suggestion), canApply: true))
         #expect(SuggestionKeyScope.isActive(cardVisible: true, phase: .suggesting(suggestion), canApply: true))
         #expect(SuggestionKeyScope.isActive(cardVisible: true, phase: .suggesting(suggestion), canApply: false))
         #expect(!SuggestionKeyScope.isActive(cardVisible: false, phase: .idle, canApply: false))
+        #expect(!SuggestionKeyScope.isActive(cardVisible: false, phase: .debouncing, canApply: true))
         #expect(!SuggestionKeyScope.isActive(cardVisible: true, phase: .checking, canApply: true))
+        #expect(!SuggestionKeyScope.isActive(cardVisible: false, phase: .error(.missingAPIKey), canApply: false))
         #expect(SuggestionKeyScope.isActive(cardVisible: true, phase: .error(.missingAPIKey), canApply: false))
     }
 
-    @Test("Scoped hotkeys register only plain Tab and Esc and consume one action before stopping")
+    @Test("Scoped hotkeys register Option+C, Tab and Esc and consume apply/dismiss once before stopping")
     func scopedHotKeysConsumeOnce() throws {
         let suggestion = makeSuggestion()
         var phase: WatcherPhase = .suggesting(suggestion)
@@ -211,10 +263,15 @@ struct NativeOverlayKeyboardTests {
         monitor.start()
         #expect(monitor.isMonitoring)
         #expect(driver.installAttempts == 1)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
-        #expect(driver.activeHotKeys.allSatisfy { $0.modifiers == 0 })
+        #expect(
+            driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.tab, SuggestionHotKey.escape]
+        )
+        #expect(SuggestionHotKey.toggleReveal.keyCode == UInt32(kVK_ANSI_C))
+        #expect(SuggestionHotKey.toggleReveal.modifiers == UInt32(optionKey))
         #expect(SuggestionHotKey.tab.keyCode == 48)
+        #expect(SuggestionHotKey.tab.modifiers == 0)
         #expect(SuggestionHotKey.escape.keyCode == 53)
+        #expect(SuggestionHotKey.escape.modifiers == 0)
         #expect(driver.activeHotKeys.allSatisfy { $0.id.signature == SuggestionHotKey.signature })
         #expect(actions.isEmpty)
 
@@ -235,13 +292,16 @@ struct NativeOverlayKeyboardTests {
         #expect(!driver.send(SuggestionHotKey.tab.id))
         #expect(!staleHandler(SuggestionHotKey.tab.id))
         #expect(!staleHandler(SuggestionHotKey.escape.id))
+        #expect(!staleHandler(SuggestionHotKey.toggleReveal.id))
         #expect(actions == [.apply])
 
         phase = .suggesting(suggestion)
         monitor.start()
         #expect(monitor.isMonitoring)
         #expect(driver.installAttempts == 2)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
+        #expect(
+            driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.tab, SuggestionHotKey.escape]
+        )
         #expect(driver.send(SuggestionHotKey.escape.id))
         #expect(actions == [.apply, .dismiss])
         #expect(!monitor.isMonitoring)
@@ -249,7 +309,7 @@ struct NativeOverlayKeyboardTests {
         #expect(driver.removeHandlerCount == 2)
     }
 
-    @Test("Changing enabled edits reconciles Tab immediately while Esc stays scoped")
+    @Test("Changing enabled edits reconciles Tab immediately while Option+C and Esc stay scoped")
     func scopedHotKeysReconcile() {
         let suggestion = makeSuggestion()
         var phase: WatcherPhase = .suggesting(suggestion)
@@ -265,22 +325,26 @@ struct NativeOverlayKeyboardTests {
 
         monitor.start()
         #expect(monitor.isMonitoring)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.escape])
-        #expect(driver.registrationAttempts.map(\.id) == [SuggestionHotKey.escape.id])
+        #expect(driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.escape])
+        #expect(
+            driver.registrationAttempts.map(\.id) == [SuggestionHotKey.toggleReveal.id, SuggestionHotKey.escape.id]
+        )
         #expect(!driver.send(SuggestionHotKey.tab.id))
         #expect(actions.isEmpty)
 
         canApply = true
         monitor.start()
         #expect(monitor.isMonitoring)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
+        #expect(
+            driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.tab, SuggestionHotKey.escape]
+        )
         #expect(driver.installAttempts == 1)
         #expect(driver.unregisteredHotKeys.isEmpty)
 
         canApply = false
         monitor.start()
         #expect(monitor.isMonitoring)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.escape])
+        #expect(driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.escape])
         #expect(driver.unregisteredHotKeys == [SuggestionHotKey.tab])
         #expect(driver.removeHandlerCount == 0)
         #expect(driver.installAttempts == 1)
@@ -289,9 +353,13 @@ struct NativeOverlayKeyboardTests {
         monitor.start()
         #expect(!monitor.isMonitoring)
         #expect(driver.activeHotKeys.isEmpty)
-        #expect(driver.unregisteredHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
+        #expect(
+            driver.unregisteredHotKeys
+                == [SuggestionHotKey.tab, SuggestionHotKey.toggleReveal, SuggestionHotKey.escape]
+        )
         #expect(driver.removeHandlerCount == 1)
         #expect(!driver.send(SuggestionHotKey.escape.id))
+        #expect(!driver.send(SuggestionHotKey.toggleReveal.id))
         #expect(actions.isEmpty)
 
         phase = .error(.missingAPIKey)
@@ -309,18 +377,22 @@ struct NativeOverlayKeyboardTests {
     @Test("Inactive scope installs no hotkey handler or registrations")
     func inactiveScopeDoesNothing() {
         let driver = FakeSuggestionHotKeyDriver()
+        var phase: WatcherPhase = .idle
         let monitor = SuggestionKeyMonitor(
-            phaseProvider: { .idle },
+            phaseProvider: { phase },
             canApplyProvider: { true },
             actionHandler: { _ in Issue.record("Inactive scope must not route keys") },
             driver: driver
         )
-        monitor.start()
-        #expect(!monitor.isMonitoring)
-        #expect(driver.installAttempts == 0)
-        #expect(driver.registrationAttempts.isEmpty)
-        #expect(!driver.isHandlerInstalled)
-        #expect(driver.removeHandlerCount == 0)
+        for inactive in [WatcherPhase.idle, .debouncing, .checking] {
+            phase = inactive
+            monitor.start()
+            #expect(!monitor.isMonitoring)
+            #expect(driver.installAttempts == 0)
+            #expect(driver.registrationAttempts.isEmpty)
+            #expect(!driver.isHandlerInstalled)
+            #expect(driver.removeHandlerCount == 0)
+        }
     }
 
     @Test("Unavailable hotkeys roll back and leave the card click-only until retried")
@@ -346,7 +418,12 @@ struct NativeOverlayKeyboardTests {
         #expect(actions.isEmpty)
 
         driver.acceptsHandler = true
-        for failingID in [SuggestionHotKey.tab.id, SuggestionHotKey.escape.id] {
+        let expectedAttempts: [(SuggestionHotKeyID, Int)] = [
+            (SuggestionHotKey.toggleReveal.id, 1),
+            (SuggestionHotKey.tab.id, 2),
+            (SuggestionHotKey.escape.id, 3),
+        ]
+        for (failingID, attemptCount) in expectedAttempts {
             let rollbackDriver = FakeSuggestionHotKeyDriver()
             rollbackDriver.failingIDs = [failingID]
             var rollbackActions: [SuggestionKeyAction] = []
@@ -362,62 +439,82 @@ struct NativeOverlayKeyboardTests {
             #expect(!rollbackDriver.isHandlerInstalled)
             #expect(rollbackDriver.removeHandlerCount == 1)
             #expect(rollbackActions.isEmpty)
-            #expect(
-                rollbackDriver.registrationAttempts.count
-                    == (failingID == SuggestionHotKey.tab.id ? 1 : 2)
-            )
+            #expect(rollbackDriver.registrationAttempts.count == attemptCount)
         }
 
         driver.failingIDs = []
         monitor.start()
         #expect(monitor.isMonitoring)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
+        #expect(
+            driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.tab, SuggestionHotKey.escape]
+        )
         #expect(driver.isHandlerInstalled)
         #expect(driver.send(SuggestionHotKey.tab.id))
         #expect(actions == [.apply])
         #expect(driver.activeHotKeys.isEmpty)
     }
 
-    @Test("Hidden card prevents SuggestionKeyMonitor from registering hotkeys")
-    func hiddenCardRegistersNoHotKeys() {
+    @Test("Hidden card registers only Option+C while suggesting and reconciles Tab/Esc on toggle")
+    func hiddenCardRegistersOnlyToggleReveal() {
         let suggestion = makeSuggestion()
+        var phase: WatcherPhase = .idle
         var cardVisible = false
         let driver = FakeSuggestionHotKeyDriver()
         var actions: [SuggestionKeyAction] = []
         let monitor = SuggestionKeyMonitor(
             cardVisibleProvider: { cardVisible },
-            phaseProvider: { .suggesting(suggestion) },
+            phaseProvider: { phase },
             canApplyProvider: { true },
-            actionHandler: { actions.append($0) },
+            actionHandler: { action in
+                actions.append(action)
+                if action == .toggleReveal {
+                    cardVisible.toggle()
+                }
+            },
             driver: driver
         )
 
         monitor.start()
         #expect(!monitor.isMonitoring)
-        #expect(driver.installAttempts == 0)
-        #expect(driver.registrationAttempts.isEmpty)
-        #expect(!driver.isHandlerInstalled)
+        #expect(driver.activeHotKeys.isEmpty)
+
+        phase = .suggesting(suggestion)
+        monitor.start()
+        #expect(monitor.isMonitoring)
+        #expect(driver.activeHotKeys == [SuggestionHotKey.toggleReveal])
+        #expect(!driver.send(SuggestionHotKey.tab.id))
+        #expect(!driver.send(SuggestionHotKey.escape.id))
         #expect(actions.isEmpty)
+
+        #expect(driver.send(SuggestionHotKey.toggleReveal.id))
+        #expect(actions == [.toggleReveal])
+        #expect(cardVisible)
+        #expect(monitor.isMonitoring)
+        #expect(
+            driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.tab, SuggestionHotKey.escape]
+        )
+
+        #expect(driver.send(SuggestionHotKey.toggleReveal.id))
+        #expect(actions == [.toggleReveal, .toggleReveal])
+        #expect(!cardVisible)
+        #expect(monitor.isMonitoring)
+        #expect(driver.activeHotKeys == [SuggestionHotKey.toggleReveal])
 
         cardVisible = true
         monitor.start()
-        #expect(monitor.isMonitoring)
-        #expect(driver.activeHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
-
+        #expect(
+            driver.activeHotKeys == [SuggestionHotKey.toggleReveal, SuggestionHotKey.tab, SuggestionHotKey.escape]
+        )
         cardVisible = false
         #expect(!driver.send(SuggestionHotKey.tab.id))
         #expect(!monitor.isMonitoring)
         #expect(driver.activeHotKeys.isEmpty)
-        #expect(actions.isEmpty)
+        #expect(actions == [.toggleReveal, .toggleReveal])
 
-        cardVisible = true
-        monitor.start()
-        #expect(monitor.isMonitoring)
-        cardVisible = false
+        phase = .idle
         monitor.start()
         #expect(!monitor.isMonitoring)
         #expect(driver.activeHotKeys.isEmpty)
-        #expect(actions.isEmpty)
     }
 
     @Test("Wave geometry stays under affected word rects with red removed and blue inserted waves")
@@ -459,8 +556,18 @@ struct NativeOverlayKeyboardTests {
         #expect(insertionBounds.midX == zeroWidthCaret.midX)
 
         let insertionHit = try #require(UnderlineOverlayGeometry.hitRects(for: [insertionSpan]).first)
+        #expect(insertionHit.width >= UnderlineOverlayGeometry.minimumHitWidth)
+        #expect(insertionHit.height >= UnderlineOverlayGeometry.minimumHitHeight)
+        #expect(insertionHit.minX <= insertionWave.frame.minX - 8)
+        #expect(insertionHit.maxX >= insertionWave.frame.maxX + 8)
         #expect(insertionHit.contains(CGPoint(x: insertionWave.frame.midX, y: insertionWave.frame.midY)))
         #expect(insertionHit.contains(CGPoint(x: insertionWave.frame.midX, y: zeroWidthCaret.maxY + 8)))
+
+        let tinyWord = CGRect(x: 120, y: 200, width: 4, height: 2)
+        let tinySpan = UnderlineSpan(range: NSRange(location: 0, length: 1), kind: .removed, rects: [tinyWord])
+        let tinyHit = try #require(UnderlineOverlayGeometry.hitRects(for: [tinySpan]).first)
+        #expect(tinyHit.width >= UnderlineOverlayGeometry.minimumHitWidth)
+        #expect(tinyHit.height >= UnderlineOverlayGeometry.minimumHitHeight)
 
         let zeroWidthRemoved = UnderlineSpan(
             range: NSRange(location: 16, length: 1),
@@ -471,44 +578,85 @@ struct NativeOverlayKeyboardTests {
         #expect(UnderlineOverlayGeometry.affectedBounds(of: [zeroWidthRemoved]) == nil)
         #expect(UnderlineOverlayGeometry.hitRects(for: [zeroWidthRemoved]).isEmpty)
 
+        let zeroHeightRect = CGRect(x: 150, y: 200, width: 40, height: 0)
+        let zeroHeightRemoved = UnderlineSpan(
+            range: NSRange(location: 0, length: 4),
+            kind: .removed,
+            rects: [zeroHeightRect]
+        )
+        #expect(UnderlineOverlayGeometry.waves(for: [zeroHeightRemoved]).isEmpty)
+        #expect(UnderlineOverlayGeometry.affectedBounds(of: [zeroHeightRemoved]) == nil)
+        #expect(UnderlineOverlayGeometry.hitRects(for: [zeroHeightRemoved]).isEmpty)
+
         let removed = try #require(UnderlineOverlayGeometry.color(for: .removed).usingColorSpace(.sRGB))
         let inserted = try #require(UnderlineOverlayGeometry.color(for: .inserted).usingColorSpace(.sRGB))
         #expect(removed.redComponent > removed.blueComponent)
         #expect(inserted.blueComponent > inserted.redComponent)
     }
 
-    @Test("Fallback indicator spans stay compact for caret and field rects")
-    func fallbackIndicatorGeometry() throws {
-        let zeroWidthCaret = CGRect(x: 240, y: 300, width: 0, height: 18)
-        let largeField = CGRect(x: 100, y: 200, width: 600, height: 220)
-
-        let caretSpan = try #require(
-            UnderlineOverlayController.fallbackSpans(caretRect: zeroWidthCaret, fieldFrame: largeField).first
+    @Test("Keyboard-pinned reveal stays open until toggled closed or pointer enters and leaves")
+    func keyboardPinnedRevealIgnoresRemoteMouse() throws {
+        var mouse = CGPoint(x: 900, y: 700)
+        var currentTime = makeDate(2026, 12, 30, 12)
+        let overlay = UnderlineOverlayController(
+            presentsWindows: false,
+            hoverPollInterval: 0,
+            leaveGraceInterval: 0.25,
+            mouseLocationProvider: { mouse },
+            now: { currentTime }
         )
-        let caretBounds = try #require(UnderlineOverlayGeometry.affectedBounds(of: [caretSpan]))
-        #expect(caretBounds.width == UnderlineOverlayGeometry.fallbackIndicatorWidth)
-        #expect(caretBounds.midX == zeroWidthCaret.midX)
-        #expect(caretBounds.minY == zeroWidthCaret.minY)
-        #expect(caretBounds.height == zeroWidthCaret.height)
-
-        let fieldSpan = try #require(
-            UnderlineOverlayController.fallbackSpans(caretRect: nil, fieldFrame: largeField).first
+        let word = CGRect(x: 100, y: 200, width: 64, height: 18)
+        let cardFrame = SuggestionCardLayout.positionedFrame(
+            size: CGSize(width: 420, height: 120),
+            anchor: word,
+            visible: CGRect(x: 0, y: 0, width: 1200, height: 800)
         )
-        let fieldBounds = try #require(UnderlineOverlayGeometry.affectedBounds(of: [fieldSpan]))
-        #expect(fieldBounds.width == UnderlineOverlayGeometry.fallbackIndicatorWidth)
-        #expect(fieldBounds.width < largeField.width)
-        #expect(fieldBounds.height < largeField.height)
-        #expect(largeField.contains(fieldBounds))
-        let fieldHit = try #require(UnderlineOverlayGeometry.hitRects(for: [fieldSpan]).first)
-        #expect(!fieldHit.contains(CGPoint(x: largeField.midX, y: largeField.midY)))
+        var hoverCount = 0
+        var exitCount = 0
+        overlay.keepOpenRectsProvider = { [cardFrame.insetBy(dx: -8, dy: -10)] }
+        overlay.onHoverExit = { exitCount += 1 }
+        let spans = [UnderlineSpan(range: NSRange(location: 0, length: 5), kind: .removed, rects: [word])]
 
-        let degenerateCaretSpan = try #require(
-            UnderlineOverlayController.fallbackSpans(caretRect: .zero, fieldFrame: largeField).first
-        )
-        #expect(degenerateCaretSpan == fieldSpan)
+        overlay.pinReveal()
+        overlay.show(spans: spans) { hoverCount += 1 }
+        overlay.pinReveal()
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(2.0)
+        overlay.pollHover()
+        #expect(hoverCount == 0)
+        #expect(exitCount == 0)
 
-        #expect(UnderlineOverlayController.fallbackSpans(caretRect: nil, fieldFrame: nil).isEmpty)
-        #expect(UnderlineOverlayController.fallbackSpans(caretRect: .zero, fieldFrame: .zero).isEmpty)
+        // Updating spans while keyboard-pinned preserves the pin.
+        overlay.show(spans: spans, preserveReveal: true) { hoverCount += 1 }
+        currentTime = currentTime.addingTimeInterval(2.0)
+        overlay.pollHover()
+        #expect(exitCount == 0)
+
+        // Moving onto the card unpins to hover mode, so leaving afterward triggers the grace timer.
+        mouse = CGPoint(x: cardFrame.midX, y: cardFrame.midY)
+        overlay.pollHover()
+        #expect(hoverCount == 0)
+        #expect(exitCount == 0)
+
+        mouse = CGPoint(x: 900, y: 700)
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(0.24)
+        overlay.pollHover()
+        #expect(exitCount == 0)
+        currentTime = currentTime.addingTimeInterval(0.01)
+        overlay.pollHover()
+        #expect(exitCount == 1)
+
+        // Toggling closed via Option+C while the pointer sits on the word suppresses immediate re-pop.
+        mouse = CGPoint(x: word.midX, y: word.midY)
+        overlay.pinReveal()
+        overlay.clearReveal()
+        overlay.pollHover()
+        #expect(hoverCount == 0)
+
+        mouse = CGPoint(x: word.midX + 2, y: word.midY)
+        overlay.pollHover()
+        #expect(hoverCount == 1)
     }
 
     @Test("Hovering affected words reveals the card once and respects leave grace")
@@ -823,5 +971,25 @@ struct NativeOverlayKeyboardTests {
 
         let noBounds = SuggestionUnderlineBuilder.spans(for: [insertion]) { _ in [] }
         #expect(noBounds.isEmpty)
+
+        let removedEdit = SelectiveEdit(
+            id: 0,
+            originalRange: NSRange(location: 0, length: 5),
+            originalText: "Lubie",
+            replacement: "Lubię"
+        )
+        let degenerateRemoved = SuggestionUnderlineBuilder.spans(for: [removedEdit]) { _ in
+            [
+                CGRect(x: 10, y: 20, width: 0, height: 18),
+                CGRect(x: 10, y: 20, width: 32, height: 0),
+                .zero,
+            ]
+        }
+        #expect(degenerateRemoved.isEmpty)
+
+        let degenerateInserted = SuggestionUnderlineBuilder.spans(for: [insertion]) { _ in
+            [CGRect(x: 40, y: 20, width: 12, height: 0)]
+        }
+        #expect(degenerateInserted.isEmpty)
     }
 }

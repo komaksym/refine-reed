@@ -157,7 +157,7 @@ public final class AppModel: ObservableObject {
         case .checking:
             return "Watching · Checking"
         case .suggesting:
-            return "Suggestion ready"
+            return "Suggestion ready · ⌥C"
         case .error(let error):
             if case .missingAPIKey = error { return "Watching · Key needed" }
             return "Check failed"

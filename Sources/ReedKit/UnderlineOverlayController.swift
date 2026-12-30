@@ -30,9 +30,9 @@ public struct UnderlineWave: Equatable, Sendable {
 public enum UnderlineOverlayGeometry {
     public static let waveHeight: CGFloat = 7
     public static let minimumWaveWidth: CGFloat = 8
-    public static let fallbackIndicatorWidth: CGFloat = 28
-    private static let fallbackIndicatorHeight: CGFloat = 14
-    private static let hitInset = NSEdgeInsets(top: 10, left: 4, bottom: 10, right: 4)
+    public static let minimumHitWidth: CGFloat = 24
+    public static let minimumHitHeight: CGFloat = 20
+    private static let hitInset = NSEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
 
     public static func waves(for spans: [UnderlineSpan]) -> [UnderlineWave] {
         var result: [UnderlineWave] = []
@@ -66,14 +66,20 @@ public enum UnderlineOverlayGeometry {
         spans.flatMap { span in
             span.rects.compactMap { rect in
                 guard let base = normalizedRect(for: rect, kind: span.kind) else { return nil }
+                let width = max(minimumHitWidth, base.width + hitInset.left + hitInset.right)
+                let height = max(minimumHitHeight, base.height + hitInset.top + hitInset.bottom)
                 return CGRect(
-                    x: base.minX - hitInset.left,
-                    y: base.minY - hitInset.bottom,
-                    width: base.width + hitInset.left + hitInset.right,
-                    height: base.height + hitInset.top + hitInset.bottom
+                    x: base.midX - width / 2,
+                    y: base.midY - height / 2,
+                    width: width,
+                    height: height
                 )
             }
         }
+    }
+
+    public static func isValidSpanRect(_ rect: CGRect, kind: UnderlineKind) -> Bool {
+        normalizedRect(for: rect, kind: kind) != nil
     }
 
     public static func color(for kind: UnderlineKind) -> NSColor {
@@ -97,31 +103,6 @@ public enum UnderlineOverlayGeometry {
         rect.origin.x.isFinite && rect.origin.y.isFinite
             && rect.size.width.isFinite && rect.size.height.isFinite
             && rect.width >= 0
-    }
-
-    fileprivate static func fallbackRect(caretRect: CGRect?, fieldFrame: CGRect?) -> CGRect? {
-        if let caret = caretRect, isValid(caret), caret.height > 0 {
-            let width = fallbackIndicatorWidth
-            return CGRect(
-                x: caret.midX - width / 2,
-                y: caret.minY,
-                width: width,
-                height: caret.height
-            )
-        }
-        if let field = fieldFrame, isValid(field), field.width > 0, field.height > 0 {
-            let width = min(fallbackIndicatorWidth, field.width)
-            let height = min(fallbackIndicatorHeight, field.height)
-            let xInset = min(8, max(0, field.width - width))
-            let yInset = min(4, max(0, field.height - height))
-            return CGRect(
-                x: field.minX + xInset,
-                y: field.minY + yInset,
-                width: width,
-                height: height
-            )
-        }
-        return nil
     }
 }
 
@@ -169,9 +150,15 @@ public final class UnderlineOverlayController {
     private let now: () -> Date
     private var panels: [UnderlineOverlayPanel] = []
     private var hoverTimer: Timer?
+    private enum RevealState: Equatable {
+        case hidden
+        case hoverRevealed
+        case keyboardPinned
+    }
+
     private var lastSpans: [UnderlineSpan] = []
     private var hoverRects: [CGRect] = []
-    private var isRevealed = false
+    private var revealState: RevealState = .hidden
     private var leaveDeadline: Date?
     private var suppressedInitialMouseLocation: CGPoint?
     public private(set) var isVisible = false
@@ -182,13 +169,6 @@ public final class UnderlineOverlayController {
 
     public var affectedBounds: CGRect? {
         UnderlineOverlayGeometry.affectedBounds(of: lastSpans)
-    }
-
-    public static func fallbackSpans(caretRect: CGRect?, fieldFrame: CGRect?) -> [UnderlineSpan] {
-        guard let rect = UnderlineOverlayGeometry.fallbackRect(caretRect: caretRect, fieldFrame: fieldFrame) else {
-            return []
-        }
-        return [UnderlineSpan(range: NSRange(location: 0, length: 0), kind: .inserted, rects: [rect])]
     }
 
     public init(
@@ -228,14 +208,14 @@ public final class UnderlineOverlayController {
             hide()
             return
         }
-        let wasRevealed = preserveReveal && isRevealed
+        let wasRevealed = preserveReveal && revealState != .hidden
         lastSpans = spans
         displayedWaves = waves
         hoverRects = UnderlineOverlayGeometry.hitRects(for: spans)
         self.onHover = onHover
         isVisible = true
         if !wasRevealed {
-            isRevealed = false
+            revealState = .hidden
             leaveDeadline = nil
             let initialPoint = mouseLocationProvider()
             suppressedInitialMouseLocation =
@@ -247,6 +227,20 @@ public final class UnderlineOverlayController {
         if hoverPollInterval > 0 {
             startHoverTimer()
         }
+    }
+
+    public func pinReveal() {
+        guard isVisible else { return }
+        revealState = .keyboardPinned
+        leaveDeadline = nil
+        suppressedInitialMouseLocation = nil
+    }
+
+    public func clearReveal() {
+        revealState = .hidden
+        leaveDeadline = nil
+        let point = mouseLocationProvider()
+        suppressedInitialMouseLocation = hoverRects.contains(where: { $0.contains(point) }) ? point : nil
     }
 
     public func hide() {
@@ -261,7 +255,7 @@ public final class UnderlineOverlayController {
         displayedWaves = []
         lastSpans = []
         hoverRects = []
-        isRevealed = false
+        revealState = .hidden
         leaveDeadline = nil
         suppressedInitialMouseLocation = nil
         onHover = nil
@@ -271,6 +265,7 @@ public final class UnderlineOverlayController {
         guard isVisible else { return }
         let point = mouseLocationProvider()
         let insideHover = hoverRects.contains { $0.contains(point) }
+        let insideKeepOpen = (keepOpenRectsProvider?() ?? []).contains { $0.contains(point) }
 
         if let initial = suppressedInitialMouseLocation {
             if insideHover && point == initial {
@@ -279,19 +274,27 @@ public final class UnderlineOverlayController {
             suppressedInitialMouseLocation = nil
         }
 
+        if revealState == .keyboardPinned {
+            // Keep keyboard-revealed cards open until the pointer explicitly enters and leaves.
+            if insideHover || insideKeepOpen {
+                revealState = .hoverRevealed
+                leaveDeadline = nil
+            }
+            return
+        }
+
         if insideHover {
             leaveDeadline = nil
-            if !isRevealed {
-                isRevealed = true
+            if revealState == .hidden {
+                revealState = .hoverRevealed
                 onHover?()
             }
             return
         }
 
-        guard isRevealed else { return }
+        guard revealState == .hoverRevealed else { return }
 
-        let keepOpenRects = keepOpenRectsProvider?() ?? []
-        if keepOpenRects.contains(where: { $0.contains(point) }) {
+        if insideKeepOpen {
             leaveDeadline = nil
             return
         }
@@ -300,7 +303,7 @@ public final class UnderlineOverlayController {
         if let deadline = leaveDeadline {
             if timestamp >= deadline {
                 leaveDeadline = nil
-                isRevealed = false
+                revealState = .hidden
                 onHoverExit?()
             }
         } else {

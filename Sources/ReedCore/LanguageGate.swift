@@ -150,6 +150,7 @@ public enum LanguageGate {
     )
 
     private static let singleLetterPolishWords: Set<String> = ["w", "z"]
+    private static let polishEnglishHomographFunctionWords: Set<String> = ["a", "on", "by"]
 
     private static let englishGateVocabulary: Set<String> = englishVocabulary
         .union(extraEnglishVocabulary)
@@ -267,16 +268,21 @@ public enum LanguageGate {
         }
 
         if polishCount == 0 {
-            if englishCount == 1 && polishDominant && signals.polishConfidence >= 0.6 {
-                return .polish
-            }
-            if let dominant = signals.dominant,
-                dominant != .polish,
-                dominant != .english,
-                dominant != .ukrainian,
-                englishCount <= 1
-            {
-                return nil
+            let hasCorroboratedEnglish =
+                englishCount >= 2
+                || (profile.ambiguousCount > 0 && profile.hasUnambiguousEnglishFunctionWord)
+            if !hasCorroboratedEnglish {
+                if englishCount == 1 && polishDominant && signals.polishConfidence >= 0.6 {
+                    return .polish
+                }
+                if let dominant = signals.dominant,
+                    dominant != .polish,
+                    dominant != .english,
+                    dominant != .ukrainian,
+                    englishCount <= 1
+                {
+                    return nil
+                }
             }
             return .english
         }
@@ -319,6 +325,7 @@ public enum LanguageGate {
         let polishFunctionCount: Int
         let polishDiacriticCount: Int
         let englishFunctionCount: Int
+        let hasUnambiguousEnglishFunctionWord: Bool
     }
 
     private struct LanguageSignals {
@@ -337,6 +344,7 @@ public enum LanguageGate {
         var polishFunctionCount = 0
         var polishDiacriticCount = 0
         var englishFunctionCount = 0
+        var hasUnambiguousEnglishFunctionWord = false
 
         for token in tokens {
             if isCyrillicToken(token) {
@@ -364,7 +372,12 @@ public enum LanguageGate {
                 if hasPolishDiacritic { polishDiacriticCount += 1 }
             } else if inEnglishLexicon && !inPolishLexicon {
                 englishTokens.append(token)
-                if englishFunctionWords.contains(token) { englishFunctionCount += 1 }
+                if englishFunctionWords.contains(token) {
+                    englishFunctionCount += 1
+                    if !polishEnglishHomographFunctionWords.contains(token) {
+                        hasUnambiguousEnglishFunctionWord = true
+                    }
+                }
             } else if inPolishLexicon && inEnglishLexicon {
                 // Homographs ("dam", "auto", "pies", "ten", etc.) stay neutral for recognizer tie-breaking.
                 ambiguousCount += 1
@@ -380,7 +393,8 @@ public enum LanguageGate {
             polishLexicalCount: polishLexicalCount,
             polishFunctionCount: polishFunctionCount,
             polishDiacriticCount: polishDiacriticCount,
-            englishFunctionCount: englishFunctionCount
+            englishFunctionCount: englishFunctionCount,
+            hasUnambiguousEnglishFunctionWord: hasUnambiguousEnglishFunctionWord
         )
     }
 

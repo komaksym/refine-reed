@@ -939,11 +939,11 @@ public final class AccessibilityWatcher {
         let segments = lineSegments(for: range, in: fullNS)
         var rects: [CGRect] = []
         for segment in segments {
-            if let rect = ax.boundsForRange(segment, of: element), isValidRect(rect) {
+            if let rect = ax.boundsForRange(segment, of: element), isValidRect(rect, requireWidth: true) {
                 rects.append(rect)
             }
         }
-        if rects.isEmpty, let rect = ax.boundsForRange(range, of: element), isValidRect(rect) {
+        if rects.isEmpty, let rect = ax.boundsForRange(range, of: element), isValidRect(rect, requireWidth: true) {
             rects = [rect]
         }
         return rects
@@ -978,14 +978,14 @@ public final class AccessibilityWatcher {
         return range.location <= length && range.length <= length - range.location
     }
 
-    private func isValidRect(_ rect: CGRect) -> Bool {
+    private func isValidRect(_ rect: CGRect, requireWidth: Bool = false) -> Bool {
         guard rect.origin.x.isFinite, rect.origin.y.isFinite,
             rect.size.width.isFinite, rect.size.height.isFinite,
-            rect.size.width >= 0, rect.size.height >= 0
+            rect.size.height > 0
         else {
             return false
         }
-        return rect.size.width > 0 || rect.size.height > 0
+        return requireWidth ? rect.size.width > 0 : rect.size.width >= 0
     }
 }
 

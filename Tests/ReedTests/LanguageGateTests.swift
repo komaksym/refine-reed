@@ -113,6 +113,18 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("The new auto policy starts tomorrow.") == .allow(.english))
     }
 
+    @Test("Corroborated English function words override homograph ambiguity without weakening suppression")
+    func corroboratedEnglishFunctionWords() {
+        #expect(LanguageGate.evaluate("my nama is maksym") == .allow(.english))
+        #expect(LanguageGate.evaluate("my nmae is maksym") == .allow(.english))
+        #expect(LanguageGate.evaluate("what is your nama my friend?") == .allow(.english))
+        #expect(LanguageGate.evaluate("we are maksym") == .suppress(.tooShort))
+        #expect(LanguageGate.evaluate("To go review") == .suppress(.tooShort))
+        #expect(LanguageGate.evaluate("Bonjour le monde") == .suppress(.noSupportedLanguage))
+        #expect(LanguageGate.evaluate("Це дуже добре, дякую за допомогу.") == .suppress(.pureUkrainian))
+        #expect(LanguageGate.evaluate("let x = 10") == .suppress(.code))
+    }
+
     @Test("Language mode suppresses disabled languages locally")
     func languageModeFiltering() {
         let polish = "Wczoraj poszłem do sklepu po chleb."

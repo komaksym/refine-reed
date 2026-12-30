@@ -5,13 +5,15 @@ import ReedCore
 public enum SuggestionKeyAction: Equatable, Hashable, Sendable {
     case apply
     case dismiss
+    case toggleReveal
     case ignore
 }
 
-/// Pure key routing for Tab and Esc. It only reads key codes and modifier flags, never characters.
+/// Pure key routing for Tab, Esc, and Option+C. It only reads key codes and modifier flags, never characters.
 public enum SuggestionKeyRouter {
     public static let tabKeyCode: UInt16 = 48
     public static let escapeKeyCode: UInt16 = 53
+    public static let revealKeyCode: UInt16 = UInt16(kVK_ANSI_C)
 
     public static func action(
         keyCode: UInt16,
@@ -20,6 +22,12 @@ public enum SuggestionKeyRouter {
         canApply: Bool = true
     ) -> SuggestionKeyAction {
         let relevant = modifiers.intersection([.command, .option, .control, .shift])
+        if relevant == [.option] {
+            if case .suggesting = phase, keyCode == revealKeyCode {
+                return .toggleReveal
+            }
+            return .ignore
+        }
         guard relevant.isEmpty else { return .ignore }
         switch phase {
         case .suggesting:
@@ -52,25 +60,30 @@ struct SuggestionHotKey: Equatable, Sendable {
         modifiers: 0,
         id: SuggestionHotKeyID(signature: signature, id: 2)
     )
+    static let toggleReveal = SuggestionHotKey(
+        keyCode: UInt32(kVK_ANSI_C),
+        modifiers: UInt32(optionKey),
+        id: SuggestionHotKeyID(signature: signature, id: 3)
+    )
 
     let keyCode: UInt32
     let modifiers: UInt32
     let id: SuggestionHotKeyID
 }
 
-/// Scopes keyboard handling to a visible card with an actionable suggestion.
+/// Scopes Option+C to ready suggestions and Tab/Esc to a visible actionable card.
 public enum SuggestionKeyScope {
     public static func actions(
         cardVisible: Bool,
         phase: WatcherPhase,
         canApply: Bool
     ) -> Set<SuggestionKeyAction> {
-        guard cardVisible else { return [] }
         switch phase {
         case .suggesting:
-            return canApply ? [.apply, .dismiss] : [.dismiss]
+            guard cardVisible else { return [.toggleReveal] }
+            return canApply ? [.toggleReveal, .apply, .dismiss] : [.toggleReveal, .dismiss]
         case .error:
-            return [.dismiss]
+            return cardVisible ? [.dismiss] : []
         case .idle, .debouncing, .checking:
             return []
         }
@@ -181,11 +194,11 @@ private final class CarbonSuggestionHotKeyDriver: SuggestionHotKeyDriver {
     }
 }
 
-/// Registers exclusive plain Tab and Esc hotkeys only while the card is visible and actionable.
+/// Registers Option+C only while a suggestion is ready, and plain Tab/Esc only while the card is visible.
 /// Any unavailable handler or registration rolls back to clickable card controls.
 @MainActor
 public final class SuggestionKeyMonitor {
-    private static let registrationOrder: [SuggestionKeyAction] = [.apply, .dismiss]
+    private static let registrationOrder: [SuggestionKeyAction] = [.toggleReveal, .apply, .dismiss]
 
     private let cardVisibleProvider: () -> Bool
     private let phaseProvider: () -> WatcherPhase
@@ -282,22 +295,28 @@ public final class SuggestionKeyMonitor {
 
     private func handleHotKey(_ id: SuggestionHotKeyID) -> Bool {
         guard isMonitoring, let action = Self.action(for: id), tokens[action] != nil else { return false }
-        guard cardVisibleProvider() else {
+        if action != .toggleReveal, !cardVisibleProvider() {
             stop()
             return false
         }
         let keyCode: UInt16
+        let modifiers: NSEvent.ModifierFlags
         switch action {
         case .apply:
             keyCode = SuggestionKeyRouter.tabKeyCode
+            modifiers = []
         case .dismiss:
             keyCode = SuggestionKeyRouter.escapeKeyCode
+            modifiers = []
+        case .toggleReveal:
+            keyCode = SuggestionKeyRouter.revealKeyCode
+            modifiers = [.option]
         case .ignore:
             return false
         }
         let routed = SuggestionKeyRouter.action(
             keyCode: keyCode,
-            modifiers: [],
+            modifiers: modifiers,
             phase: phaseProvider(),
             canApply: canApplyProvider()
         )
@@ -306,8 +325,13 @@ public final class SuggestionKeyMonitor {
             return true
         }
         let handler = actionHandler
-        stop()
-        handler(routed)
+        if routed == .toggleReveal {
+            handler(routed)
+            start()
+        } else {
+            stop()
+            handler(routed)
+        }
         return true
     }
 
@@ -317,6 +341,8 @@ public final class SuggestionKeyMonitor {
             return .tab
         case .dismiss:
             return .escape
+        case .toggleReveal:
+            return .toggleReveal
         case .ignore:
             return nil
         }
@@ -325,6 +351,7 @@ public final class SuggestionKeyMonitor {
     private static func action(for id: SuggestionHotKeyID) -> SuggestionKeyAction? {
         if id == SuggestionHotKey.tab.id { return .apply }
         if id == SuggestionHotKey.escape.id { return .dismiss }
+        if id == SuggestionHotKey.toggleReveal.id { return .toggleReveal }
         return nil
     }
 }

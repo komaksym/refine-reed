@@ -25,7 +25,7 @@ A proposed grammar, spelling, punctuation, or clarity fix for Polish or English 
 _Avoid_: Fix, autocomplete, grammar alert, translation
 
 **Floating Suggestion Card**:
-The compact overlay anchored near the text cursor that shows a **Correction Suggestion** and lets the writer apply or dismiss it without leaving the active app.
+The compact overlay anchored near the affected words or text cursor that shows a **Correction Suggestion** on underline hover or `⌥C` (bound only while a suggestion is ready) and lets the writer apply or dismiss it without leaving the active app.
 _Avoid_: Popup, tooltip, popover, banner
 
 **Mistake Category**:

@@ -176,6 +176,7 @@ public final class SuggestionCardController {
 
     public func hide() {
         pendingContentBuilder = nil
+        lastAnchor = nil
         conceal()
     }
 

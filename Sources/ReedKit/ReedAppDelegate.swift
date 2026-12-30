@@ -10,13 +10,17 @@ public enum SuggestionUnderlineBuilder {
         var spans: [UnderlineSpan] = []
         for edit in edits {
             if edit.originalRange.length > 0 {
-                let rects = boundsForRange(edit.originalRange)
+                let rects = boundsForRange(edit.originalRange).filter {
+                    UnderlineOverlayGeometry.isValidSpanRect($0, kind: .removed)
+                }
                 if !rects.isEmpty {
                     spans.append(UnderlineSpan(range: edit.originalRange, kind: .removed, rects: rects))
                 }
             } else {
                 let range = NSRange(location: edit.location, length: 0)
-                let rects = boundsForRange(range)
+                let rects = boundsForRange(range).filter {
+                    UnderlineOverlayGeometry.isValidSpanRect($0, kind: .inserted)
+                }
                 if !rects.isEmpty {
                     spans.append(UnderlineSpan(range: range, kind: .inserted, rects: rects))
                 }
@@ -432,14 +436,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         case .suggesting(let suggestion):
             let isSameSuggestion = lastOverlaySuggestionRevision == suggestion.revision
             lastOverlaySuggestionRevision = suggestion.revision
-            let rawSpans = affectedSpans(for: coordinator.previewEdits)
-            let spans =
-                rawSpans.isEmpty
-                ? UnderlineOverlayController.fallbackSpans(
-                    caretRect: snapshot?.caretRect,
-                    fieldFrame: snapshot?.fieldFrame
-                )
-                : rawSpans
+            let spans = affectedSpans(for: coordinator.previewEdits)
             let affectedAnchor = UnderlineOverlayGeometry.affectedBounds(of: spans)
             let keepCardOpen = isSameSuggestion && (cardController?.isVisible ?? false)
             cardController?.update(
@@ -520,6 +517,17 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 coordinator?.dismiss()
             }
+        case .toggleReveal:
+            guard let coordinator, case .suggesting = coordinator.phase,
+                let cardController
+            else { return }
+            if cardController.isVisible {
+                cardController.conceal()
+                overlayController?.clearReveal()
+            } else {
+                cardController.reveal()
+                overlayController?.pinReveal()
+            }
         case .ignore:
             break
         }
@@ -557,7 +565,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         case .checking:
             return "Watching · Checking"
         case .suggesting:
-            return "Suggestion ready"
+            return "Suggestion ready · ⌥C"
         case .error(let error):
             if case .missingAPIKey = error { return "Watching · Key needed" }
             return "Check failed"
