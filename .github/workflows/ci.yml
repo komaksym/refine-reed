@@ -14,7 +14,7 @@ concurrency:
 jobs:
   verify:
     name: Verify
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 6
     steps:
       - name: Check out repository
@@ -95,7 +95,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .build
-          key: macos-15-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}
+          key: macos-26-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}
 
       - name: Run evaluation tests
         run: python3 -m unittest discover -s Evaluation/tests
@@ -157,7 +157,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download signed app zip from macOS 15 verify job
+      - name: Download signed app zip from macOS 26 verify job
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: refine-reed-package
