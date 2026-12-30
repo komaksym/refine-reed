@@ -240,5 +240,22 @@ struct SuggestionCardPresentationTests {
             showWhy: false
         )
         #expect(loanwordPresentation.headerTitle == "English / Ukrainian")
+
+        let englishGrammar = Suggestion(
+            original: "She depend from me.",
+            suggested: "She depends on me.",
+            explanation: "Fixed agreement and preposition.",
+            category: .inflection,
+            edits: TextDiff.edits(original: "She depend from me.", suggestion: "She depends on me."),
+            selection: NSRange(location: 19, length: 0),
+            revision: 1,
+            language: .english
+        )
+        let englishPresentation = SuggestionCardBuilder.build(
+            suggestion: englishGrammar,
+            enabledEditIDs: Set(englishGrammar.edits.map(\.id)),
+            showWhy: false
+        )
+        #expect(englishPresentation.headerTitle == "Grammar")
     }
 }

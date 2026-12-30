@@ -13,25 +13,21 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("To jest zdanie z dwukropkiem: dobry przykład.") == .allow(.polish))
     }
 
-    @Test("Code-switched Polish with English insertions passes")
-    func polishWithEnglishInsertionPasses() {
-        #expect(LanguageGate.evaluate("Proszę zrobić review tego PR i approve.") == .allow(.codeSwitchedPolish))
-        #expect(LanguageGate.evaluate("Zrób commit i push na branch.") == .allow(.codeSwitchedPolish))
-        #expect(LanguageGate.evaluate("Ten fix jest dobry, ale potrzebuje test.") == .allow(.codeSwitchedPolish))
+    @Test("Polish sentences with foreign insertions pass as Polish without translation routing")
+    func polishWithForeignInsertionsPassesAsPolish() {
+        #expect(LanguageGate.evaluate("Proszę zrobić review tego PR i approve.") == .allow(.polish))
+        #expect(LanguageGate.evaluate("Zrób commit i push na branch.") == .allow(.polish))
+        #expect(LanguageGate.evaluate("Ten fix jest dobry, ale potrzebuje test.") == .allow(.polish))
+        #expect(LanguageGate.evaluate("Dzień dobry, дякую za pomoc.") == .allow(.polish))
+        #expect(LanguageGate.evaluate("Proszę, дякую, to ważne.") == .allow(.polish))
     }
 
-    @Test("Code-switched Polish with Ukrainian insertions passes")
-    func polishWithUkrainianInsertionPasses() {
-        #expect(LanguageGate.evaluate("Dzień dobry, дякую za pomoc.") == .allow(.codeSwitchedPolish))
-        #expect(LanguageGate.evaluate("Proszę, дякую, to ważne.") == .allow(.codeSwitchedPolish))
-    }
-
-    @Test("Pure English is suppressed locally")
-    func pureEnglishSuppressed() {
-        #expect(LanguageGate.evaluate("This is a test of the emergency system.") == .suppress(.pureEnglish))
-        #expect(LanguageGate.evaluate("Lukasz is my friend and he likes it.") == .suppress(.pureEnglish))
-        #expect(LanguageGate.evaluate("Łukasz is my friend and he likes it.") == .suppress(.pureEnglish))
-        #expect(LanguageGate.evaluate("Please review this pull request before merge.") == .suppress(.pureEnglish))
+    @Test("Pure English passes as English")
+    func pureEnglishPasses() {
+        #expect(LanguageGate.evaluate("This is a test of the emergency system.") == .allow(.english))
+        #expect(LanguageGate.evaluate("Lukasz is my friend and he likes it.") == .allow(.english))
+        #expect(LanguageGate.evaluate("Łukasz is my friend and he likes it.") == .allow(.english))
+        #expect(LanguageGate.evaluate("Please review this pull request before merge.") == .allow(.english))
     }
 
     @Test("Pure Ukrainian is suppressed locally")
@@ -41,26 +37,26 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("Добрий день, як справи?") == .suppress(.pureUkrainian))
     }
 
-    @Test("Multi-sentence pure English paragraphs are suppressed locally")
-    func pureEnglishParagraphsSuppressed() {
+    @Test("Multi-sentence pure English paragraphs pass as English")
+    func pureEnglishParagraphsPass() {
         let paragraph = [
             "I have ten tasks to finish today.",
             "We need to review the changes before the meeting tomorrow.",
             "Please send your feedback by Friday.",
             "The team will ship the release after lunch.",
         ].joined(separator: " ")
-        #expect(LanguageGate.evaluate(paragraph) == .suppress(.pureEnglish))
+        #expect(LanguageGate.evaluate(paragraph) == .allow(.english))
 
         let narrative = [
             "Yesterday I went to the store and bought bread.",
             "Then I came home and made coffee.",
             "I think this looks good.",
         ].joined(separator: " ")
-        #expect(LanguageGate.evaluate(narrative) == .suppress(.pureEnglish))
+        #expect(LanguageGate.evaluate(narrative) == .allow(.english))
     }
 
-    @Test("Short pure English sentences are suppressed locally")
-    func shortPureEnglishSuppressed() {
+    @Test("Short English sentences with three or more words pass")
+    func shortEnglishSentencesPass() {
         let sentences = [
             "I think this looks good.",
             "Can we ship this today?",
@@ -68,19 +64,63 @@ struct LanguageGateTests {
             "I thinks this look gud and we can ship it tomorow.",
         ]
         for sentence in sentences {
-            #expect(LanguageGate.evaluate(sentence) == .suppress(.pureEnglish), "Expected English: \(sentence)")
+            #expect(LanguageGate.evaluate(sentence) == .allow(.english), "Expected English: \(sentence)")
         }
     }
 
-    @Test("Mostly English text with one Polish name or word is suppressed")
-    func mostlyEnglishSuppressed() {
+    @Test("English with one Polish name or word passes as English")
+    func mostlyEnglishPassesAsEnglish() {
         #expect(
-            LanguageGate.evaluate("Please send the invoice to Łukasz by Friday morning.") == .suppress(.pureEnglish))
+            LanguageGate.evaluate("Please send the invoice to Łukasz by Friday morning.") == .allow(.english)
+        )
         #expect(
-            LanguageGate.evaluate("We need to discuss the budget with Kowalski before Friday.")
-                == .suppress(.pureEnglish))
+            LanguageGate.evaluate("Send the invoice to Łukasz") == .allow(.english)
+        )
         #expect(
-            LanguageGate.evaluate("I think jutro will be a good day for the team.") == .suppress(.pureEnglish))
+            LanguageGate.evaluate("We need to discuss the budget with Kowalski before Friday.") == .allow(.english)
+        )
+        #expect(
+            LanguageGate.evaluate("I think jutro will be a good day for the team.") == .allow(.english)
+        )
+    }
+
+    @Test("English UI labels and fragments under three words or twelve letters stay silent")
+    func shortEnglishLabelsSuppressed() {
+        let labels = [
+            "Save changes",
+            "Open Settings",
+            "Cancel",
+            "Log in now",
+            "Add to cart",
+            "Go home.",
+            "I am ok.",
+            "Hi there you!",
+        ]
+        for label in labels {
+            #expect(LanguageGate.evaluate(label) == .suppress(.tooShort), "Expected tooShort: \(label)")
+        }
+    }
+
+    @Test("Homographs break ties using context and recognizer instead of dropping tokens")
+    func homographTieBreaking() {
+        #expect(LanguageGate.evaluate("Dam ci auto jutro.") == .allow(.polish))
+        #expect(LanguageGate.evaluate("Ten pies głośno szczeka w ogrodzie.") == .allow(.polish))
+        #expect(LanguageGate.evaluate("The beaver built a dam in the river.") == .allow(.english))
+        #expect(LanguageGate.evaluate("She baked three apple pies yesterday.") == .allow(.english))
+        #expect(LanguageGate.evaluate("The new auto policy starts tomorrow.") == .allow(.english))
+    }
+
+    @Test("Language mode suppresses disabled languages locally")
+    func languageModeFiltering() {
+        let polish = "Wczoraj poszłem do sklepu po chleb."
+        let english = "Please review this pull request before tomorrow."
+
+        #expect(LanguageGate.evaluate(polish, mode: .auto) == .allow(.polish))
+        #expect(LanguageGate.evaluate(english, mode: .auto) == .allow(.english))
+        #expect(LanguageGate.evaluate(polish, mode: .polishOnly) == .allow(.polish))
+        #expect(LanguageGate.evaluate(english, mode: .polishOnly) == .suppress(.languageDisabled))
+        #expect(LanguageGate.evaluate(english, mode: .englishOnly) == .allow(.english))
+        #expect(LanguageGate.evaluate(polish, mode: .englishOnly) == .suppress(.languageDisabled))
     }
 
     @Test("Multi-sentence pure Ukrainian is suppressed locally")
@@ -93,7 +133,7 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate(paragraph) == .suppress(.pureUkrainian))
     }
 
-    @Test("Predominantly Polish sentences with stray English words pass")
+    @Test("Predominantly Polish sentences with stray English words pass as Polish")
     func polishWithStrayEnglishPasses() {
         let sentences = [
             "Jutro mamy ważny meeting w biurze.",
@@ -102,11 +142,11 @@ struct LanguageGateTests {
             "To jest bardzo ważne, ale mam problem z deadline.",
         ]
         for sentence in sentences {
-            #expect(LanguageGate.evaluate(sentence) == .allow(.codeSwitchedPolish))
+            #expect(LanguageGate.evaluate(sentence) == .allow(.polish))
         }
     }
 
-    @Test("Predominantly Polish sentences with stray Ukrainian words pass")
+    @Test("Predominantly Polish sentences with stray Ukrainian words pass as Polish")
     func polishWithStrayUkrainianPasses() {
         let sentences = [
             "Idę dzisiaj do sklepu kupić хліб.",
@@ -114,7 +154,7 @@ struct LanguageGateTests {
             "Dzisiaj mam ważne spotkanie z клиентом, дякую i muszę wysłać raport.",
         ]
         for sentence in sentences {
-            #expect(LanguageGate.evaluate(sentence) == .allow(.codeSwitchedPolish))
+            #expect(LanguageGate.evaluate(sentence) == .allow(.polish))
         }
     }
 
@@ -123,7 +163,7 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("Wczoraj poszlem do sklepu i kupilem chleb.") == .allow(.polish))
     }
 
-    @Test("Code and shell fragments are suppressed locally")
+    @Test("Code and shell fragments are suppressed locally while English prose with colons passes")
     func codeSuppressed() {
         let snippets = [
             "func greet() { print(\"hello\") }",
@@ -138,12 +178,19 @@ struct LanguageGateTests {
             "snake_case_identifier",
             "if (x) { return x; }",
             "```swift\nlet a = 1\n```",
+            "def greet(name):",
+            "class MyClass:",
+            "else:",
         ]
         for snippet in snippets {
             #expect(LanguageGate.evaluate(snippet) == .suppress(.code), "Expected code: \(snippet)")
         }
         #expect(!LanguageGate.looksLikeCode("Proszę sprawdzić: czy to działa?"))
         #expect(!LanguageGate.looksLikeCode("To jest zwykłe zdanie. Drugie zdanie!"))
+        #expect(!LanguageGate.looksLikeCode("let's check: the draft"))
+        #expect(!LanguageGate.looksLikeCode("if we ship: great"))
+        #expect(LanguageGate.evaluate("let's check: the draft") == .allow(.english))
+        #expect(LanguageGate.evaluate("if we ship: great") == .allow(.english))
     }
 
     @Test("Short, empty and oversized text is suppressed")
@@ -156,10 +203,10 @@ struct LanguageGateTests {
             LanguageGate.evaluate(String(repeating: "a", count: LanguageGate.maxCharacters + 1)) == .suppress(.tooLong))
     }
 
-    @Test("Other Latin text without Polish signal is suppressed")
+    @Test("Other Latin text without Polish or English signal is suppressed")
     func otherLatinSuppressed() {
-        #expect(LanguageGate.evaluate("Bonjour le monde") == .suppress(.noPolishSignal))
-        #expect(LanguageGate.evaluate("Guten Morgen") == .suppress(.noPolishSignal))
+        #expect(LanguageGate.evaluate("Bonjour le monde") == .suppress(.noSupportedLanguage))
+        #expect(LanguageGate.evaluate("Guten Morgen") == .suppress(.noSupportedLanguage))
         #expect(LanguageGate.evaluate("12345 !!!") == .suppress(.tooShort))
     }
 }

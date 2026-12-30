@@ -25,7 +25,12 @@ final class RecordingSuggestionClient: SuggestionCompleting, @unchecked Sendable
         lock.unlock()
     }
 
-    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload? {
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload? {
         record(text)
         return handler?(text)
     }

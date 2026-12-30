@@ -58,7 +58,12 @@ private final class SnapshotSurface: TextEditingSurface {
 }
 
 private struct SnapshotClient: SuggestionCompleting {
-    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload? {
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload? {
         nil
     }
 }
@@ -101,101 +106,114 @@ enum ReedSnapshotRenderer {
         let now = date(2026, 12, 23, 12, 0)
         let store = try HistoryStore(path: ":memory:")
 
-        let seeds: [(Date, String, String, MistakeCategory, String)] = [
+        let seeds: [(Date, String, String, MistakeCategory, String, ProofreadingLanguage)] = [
             (
                 date(2026, 12, 17, 9, 15),
                 "Lubie kawe.",
                 "Lubię kawę.",
                 .spelling,
-                "Added the missing diacritics in „Lubię” and „kawę”."
+                "Added the missing diacritics in \"Lubię\" and \"kawę\".",
+                .polish
             ),
             (
                 date(2026, 12, 17, 14, 30),
                 "Dzień dobry , jak się masz ?",
                 "Dzień dobry, jak się masz?",
                 .punctuation,
-                "Removed spaces before punctuation and kept the comma."
+                "Removed spaces before punctuation and kept the comma.",
+                .polish
             ),
             (
                 date(2026, 12, 18, 8, 40),
                 "Wczoraj poszłem do sklepu po chleb.",
                 "Wczoraj poszedłem do sklepu po chleb.",
                 .inflection,
-                "The first-person past form of „pójść” is „poszedłem”."
+                "The first-person past form of \"pójść\" is \"poszedłem\".",
+                .polish
             ),
             (
                 date(2026, 12, 18, 16, 5),
-                "Zrób review tego PR przed merge.",
-                "Zrób przegląd tego PR przed scaleniem.",
-                .loanword,
-                "Replaced English insertions „review” and „merge” with natural Polish terms."
+                "The launch depend from the final review.",
+                "The launch depends on the final review.",
+                .inflection,
+                "Used third-person singular \"depends\" and the preposition \"on\".",
+                .english
             ),
             (
                 date(2026, 12, 19, 11, 20),
                 "To jest bardzo dobre rozwiązanie.",
                 "To jest świetne rozwiązanie.",
                 .style,
-                "Tightened „bardzo dobre” into the more direct „świetne”."
+                "Tightened \"bardzo dobre\" into the more direct \"świetne\".",
+                .polish
             ),
             (
                 date(2026, 12, 20, 10, 10),
                 "Wczoraj poszłem do sklepu po chleb.",
                 "Wczoraj poszedłem do sklepu po chleb.",
                 .inflection,
-                "The first-person past form of „pójść” is „poszedłem”."
+                "The first-person past form of \"pójść\" is \"poszedłem\".",
+                .polish
             ),
             (
                 date(2026, 12, 20, 18, 45),
                 "Dziś kota widziałem w ogrodzie.",
                 "Dziś widziałem kota w ogrodzie.",
                 .syntax,
-                "Moved „widziałem” before its object for natural Polish word order."
+                "Moved \"widziałem\" before its object for natural Polish word order.",
+                .polish
             ),
             (
                 date(2026, 12, 21, 9, 5),
                 "Lubie kawe.",
                 "Lubię kawę.",
                 .spelling,
-                "Added the missing diacritics in „Lubię” and „kawę”."
+                "Added the missing diacritics in \"Lubię\" and \"kawę\".",
+                .polish
             ),
             (
                 date(2026, 12, 21, 13, 15),
-                "Proszę zrobić review tego PR.",
-                "Proszę zrobić przegląd tego PR.",
-                .loanword,
-                "Replaced the English insertion „review” with „przegląd”."
+                "I sent report to Łukasz yesterday.",
+                "I sent the report to Łukasz yesterday.",
+                .inflection,
+                "Added the missing article \"the\" and kept the name Łukasz intact.",
+                .english
             ),
             (
                 date(2026, 12, 22, 8, 50),
                 "Lubie kawe.",
                 "Lubię kawę.",
                 .spelling,
-                "Added the missing diacritics in „Lubię” and „kawę”."
+                "Added the missing diacritics in \"Lubię\" and \"kawę\".",
+                .polish
             ),
             (
                 date(2026, 12, 22, 15, 40),
                 "Wczoraj poszłem do sklepu po chleb.",
                 "Wczoraj poszedłem do sklepu po chleb.",
                 .inflection,
-                "The first-person past form of „pójść” is „poszedłem”."
+                "The first-person past form of \"pójść\" is \"poszedłem\".",
+                .polish
             ),
             (
                 date(2026, 12, 23, 9, 30),
                 "Dzień dobry , jak się masz ?",
                 "Dzień dobry, jak się masz?",
                 .punctuation,
-                "Removed spaces before punctuation and kept the comma."
+                "Removed spaces before punctuation and kept the comma.",
+                .polish
             ),
             (
                 date(2026, 12, 12, 10, 0),
                 "Stare zdanie",
                 "Stare zdanie.",
                 .punctuation,
-                "Added the missing closing period."
+                "Added the missing closing period.",
+                .polish
             ),
         ]
 
-        for (timestamp, original, suggestion, category, explanation) in seeds {
+        for (timestamp, original, suggestion, category, explanation, language) in seeds {
             try store.recordAccepted(
                 original: original,
                 suggestion: suggestion,
@@ -203,12 +221,13 @@ enum ReedSnapshotRenderer {
                 category: category,
                 edits: TextDiff.edits(original: original, suggestion: suggestion),
                 appBundleID: "com.apple.TextEdit",
+                language: language,
                 at: timestamp
             )
-            try store.recordActivity(.sentencesChecked, count: 1, at: timestamp)
+            try store.recordActivity(.sentencesChecked, count: 1, language: language, at: timestamp)
             let words = WordCounter.count(in: original)
             if words > 0 {
-                try store.recordActivity(.wordsChecked, count: words, at: timestamp)
+                try store.recordActivity(.wordsChecked, count: words, language: language, at: timestamp)
             }
         }
 
@@ -248,6 +267,8 @@ enum ReedSnapshotRenderer {
         let config = AppConfig(
             modelID: "google/gemma-4-26b-a4b-it",
             promptOverride: "Prefer concise, neutral Polish. Keep product names and job titles unchanged.",
+            englishPromptOverride: "Fix grammar and clear calques. Keep US/UK spelling consistent.",
+            languageMode: .auto,
             excludedBundleIDs: ExclusionPolicy.defaultExcludedBundleIDs,
             launchAtLogin: true
         )
@@ -278,7 +299,7 @@ enum ReedSnapshotRenderer {
         let insightsWindowSize = CGSize(width: 800, height: 992)
         let insightsFullSize = CGSize(width: 800, height: 3000)
         let coachingFullSize = CGSize(width: 800, height: 2600)
-        let settingsFullSize = CGSize(width: 800, height: 2000)
+        let settingsFullSize = CGSize(width: 800, height: 2400)
         let insightsErrorMessage = HistoryStoreError.sqlite("database disk image is malformed").message
 
         model.openSection(.insights)
@@ -415,7 +436,7 @@ enum ReedSnapshotRenderer {
         let collapsedSuggestion = Suggestion(
             original: "Lubie kawe.",
             suggested: "Lubię kawę.",
-            explanation: "Added the missing diacritics in „Lubię” and „kawę”.",
+            explanation: "Added the missing diacritics in \"Lubię\" and \"kawę\".",
             category: .spelling,
             edits: TextDiff.edits(original: "Lubie kawe.", suggestion: "Lubię kawę."),
             selection: NSRange(location: 11, length: 0),
@@ -456,17 +477,18 @@ enum ReedSnapshotRenderer {
         )
 
         let explainedSuggestion = Suggestion(
-            original: "Zrób review tego PR przed merge.",
-            suggested: "Zrób przegląd tego PR przed scaleniem.",
+            original: "The launch depend from the final review.",
+            suggested: "The launch depends on the final review.",
             explanation:
-                "„Review” is an English insertion; „przegląd” is the natural Polish term.\n„Merge” is replaced by „scalenie” in neutral Polish.",
-            category: .loanword,
+                "Used third-person singular \"depends\" to agree with \"The launch\".\nReplaced the calque \"from\" with \"on\".",
+            category: .inflection,
             edits: TextDiff.edits(
-                original: "Zrób review tego PR przed merge.",
-                suggestion: "Zrób przegląd tego PR przed scaleniem."
+                original: "The launch depend from the final review.",
+                suggestion: "The launch depends on the final review."
             ),
-            selection: NSRange(location: 32, length: 0),
-            revision: 2
+            selection: NSRange(location: 40, length: 0),
+            revision: 2,
+            language: .english
         )
         let explained = SuggestionCardBuilder.build(
             suggestion: explainedSuggestion,
@@ -482,7 +504,9 @@ enum ReedSnapshotRenderer {
                 presentation: explained,
                 editorText: explainedEditor,
                 canvasHeight: 680,
-                scheme: .light
+                scheme: .light,
+                documentTitle: "Launch note.md",
+                languageLabel: "English"
             ),
             size: CGSize(width: 860, height: 680),
             scheme: .light,
@@ -494,7 +518,9 @@ enum ReedSnapshotRenderer {
                 presentation: explained,
                 editorText: explainedEditor,
                 canvasHeight: 680,
-                scheme: .dark
+                scheme: .dark,
+                documentTitle: "Launch note.md",
+                languageLabel: "English"
             ),
             size: CGSize(width: 860, height: 680),
             scheme: .dark,
@@ -670,7 +696,7 @@ enum ReedSnapshotRenderer {
 
         let summary = """
             Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
-            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2000pt, controls 1400x860pt) · Sidebar: 220pt · Model: \(config.modelID)
+            Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2400pt, controls 1400x860pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
             to: directory.appendingPathComponent("snapshots.txt"),
@@ -803,6 +829,8 @@ private struct CardScenarioView: View {
     let editorText: NSAttributedString
     let canvasHeight: CGFloat
     let scheme: ColorScheme
+    var documentTitle: String = "List do Ani.md"
+    var languageLabel: String = "Polish"
 
     private var cardBorder: Color {
         Color(nsColor: ReedTheme.borderNS)
@@ -889,11 +917,11 @@ private struct CardScenarioView: View {
                 Circle().fill(Color(red: 0.98, green: 0.76, blue: 0.32)).frame(width: 8, height: 8)
                 Circle().fill(Color(red: 0.28, green: 0.80, blue: 0.45)).frame(width: 8, height: 8)
                 Spacer()
-                Text("List do Ani.md")
+                Text(documentTitle)
                     .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(chromeText)
                 Spacer()
-                Text("Polish")
+                Text(languageLabel)
                     .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(footerText)
             }

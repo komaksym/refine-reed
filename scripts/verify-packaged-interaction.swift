@@ -1827,7 +1827,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
             let value = axValueById(in: axApp, identifier: "insights.searchField") ?? ""
             let count = textByID(in: axApp, identifier: "insights.historyCount") ?? ""
             let emptyTitle = textByID(in: axApp, identifier: "insights.emptyHistoryTitle") ?? ""
-            return value == searchQuery && count.contains("for „\(searchQuery)”")
+            return value == searchQuery && count.contains("for \"\(searchQuery)\"")
                 && emptyTitle.contains("Nothing matches")
         }
         guard searchApplied else {
@@ -1839,7 +1839,7 @@ private func runVerification(_ options: VerifierOptions) -> Int32 {
             )
         }
         events.record(
-            "field=insights.search input=\"\(searchQuery)\" historyCount=\"0 entries for „\(searchQuery)”\" "
+            "field=insights.search input=\"\(searchQuery)\" historyCount=\"0 entries for \"\(searchQuery)\"\" "
                 + "emptyState=\"Nothing matches\" result=pass"
         )
         guard

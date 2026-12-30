@@ -50,6 +50,8 @@ public final class AppModel: ObservableObject {
     @Published public var config: AppConfig
     @Published public var section: AppSection = .insights
     @Published public var insightRange: InsightRange = .last7Days
+    @Published public var insightLanguageFilter: LanguageFilter = .all
+    @Published public var coachingLanguageFilter: LanguageFilter = .all
     @Published public var searchText: String = ""
     @Published public var corrections: [AcceptedCorrection] = []
     @Published public var stats: InsightStats = InsightStats(
@@ -80,6 +82,7 @@ public final class AppModel: ObservableObject {
     @Published public var now: Date
     @Published public var historyMessage: String?
     @Published public var promptOverrideMessage: String?
+    @Published public var englishPromptOverrideMessage: String?
     @Published public var exclusionMessage: String?
     @Published public private(set) var backStack: [AppSection] = []
     @Published public private(set) var forwardStack: [AppSection] = []
@@ -288,14 +291,21 @@ public final class AppModel: ObservableObject {
 
     public func refreshInsights() {
         now = nowProvider()
+        let language = insightLanguageFilter.language
         do {
             corrections = try historyStore.fetchCorrections(
                 search: searchText,
                 range: insightRange,
+                language: language,
                 now: now,
                 calendar: calendar
             )
-            stats = try historyStore.stats(range: insightRange, now: now, calendar: calendar)
+            stats = try historyStore.stats(
+                range: insightRange,
+                language: language,
+                now: now,
+                calendar: calendar
+            )
             insightsError = nil
         } catch {
             insightsError = (error as? HistoryStoreError)?.message ?? error.localizedDescription
@@ -305,7 +315,10 @@ public final class AppModel: ObservableObject {
     public func refreshCoaching() {
         now = nowProvider()
         do {
-            reports = try coachingService.reports(limit: 50)
+            reports = try coachingService.reports(
+                limit: 50,
+                language: coachingLanguageFilter.language
+            )
             if let selectedReportID, reports.contains(where: { $0.id == selectedReportID }) {
                 // Keep selection.
             } else {
@@ -322,6 +335,16 @@ public final class AppModel: ObservableObject {
         refreshInsights()
     }
 
+    public func setInsightLanguageFilter(_ filter: LanguageFilter) {
+        insightLanguageFilter = filter
+        refreshInsights()
+    }
+
+    public func setCoachingLanguageFilter(_ filter: LanguageFilter) {
+        coachingLanguageFilter = filter
+        refreshCoaching()
+    }
+
     public func setSearchText(_ text: String) {
         searchText = text
         refreshInsights()
@@ -333,7 +356,11 @@ public final class AppModel: ObservableObject {
 
     public func generateCoachingNow() {
         do {
-            let report = try coachingService.generateNow(now: nowProvider(), calendar: calendar)
+            let report = try coachingService.generateNow(
+                language: coachingLanguageFilter,
+                now: nowProvider(),
+                calendar: calendar
+            )
             refreshCoaching()
             selectedReportID = report.id
             coachingMessage = "Report generated from your last 7 days."
@@ -366,6 +393,11 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func updateLanguageMode(_ mode: ProofreadingLanguageMode) {
+        config.languageMode = mode
+        persistConfig()
+    }
+
     public func updateModelID(_ value: String) {
         config.modelID = value
         persistConfig()
@@ -381,6 +413,18 @@ public final class AppModel: ObservableObject {
         config.promptOverride = ""
         persistConfig()
         promptOverrideMessage = "Custom prompt cleared. Using the built-in prompt."
+    }
+
+    public func updateEnglishPromptOverride(_ value: String) {
+        config.englishPromptOverride = value
+        englishPromptOverrideMessage = nil
+        persistConfig()
+    }
+
+    public func resetEnglishPromptOverride() {
+        config.englishPromptOverride = ""
+        persistConfig()
+        englishPromptOverrideMessage = "Custom English prompt cleared. Using the built-in prompt."
     }
 
     public func updateExcludedBundleIDs(text: String) {

@@ -24,10 +24,12 @@ struct BenchmarkPlan {
 enum BenchmarkPlanner {
     static func plan(
         cases: [FixtureCase],
-        evaluate: (FixtureCase) -> GateDecision = { LanguageGate.evaluate($0.input) }
+        mode: ProofreadingLanguageMode = .polishOnly,
+        evaluate: ((FixtureCase) -> GateDecision)? = nil
     ) -> BenchmarkPlan {
+        let gateEvaluator = evaluate ?? { LanguageGate.evaluate($0.input, mode: mode) }
         let entries = cases.map { fixture in
-            let gate = evaluate(fixture)
+            let gate = gateEvaluator(fixture)
             return PlannedCase(
                 fixture: fixture,
                 gate: gate,
@@ -43,19 +45,20 @@ enum BenchmarkPlanner {
 }
 
 enum BenchmarkSummary {
-    static func lines(plan: BenchmarkPlan, live: Bool) -> [String] {
+    static func lines(plan: BenchmarkPlan, live: Bool, label: String = "Polish") -> [String] {
+        let prefix = label == "Polish" ? "" : "\(label) "
         var lines = [
-            "Polish benchmark cases: \(plan.entries.count)",
-            "planned model requests: \(plan.requestEntries.count)",
-            "excluded cases skipped before client: \(plan.skippedExcluded.count)",
-            "wrongly rejected: \(plan.wrongRejections.count)",
+            "\(label) benchmark cases: \(plan.entries.count)",
+            "\(prefix)planned model requests: \(plan.requestEntries.count)",
+            "\(prefix)excluded cases skipped before client: \(plan.skippedExcluded.count)",
+            "\(prefix)wrongly rejected: \(plan.wrongRejections.count)",
         ]
         for entry in plan.wrongRejections {
             lines.append("  WRONGLY REJECTED \(entry.fixture.id): \(describe(entry.gate))")
         }
         if !plan.excludedAllowedByGate.isEmpty {
             lines.append(
-                "gate allowed excluded cases (still skipped): \(plan.excludedAllowedByGate.count)"
+                "\(prefix)gate allowed excluded cases (still skipped): \(plan.excludedAllowedByGate.count)"
             )
             for entry in plan.excludedAllowedByGate {
                 lines.append(

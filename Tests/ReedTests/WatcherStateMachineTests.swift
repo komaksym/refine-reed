@@ -94,10 +94,10 @@ struct WatcherStateMachineTests {
         #expect(dismissEffects.contains(.cancelPending))
     }
 
-    @Test("Local gate keeps pure English, Ukrainian and code idle")
+    @Test("Local gate keeps Ukrainian, short English labels, code, and disabled languages idle")
     func gateSuppressesWithoutScheduling() {
         let suppressed = [
-            "This is pure English text.",
+            "Save changes",
             "Це українське речення для перевірки.",
             "let value = 42",
         ]
@@ -111,6 +111,25 @@ struct WatcherStateMachineTests {
                 }
             }
         }
+
+        var polishOnly = WatcherStateMachine(languageMode: .polishOnly)
+        #expect(polishOnly.handle(.fieldChanged(snapshot("This is pure English text."))) == [.cancelPending])
+        #expect(polishOnly.phase == .idle)
+
+        var englishOnly = WatcherStateMachine(languageMode: .englishOnly)
+        #expect(englishOnly.handle(.fieldChanged(snapshot("Wczoraj poszłem do sklepu."))) == [.cancelPending])
+        #expect(englishOnly.phase == .idle)
+
+        var auto = WatcherStateMachine(languageMode: .auto)
+        let effects = auto.handle(.fieldChanged(snapshot("This is pure English text.")))
+        #expect(auto.phase == .debouncing)
+        #expect(auto.active?.language == .english)
+        #expect(
+            effects.contains {
+                if case .scheduleDebounce(_, let snap) = $0 { return snap.language == .english }
+                return false
+            }
+        )
     }
 
     @Test("Stale replies are rejected after newer input")

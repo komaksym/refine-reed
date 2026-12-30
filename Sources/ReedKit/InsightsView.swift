@@ -66,25 +66,45 @@ public struct InsightsView: View {
 
     private var timeRangePanel: some View {
         ReedPanel(padding: .standard) {
-            HStack(alignment: .center, spacing: ReedTheme.Spacing.lg) {
-                VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
-                    Text("Time Range")
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.md) {
+                HStack(alignment: .center, spacing: ReedTheme.Spacing.lg) {
+                    VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
+                        Text("Time Range")
+                            .font(ReedTheme.Fonts.rowTitle)
+                            .foregroundStyle(ReedTheme.ink)
+                        Text(model.periodLabel)
+                            .font(ReedTheme.Fonts.captionDigit)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("insights.periodLabel")
+                    }
+                    Spacer(minLength: ReedTheme.Spacing.sm)
+                    ReedSegmentedControl(
+                        selection: Binding(
+                            get: { model.insightRange },
+                            set: { model.setInsightRange($0) }
+                        )
+                    )
+                }
+                ReedDivider(inset: .full)
+                HStack(alignment: .center, spacing: ReedTheme.Spacing.lg) {
+                    Text("Language")
                         .font(ReedTheme.Fonts.rowTitle)
                         .foregroundStyle(ReedTheme.ink)
-                    Text(model.periodLabel)
-                        .font(ReedTheme.Fonts.captionDigit)
-                        .foregroundStyle(ReedTheme.secondaryInk)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("insights.periodLabel")
-                }
-                Spacer(minLength: ReedTheme.Spacing.sm)
-                ReedSegmentedControl(
-                    selection: Binding(
-                        get: { model.insightRange },
-                        set: { model.setInsightRange($0) }
+                    Spacer(minLength: ReedTheme.Spacing.sm)
+                    ReedOptionSegmentedControl(
+                        options: LanguageFilter.allCases,
+                        selection: Binding(
+                            get: { model.insightLanguageFilter },
+                            set: { model.setInsightLanguageFilter($0) }
+                        ),
+                        title: { $0.title },
+                        identifier: { "insights.language.\($0.rawValue)" },
+                        accessibilityLabel: "Language filter",
+                        segmentWidth: 80
                     )
-                )
+                }
             }
         }
     }
@@ -133,7 +153,7 @@ public struct InsightsView: View {
         ReedEmptyState(
             icon: "chart.bar.xaxis",
             title: "No activity in this range",
-            message: "Write in Polish in any app; checks and accepted fixes land here.",
+            message: "Write in Polish or English in any app; checks and accepted fixes land here.",
             titleIdentifier: "insights.emptyChartTitle"
         )
         .frame(maxWidth: .infinity, minHeight: 208)
@@ -160,7 +180,7 @@ public struct InsightsView: View {
             "Corrections by category",
             accessory: {
                 if let top = model.stats.categoryCounts.uniqueLeader {
-                    Text("Most frequent: \(top.category.title)")
+                    Text("Most frequent: \(top.category.displayTitle(for: model.insightLanguageFilter))")
                         .lineLimit(1)
                 }
             },
@@ -171,7 +191,8 @@ public struct InsightsView: View {
                             CategoryStatRow(
                                 category: category,
                                 count: model.stats.count(for: category),
-                                total: model.stats.totalAccepted
+                                total: model.stats.totalAccepted,
+                                languageFilter: model.insightLanguageFilter
                             )
                             .padding(.horizontal, ReedTheme.Spacing.lg)
                             if index < model.stats.displayCategories.count - 1 {
@@ -256,15 +277,19 @@ public struct InsightsView: View {
                                     if index > 0 {
                                         ReedDivider()
                                     }
-                                    HistoryRow(correction: correction, calendar: model.calendarForDisplay)
-                                        .padding(.horizontal, ReedTheme.Spacing.lg)
-                                        .padding(.vertical, ReedTheme.Spacing.md)
-                                        .frame(minHeight: ReedTheme.Size.rowMinHeight, alignment: .leading)
+                                    HistoryRow(
+                                        correction: correction,
+                                        calendar: model.calendarForDisplay,
+                                        showsLanguage: model.insightLanguageFilter == .all
+                                    )
+                                    .padding(.horizontal, ReedTheme.Spacing.lg)
+                                    .padding(.vertical, ReedTheme.Spacing.md)
+                                    .frame(minHeight: ReedTheme.Size.rowMinHeight, alignment: .leading)
                                 }
                                 ReedDivider()
                                 ReedLockFooter(
                                     text:
-                                        "Stored locally in SQLite. Search matches Polish letters without diacritics."
+                                        "Stored locally in SQLite. Search matches letters without diacritics."
                                 )
                             }
                         }
@@ -282,10 +307,10 @@ public struct InsightsView: View {
         let searchEmpty = trimmedSearch.isEmpty
         return ReedEmptyState(
             icon: searchEmpty ? "text.badge.plus" : "magnifyingglass",
-            title: searchEmpty ? "No accepted corrections yet" : "Nothing matches „\(model.searchText)”",
+            title: searchEmpty ? "No accepted corrections yet" : "Nothing matches \"\(model.searchText)\"",
             message:
                 searchEmpty
-                ? "Write in Polish in any app. Accepted suggestions collect here, searchable by phrase."
+                ? "Write in Polish or English in any app. Accepted suggestions collect here, searchable by phrase."
                 : "Try a shorter phrase or a different time range.",
             titleIdentifier: "insights.emptyHistoryTitle"
         )
@@ -298,7 +323,7 @@ public struct InsightsView: View {
         if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "\(count) \(noun)"
         }
-        return "\(count) \(noun) for „\(model.searchText)”"
+        return "\(count) \(noun) for \"\(model.searchText)\""
     }
 }
 
@@ -327,6 +352,11 @@ struct CategoryStatRow: View {
     let category: MistakeCategory
     let count: Int
     let total: Int
+    var languageFilter: LanguageFilter = .all
+
+    private var displayTitle: String {
+        category.displayTitle(for: languageFilter)
+    }
 
     var body: some View {
         HStack(spacing: ReedTheme.Spacing.sm) {
@@ -334,7 +364,7 @@ struct CategoryStatRow: View {
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(count > 0 ? ReedTheme.accent : ReedTheme.tertiaryInk)
                 .frame(width: ReedTheme.Size.iconColumn, height: ReedTheme.Spacing.lg, alignment: .center)
-            Text(category.title)
+            Text(displayTitle)
                 .font(ReedTheme.Fonts.rowTitle)
                 .foregroundStyle(count > 0 ? ReedTheme.ink : ReedTheme.secondaryInk)
             Spacer(minLength: ReedTheme.Spacing.sm)
@@ -363,7 +393,7 @@ struct CategoryStatRow: View {
         }
         .frame(height: ReedTheme.Size.rowMinHeight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(category.title): \(count)")
+        .accessibilityLabel("\(displayTitle): \(count)")
     }
 }
 
@@ -383,7 +413,7 @@ struct RecurringEditRow: View {
                             .font(ReedTheme.Fonts.badgeDigit)
                     }
                 }
-                CategoryBadge(category: item.category)
+                CategoryBadge(category: item.category, language: item.language)
             }
         }
     }
@@ -392,6 +422,7 @@ struct RecurringEditRow: View {
 struct HistoryRow: View {
     let correction: AcceptedCorrection
     let calendar: Calendar
+    var showsLanguage: Bool = false
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -403,7 +434,13 @@ struct HistoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
             HStack(spacing: ReedTheme.Spacing.sm) {
-                CategoryBadge(category: correction.category)
+                CategoryBadge(category: correction.category, language: correction.language)
+                if showsLanguage {
+                    ReedBadge {
+                        Text(correction.language.title)
+                            .font(ReedTheme.Fonts.captionMedium)
+                    }
+                }
                 Spacer()
                 Text(formattedDate)
                     .font(ReedTheme.Fonts.captionDigit)

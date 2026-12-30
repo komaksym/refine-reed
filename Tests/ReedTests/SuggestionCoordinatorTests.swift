@@ -16,7 +16,12 @@ private final class ControllableClient: SuggestionCompleting, @unchecked Sendabl
         return _requests
     }
 
-    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload? {
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload? {
         try await withCheckedThrowingContinuation { continuation in
             lock.lock()
             _requests.append(text)
@@ -342,20 +347,70 @@ struct SuggestionCoordinatorTests {
         #expect(try history.fetchCorrections().isEmpty)
     }
 
-    @Test("English, Ukrainian and code never reach the client")
+    @Test("Ukrainian, short English labels and code never reach the client; English respects language mode")
     func gatePreventsRequests() async throws {
-        let surface = FakeTextSurface(snapshot: makeSnapshot("This is English text."))
+        let surface = FakeTextSurface(snapshot: makeSnapshot("Save changes"))
         let history = try HistoryStore(path: ":memory:")
         let client = ControllableClient()
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
 
-        for text in ["This is English text.", "Це українське речення.", "let value = 42"] {
+        for text in ["Save changes", "Це українське речення.", "let value = 42"] {
             surface.snapshot = makeSnapshot(text)
             coordinator.fieldChanged(surface.currentSnapshot()!)
             #expect(coordinator.phase == .idle)
         }
         try await Task.sleep(nanoseconds: 30_000_000)
         #expect(client.requests.isEmpty)
+
+        let polishOnly = makeCoordinator(
+            client: client,
+            surface: surface,
+            history: history,
+            config: AppConfig(languageMode: .polishOnly)
+        )
+        surface.snapshot = makeSnapshot("This is English text.")
+        polishOnly.fieldChanged(surface.currentSnapshot()!)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(polishOnly.phase == .idle)
+        #expect(client.requests.isEmpty)
+
+        let englishOnly = makeCoordinator(
+            client: client,
+            surface: surface,
+            history: history,
+            config: AppConfig(languageMode: .englishOnly)
+        )
+        surface.snapshot = makeSnapshot("Lubie kawe.")
+        englishOnly.fieldChanged(surface.currentSnapshot()!)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(englishOnly.phase == .idle)
+        #expect(client.requests.isEmpty)
+    }
+
+    @Test("English sentence flows through coordinator with English language routing and history")
+    func englishFullFlow() async throws {
+        let original = "She depend from her team."
+        let surface = FakeTextSurface(snapshot: makeSnapshot(original))
+        let history = try HistoryStore(path: ":memory:")
+        let client = StubSuggestionClient { _, _, text, language in
+            #expect(text == original)
+            #expect(language == .english)
+            return SuggestionPayload(
+                suggestion: "She depends on her team.",
+                explanation: "Fixed verb agreement and preposition.",
+                category: .inflection
+            )
+        }
+        let coordinator = makeCoordinator(client: client, surface: surface, history: history)
+        coordinator.fieldChanged(surface.currentSnapshot()!)
+        #expect(await waitUntil { coordinator.phase.suggestion != nil })
+        #expect(coordinator.currentSuggestion?.language == .english)
+        coordinator.acceptSuggestion()
+        #expect(surface.snapshot?.text == "She depends on her team.")
+        let records = try history.fetchCorrections(language: .english)
+        #expect(records.count == 1)
+        #expect(records[0].language == .english)
+        #expect(try history.fetchCorrections(language: .polish).isEmpty)
     }
 
     @Test("Dismiss clears suggestion without applying")

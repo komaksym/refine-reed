@@ -240,7 +240,7 @@ public struct SuggestionErrorCardView: View {
                 Image(systemName: isMissingKey ? "key.horizontal" : "exclamationmark.triangle.fill")
                     .font(ReedTheme.Fonts.bodyMedium)
                     .foregroundStyle(ReedTheme.removed)
-                Text("Could not check Polish")
+                Text("Could not check text")
                     .font(ReedTheme.Fonts.rowTitleMedium)
                     .foregroundStyle(ReedTheme.ink)
             }

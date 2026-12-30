@@ -9,21 +9,34 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
     case loanword
 
     public var title: String {
+        title(for: .polish)
+    }
+
+    public func title(for language: ProofreadingLanguage) -> String {
         switch self {
         case .punctuation: return "Punctuation"
         case .spelling: return "Spelling"
-        case .inflection: return "Inflection"
+        case .inflection: return language == .english ? "Grammar" : "Inflection"
         case .syntax: return "Syntax"
         case .style: return "Style"
         case .loanword: return "Loanword"
         }
     }
 
+    public func displayTitle(for filter: LanguageFilter) -> String {
+        if let language = filter.language { return title(for: language) }
+        return self == .inflection ? "Grammar / Inflection" : title(for: .polish)
+    }
+
     public var shortTitle: String {
+        shortTitle(for: .polish)
+    }
+
+    public func shortTitle(for language: ProofreadingLanguage) -> String {
         switch self {
         case .punctuation: return "Punctuation"
         case .spelling: return "Spelling"
-        case .inflection: return "Inflection"
+        case .inflection: return language == .english ? "Grammar" : "Inflection"
         case .syntax: return "Syntax"
         case .style: return "Style"
         case .loanword: return "English / Ukrainian"
@@ -42,19 +55,59 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
     }
 
     public var tip: String {
+        tip(for: .polish)
+    }
+
+    public func tip(for language: ProofreadingLanguage) -> String {
+        switch language {
+        case .polish:
+            switch self {
+            case .punctuation:
+                return "Check commas before \"że\", \"który\" and inside subordinate clauses."
+            case .spelling:
+                return "Watch Polish diacritics and pairs like ó/u, rz/ż, and ch/h."
+            case .inflection:
+                return "Match case, gender, and number endings; reread noun–adjective pairs."
+            case .syntax:
+                return "Keep word order natural and avoid calques from English word order."
+            case .style:
+                return "Prefer short, neutral sentences and cut filler words."
+            case .loanword:
+                return "Legacy category from earlier Polish-only versions."
+            }
+        case .english:
+            switch self {
+            case .punctuation:
+                return "Check commas in compound sentences, introductory clauses, and lists."
+            case .spelling:
+                return "Keep spelling consistent within your US or UK variety."
+            case .inflection:
+                return "Check articles (a, an, the), verb tense, agreement, and prepositions."
+            case .syntax:
+                return "Keep English word order clear and watch for literal calques from Polish."
+            case .style:
+                return "Prefer direct, concise sentences without unnecessary rewrites."
+            case .loanword:
+                return "Legacy category from earlier Polish-only versions."
+            }
+        }
+    }
+
+    public func displayTip(for filter: LanguageFilter) -> String {
+        if let language = filter.language { return tip(for: language) }
         switch self {
         case .punctuation:
-            return "Check commas before „że”, „który” and inside subordinate clauses."
+            return "Check commas around subordinate and introductory clauses before sending."
         case .spelling:
-            return "Watch Polish diacritics and pairs like ó/u, rz/ż, and ch/h."
+            return "Watch Polish diacritics and keep English US or UK spelling consistent."
         case .inflection:
-            return "Match case, gender, and number endings; reread noun–adjective pairs."
+            return "Match Polish endings and check English articles, verb forms, and prepositions."
         case .syntax:
-            return "Keep word order natural and avoid calques from English word order."
+            return "Keep word order natural and avoid literal calques between Polish and English."
         case .style:
-            return "Prefer short, neutral sentences and cut filler words."
+            return "Prefer short, clear sentences without unnecessary rewrites."
         case .loanword:
-            return "Replace English or Ukrainian insertions with Polish when meaning stays clear."
+            return "Legacy category from earlier Polish-only versions."
         }
     }
 
@@ -80,12 +133,13 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
         }
     }
 
-    /// Uses the model category when valid, otherwise derives a stable local fallback.
+    /// Uses the model category when valid, otherwise derives a stable local fallback without loanword detection.
     public static func classify(
         original: String,
         suggestion: String,
         modelCategory: MistakeCategory?,
-        edits: [SelectiveEdit]
+        edits: [SelectiveEdit],
+        language: ProofreadingLanguage = .polish
     ) -> MistakeCategory {
         if let modelCategory { return modelCategory }
         guard !edits.isEmpty else { return .style }
@@ -93,11 +147,8 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
         let removed = edits.map(\.originalText).joined(separator: " ")
         let inserted = edits.map(\.replacement).joined(separator: " ")
 
-        let removedTokens = LanguageGateTokenView.tokens(in: removed)
-        let insertedTokens = LanguageGateTokenView.tokens(in: inserted)
-
-        if removedTokens.contains(where: LanguageGate.isLoanwordLike) { return .loanword }
-        if insertedTokens.contains(where: LanguageGate.isLoanwordLike) { return .loanword }
+        let removedTokens = LanguageGateTokenView.tokens(in: removed, language: language)
+        let insertedTokens = LanguageGateTokenView.tokens(in: inserted, language: language)
 
         let removedLetters = removed.filter { $0.isLetter || $0.isNumber }
         let insertedLetters = inserted.filter { $0.isLetter || $0.isNumber }
@@ -116,31 +167,34 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
             return .punctuation
         }
 
-        let removedWords = removedTokens
-        let insertedWords = insertedTokens
-        if !removedWords.isEmpty && !insertedWords.isEmpty {
-            let removedMultiset = removedWords.sorted()
-            let insertedMultiset = insertedWords.sorted()
+        if !removedTokens.isEmpty && !insertedTokens.isEmpty {
+            let removedMultiset = removedTokens.sorted()
+            let insertedMultiset = insertedTokens.sorted()
             if removedMultiset == insertedMultiset && removed != inserted {
                 return .syntax
             }
         }
 
-        let stripDiacritics: (String) -> String = { value in
-            value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pl_PL"))
-        }
-        let diacriticsOnly = edits.allSatisfy { edit in
-            let before = edit.originalText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let after = edit.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !before.isEmpty, !after.isEmpty else { return false }
-            if before.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-                || after.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-            {
-                return false
+        if language == .polish {
+            let stripDiacritics: (String) -> String = { value in
+                value.folding(
+                    options: [.diacriticInsensitive, .caseInsensitive],
+                    locale: Locale(identifier: "pl_PL")
+                )
             }
-            return stripDiacritics(before) == stripDiacritics(after) && before != after
+            let diacriticsOnly = edits.allSatisfy { edit in
+                let before = edit.originalText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let after = edit.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !before.isEmpty, !after.isEmpty else { return false }
+                if before.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+                    || after.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+                {
+                    return false
+                }
+                return stripDiacritics(before) == stripDiacritics(after) && before != after
+            }
+            if diacriticsOnly { return .spelling }
         }
-        if diacriticsOnly { return .spelling }
 
         let stemChanges = edits.allSatisfy { edit in
             let before = edit.originalText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -157,8 +211,9 @@ public enum MistakeCategory: String, Codable, CaseIterable, Equatable, Hashable,
 }
 
 enum LanguageGateTokenView {
-    static func tokens(in text: String) -> [String] {
-        let lowered = text.lowercased(with: Locale(identifier: "pl_PL"))
+    static func tokens(in text: String, language: ProofreadingLanguage = .polish) -> [String] {
+        let locale = Locale(identifier: language == .english ? "en_US" : "pl_PL")
+        let lowered = text.lowercased(with: locale)
         var tokens: [String] = []
         var current = ""
         for character in lowered {

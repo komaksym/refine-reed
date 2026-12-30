@@ -65,6 +65,36 @@ struct OpenRouterHTTPTests {
         #expect(request.jsonBody["model"] as? String == "google/gemma-4-26b-a4b-it")
     }
 
+    @Test("English request sends English override and English user prompt")
+    func englishRequest() async throws {
+        let json = #"{"suggestion":"She depends on me.","explanation":"Fixed preposition.","category":"inflection"}"#
+        let server = MockOpenRouterServer { _ in .chatCompletion(content: json) }
+        try await server.start()
+        defer { server.stop() }
+
+        let client = makeClient(server: server)
+        let config = AppConfig(
+            modelID: "custom/en-model",
+            promptOverride: "Polish override.",
+            englishPromptOverride: "Preserve UK spelling."
+        )
+        let payload = try await client.suggest(
+            config: config,
+            apiKey: "test-key-not-real",
+            text: "She depend from me.",
+            language: .english
+        )
+        #expect(payload?.suggestion == "She depends on me.")
+        let request = try #require(server.requests.first)
+        let messages = try #require(request.jsonBody["messages"] as? [[String: Any]])
+        let system = try #require(messages[0]["content"] as? String)
+        let user = try #require(messages[1]["content"] as? String)
+        #expect(system.hasPrefix("Preserve UK spelling."))
+        #expect(system.contains("strictly in English"))
+        #expect(user.contains("Proofread the following text"))
+        #expect(user.contains("She depend from me."))
+    }
+
     @Test("Unchanged suggestion and fenced JSON responses")
     func unchangedAndFenced() async throws {
         let unchanged = #"{"suggestion":"Lubie kawe.","explanation":"Bez zmian.","category":"spelling"}"#

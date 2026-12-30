@@ -46,19 +46,43 @@ struct MistakeCategoryTests {
         )
     }
 
-    @Test("Heuristic detects English and Ukrainian loanwords")
-    func loanwordHeuristic() {
+    @Test("Fallback never classifies new edits as loanword")
+    func fallbackNeverClassifiesLoanword() {
         let english = TextDiff.edits(original: "Zrób review tego", suggestion: "Zrób przegląd tego")
         #expect(
             MistakeCategory.classify(
-                original: "Zrób review tego", suggestion: "Zrób przegląd tego", modelCategory: nil, edits: english)
-                == .loanword)
+                original: "Zrób review tego",
+                suggestion: "Zrób przegląd tego",
+                modelCategory: nil,
+                edits: english,
+                language: .polish
+            ) != .loanword
+        )
 
         let ukrainian = TextDiff.edits(original: "Dzień dobry дякую", suggestion: "Dzień dobry, dziękuję")
         #expect(
             MistakeCategory.classify(
-                original: "Dzień dobry дякую", suggestion: "Dzień dobry, dziękuję", modelCategory: nil, edits: ukrainian
-            ) == .loanword)
+                original: "Dzień dobry дякую",
+                suggestion: "Dzień dobry, dziękuję",
+                modelCategory: nil,
+                edits: ukrainian,
+                language: .polish
+            ) != .loanword
+        )
+
+        let englishText = TextDiff.edits(
+            original: "I depend from him",
+            suggestion: "I depend on him"
+        )
+        #expect(
+            MistakeCategory.classify(
+                original: "I depend from him",
+                suggestion: "I depend on him",
+                modelCategory: nil,
+                edits: englishText,
+                language: .english
+            ) != .loanword
+        )
     }
 
     @Test("Heuristic detects diacritic spelling fixes")
@@ -96,25 +120,33 @@ struct MistakeCategoryTests {
         #expect(category == .syntax)
     }
 
-    @Test("English category titles, short titles and tips are localized")
-    func englishCopy() {
-        #expect(MistakeCategory.punctuation.title == "Punctuation")
-        #expect(MistakeCategory.spelling.title == "Spelling")
-        #expect(MistakeCategory.inflection.title == "Inflection")
-        #expect(MistakeCategory.syntax.title == "Syntax")
-        #expect(MistakeCategory.style.title == "Style")
+    @Test("Category titles, short titles and tips adapt to Polish and English")
+    func languageAwareCopy() {
+        #expect(MistakeCategory.punctuation.title(for: .polish) == "Punctuation")
+        #expect(MistakeCategory.spelling.title(for: .polish) == "Spelling")
+        #expect(MistakeCategory.inflection.title(for: .polish) == "Inflection")
+        #expect(MistakeCategory.inflection.shortTitle(for: .polish) == "Inflection")
+        #expect(MistakeCategory.inflection.title(for: .english) == "Grammar")
+        #expect(MistakeCategory.inflection.shortTitle(for: .english) == "Grammar")
+        #expect(MistakeCategory.inflection.displayTitle(for: .all) == "Grammar / Inflection")
+        #expect(MistakeCategory.syntax.title(for: .english) == "Syntax")
+        #expect(MistakeCategory.style.title(for: .english) == "Style")
         #expect(MistakeCategory.loanword.title == "Loanword")
         #expect(MistakeCategory.loanword.shortTitle == "English / Ukrainian")
-        #expect(MistakeCategory.punctuation.tip.contains("Check commas before „że”, „który”"))
-        #expect(MistakeCategory.spelling.tip.contains("Watch Polish diacritics and pairs like ó/u, rz/ż, and ch/h."))
-        #expect(MistakeCategory.inflection.tip.contains("Match case, gender, and number endings"))
-        #expect(MistakeCategory.syntax.tip.contains("Keep word order natural and avoid calques"))
-        #expect(MistakeCategory.style.tip.contains("Prefer short, neutral sentences"))
-        #expect(MistakeCategory.loanword.tip.contains("Replace English or Ukrainian insertions"))
+        #expect(MistakeCategory.punctuation.tip(for: .polish).contains("Check commas before \"że\", \"który\""))
+        #expect(MistakeCategory.spelling.tip(for: .polish).contains("Polish diacritics"))
+        #expect(MistakeCategory.inflection.tip(for: .polish).contains("Match case, gender, and number endings"))
+        #expect(MistakeCategory.inflection.tip(for: .english).contains("articles"))
+        #expect(MistakeCategory.syntax.tip(for: .english).contains("calques from Polish"))
+        #expect(MistakeCategory.spelling.tip(for: .english).contains("US or UK"))
+        #expect(MistakeCategory.loanword.tip(for: .polish).contains("Legacy category"))
         for category in MistakeCategory.allCases {
-            #expect(!category.title.isEmpty)
-            #expect(!category.shortTitle.isEmpty)
-            #expect(!category.tip.isEmpty)
+            #expect(!category.title(for: .polish).isEmpty)
+            #expect(!category.title(for: .english).isEmpty)
+            #expect(!category.shortTitle(for: .polish).isEmpty)
+            #expect(!category.shortTitle(for: .english).isEmpty)
+            #expect(!category.tip(for: .polish).isEmpty)
+            #expect(!category.tip(for: .english).isEmpty)
         }
     }
 

@@ -48,13 +48,14 @@ struct NSTextViewE2ETests {
         server: MockOpenRouterServer,
         surface: NSTextViewSurface,
         history: HistoryStore,
+        languageMode: ProofreadingLanguageMode = .auto,
         debounce: UInt64 = 10_000_000
     ) -> SuggestionCoordinator {
         let client = OpenRouterClient(
             transport: makeTestTransport(timeout: 4),
             endpoint: server.baseURL.appendingPathComponent("api/v1/chat/completions")
         )
-        let config = AppConfig(modelID: "google/gemma-4-26b-a4b-it")
+        let config = AppConfig(modelID: "google/gemma-4-26b-a4b-it", languageMode: languageMode)
         return SuggestionCoordinator(
             client: client,
             configProvider: { config },
@@ -151,7 +152,8 @@ struct NSTextViewE2ETests {
         let messages = try #require(request.jsonBody["messages"] as? [[String: Any]])
         let system = try #require(messages.first?["content"] as? String)
         #expect(system.contains("neutral Polish"))
-        #expect(system.contains("English or Ukrainian"))
+        #expect(system.contains("Do NOT translate foreign words into Polish"))
+        #expect(system.contains("strictly in English"))
 
         // SQLite Correction History stores only what was actually applied.
         let records = try history.fetchCorrections(search: "poszlem")
@@ -325,25 +327,54 @@ struct NSTextViewE2ETests {
         #expect(coordinator.phase == .idle)
     }
 
-    @Test("Pure English typed into NSTextView performs no HTTP call and stays idle")
+    @Test("Pure English typed into NSTextView uses English prompt in auto mode and stays idle in polishOnly")
     func gateE2E() async throws {
         let server = MockOpenRouterServer { _ in
-            .chatCompletion(content: suggestionJSON("ignored", "ignored", "style"))
+            .chatCompletion(
+                content: suggestionJSON(
+                    "She depends on her team.",
+                    "Fixed agreement and preposition.",
+                    "inflection"
+                )
+            )
         }
         try await server.start()
         defer { server.stop() }
 
-        let (window, textView) = makeTextView("This is plain English text.")
+        let (window, textView) = makeTextView("She depend from her team.")
         defer { window.close() }
         let surface = NSTextViewSurface(textView: textView)
         let history = try HistoryStore(path: ":memory:")
-        let coordinator = makeCoordinator(server: server, surface: surface, history: history, debounce: 5_000_000)
 
-        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
-        #expect(coordinator.phase == .idle)
+        let polishOnlyCoordinator = makeCoordinator(
+            server: server,
+            surface: surface,
+            history: history,
+            languageMode: .polishOnly,
+            debounce: 5_000_000
+        )
+        polishOnlyCoordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(polishOnlyCoordinator.phase == .idle)
         try await Task.sleep(nanoseconds: 60_000_000)
-        #expect(coordinator.phase == .idle)
         #expect(server.requests.isEmpty)
-        #expect(textView.string == "This is plain English text.")
+
+        let autoCoordinator = makeCoordinator(
+            server: server,
+            surface: surface,
+            history: history,
+            languageMode: .auto,
+            debounce: 5_000_000
+        )
+        autoCoordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        #expect(await waitUntil(timeout: 3) { autoCoordinator.phase.suggestion != nil })
+        #expect(autoCoordinator.currentSuggestion?.language == .english)
+        #expect(server.requests.count == 1)
+        let messages = try #require(server.requests.first?.jsonBody["messages"] as? [[String: Any]])
+        let system = try #require(messages.first?["content"] as? String)
+        #expect(system.contains("English proofreading editor"))
+        #expect(system.contains("strictly in English"))
+        autoCoordinator.acceptSuggestion()
+        #expect(textView.string == "She depends on her team.")
+        #expect(try history.fetchCorrections(language: .english).count == 1)
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 
 @testable import ReedCore
@@ -498,5 +499,139 @@ struct HistoryStoreTests {
         let reopened = try HistoryStore(url: url)
         #expect(try reopened.fetchCorrections().isEmpty)
         #expect(try reopened.fetchReports().isEmpty)
+    }
+
+    @Test("SQLite v2 database migrates to v3 preserving legacy rows as Polish and filtering by language")
+    func v2ToV3MigrationAndLanguageFiltering() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reed-history-v2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.sqlite")
+
+        var database: OpaquePointer?
+        let openCode = sqlite3_open(url.path, &database)
+        #expect(openCode == SQLITE_OK)
+        guard let db = database else {
+            Issue.record("Failed to open raw v2 SQLite database")
+            return
+        }
+        let legacySchema = """
+            CREATE TABLE corrections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at REAL NOT NULL,
+                original TEXT NOT NULL,
+                suggestion TEXT NOT NULL,
+                explanation TEXT NOT NULL,
+                category TEXT NOT NULL,
+                edits_json TEXT NOT NULL,
+                app_bundle_id TEXT,
+                search_text TEXT NOT NULL
+            );
+            CREATE TABLE coaching_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                generated_at REAL NOT NULL,
+                period_start REAL NOT NULL,
+                period_end REAL NOT NULL,
+                trigger TEXT NOT NULL,
+                content_json TEXT NOT NULL
+            );
+            CREATE TABLE activity_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at REAL NOT NULL,
+                metric TEXT NOT NULL,
+                count INTEGER NOT NULL
+            );
+            PRAGMA user_version = 2;
+            """
+        let schemaCode = sqlite3_exec(db, legacySchema, nil, nil, nil)
+        #expect(schemaCode == SQLITE_OK)
+        let now = makeDate(2026, 12, 23, 12)
+        let timestamp = now.timeIntervalSince1970
+        let insertCorrection = """
+            INSERT INTO corrections
+            (created_at, original, suggestion, explanation, category, edits_json, app_bundle_id, search_text)
+            VALUES (\(timestamp), 'Lubie kawe', 'Lubię kawę', 'Diacritics.', 'spelling', '[]', 'com.apple.TextEdit', 'lubie kawe');
+            """
+        let insertActivity = """
+            INSERT INTO activity_events (created_at, metric, count)
+            VALUES (\(timestamp), 'sentencesChecked', 3);
+            """
+        let reportJSON = """
+            {"generatedAt":0,"periodStart":0,"periodEnd":0,"trigger":"onDemand","totalAccepted":1,"categoryCounts":[{"category":"spelling","count":1}],"recurringEdits":[],"summary":"Legacy report.","tips":[]}
+            """
+        let insertReport = """
+            INSERT INTO coaching_reports (generated_at, period_start, period_end, trigger, content_json)
+            VALUES (\(timestamp), 0, \(timestamp), 'onDemand', '\(reportJSON)');
+            """
+        let correctionCode = sqlite3_exec(db, insertCorrection, nil, nil, nil)
+        let activityCode = sqlite3_exec(db, insertActivity, nil, nil, nil)
+        let reportCode = sqlite3_exec(db, insertReport, nil, nil, nil)
+        #expect(correctionCode == SQLITE_OK)
+        #expect(activityCode == SQLITE_OK)
+        #expect(reportCode == SQLITE_OK)
+        sqlite3_close(db)
+
+        let store = try HistoryStore(url: url)
+        let migratedCorrections = try store.fetchCorrections()
+        #expect(migratedCorrections.count == 1)
+        #expect(migratedCorrections[0].language == .polish)
+
+        let migratedActivity = try store.fetchActivityEvents()
+        #expect(migratedActivity.count == 1)
+        #expect(migratedActivity[0].language == .polish)
+
+        let migratedReports = try store.fetchReports()
+        #expect(migratedReports.count == 1)
+        #expect(migratedReports[0].language == .polish)
+
+        try store.recordAccepted(
+            original: "She depend from me.",
+            suggestion: "She depends on me.",
+            explanation: "Fixed agreement and preposition.",
+            category: .inflection,
+            edits: TextDiff.edits(original: "She depend from me.", suggestion: "She depends on me."),
+            appBundleID: "com.apple.TextEdit",
+            language: .english,
+            at: now
+        )
+        try store.recordActivity(.sentencesChecked, count: 2, language: .english, at: now)
+
+        #expect(try store.fetchCorrections(language: nil).count == 2)
+        #expect(try store.fetchCorrections(language: .polish).count == 1)
+        #expect(try store.fetchCorrections(language: .english).count == 1)
+        let allStats = try store.stats(
+            range: .allTime,
+            language: nil,
+            now: now,
+            calendar: fixedCalendar()
+        )
+        let polishStats = try store.stats(
+            range: .allTime,
+            language: .polish,
+            now: now,
+            calendar: fixedCalendar()
+        )
+        let englishStats = try store.stats(
+            range: .allTime,
+            language: .english,
+            now: now,
+            calendar: fixedCalendar()
+        )
+        #expect(allStats.sentencesChecked == 5)
+        #expect(polishStats.sentencesChecked == 3)
+        #expect(englishStats.sentencesChecked == 2)
+
+        var versionDB: OpaquePointer?
+        let versionOpenCode = sqlite3_open(url.path, &versionDB)
+        #expect(versionOpenCode == SQLITE_OK)
+        defer { if let versionDB { sqlite3_close(versionDB) } }
+        var stmt: OpaquePointer?
+        let prepareCode = sqlite3_prepare_v2(versionDB, "PRAGMA user_version;", -1, &stmt, nil)
+        #expect(prepareCode == SQLITE_OK)
+        defer { if let stmt { sqlite3_finalize(stmt) } }
+        let stepCode = sqlite3_step(stmt)
+        #expect(stepCode == SQLITE_ROW)
+        #expect(sqlite3_column_int(stmt, 0) == 3)
     }
 }

@@ -19,6 +19,7 @@ public struct SettingsView: View {
     @StateObject private var localState = SettingsLocalState()
     @FocusState private var focusedField: SettingsField?
     @State private var promptEditorFocused = false
+    @State private var englishPromptEditorFocused = false
     @State private var exclusionEditorFocused = false
 
     public init(model: AppModel) {
@@ -33,6 +34,9 @@ public struct SettingsView: View {
                 }
                 ReedSection("Accessibility") {
                     permissionPanel
+                }
+                ReedSection("Language mode") {
+                    languageModePanel
                 }
                 ReedSection("Model") {
                     modelPanel
@@ -242,6 +246,34 @@ public struct SettingsView: View {
         }
     }
 
+    private var languageModePanel: some View {
+        ReedPanel(padding: .standard) {
+            HStack(alignment: .center, spacing: ReedTheme.Spacing.lg) {
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.xs) {
+                    Text("Proofreading language")
+                        .font(ReedTheme.Fonts.rowTitle)
+                        .foregroundStyle(ReedTheme.ink)
+                    Text("Auto checks Polish and English locally.")
+                        .font(ReedTheme.Fonts.caption)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: ReedTheme.Spacing.sm)
+                ReedOptionSegmentedControl(
+                    options: ProofreadingLanguageMode.allCases,
+                    selection: Binding(
+                        get: { model.config.languageMode },
+                        set: { model.updateLanguageMode($0) }
+                    ),
+                    title: { $0.title },
+                    identifier: { "settings.languageMode.\($0.rawValue)" },
+                    accessibilityLabel: "Proofreading language mode",
+                    segmentWidth: 100
+                )
+            }
+        }
+    }
+
     private var modelPanel: some View {
         ReedPanel(padding: .standard) {
             VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
@@ -288,57 +320,113 @@ public struct SettingsView: View {
 
     private var promptPanel: some View {
         ReedPanel(padding: .standard) {
-            VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
-                VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
-                    autoSaveHeader("Override text")
-                    ZStack(alignment: .topLeading) {
-                        ReedPlainTextEditor(
-                            text: Binding(
-                                get: { model.config.promptOverride },
-                                set: { model.updatePromptOverride($0) }
-                            ),
-                            font: ReedTheme.NSFonts.control,
-                            accessibilityLabel: "Prompt override",
-                            accessibilityIdentifier: "settings.promptOverrideEditor",
-                            isFocused: $promptEditorFocused
-                        )
-                        .frame(minHeight: 96, idealHeight: 120, maxHeight: 160, alignment: .topLeading)
-                        .reedInputWell(isFocused: promptEditorFocused)
-                        if model.config.promptOverride.isEmpty {
-                            Text("Leave empty to use the built-in proofreading prompt.")
-                                .font(ReedTheme.Fonts.controlRegular)
-                                .foregroundStyle(ReedTheme.secondaryInk)
-                                .padding(ReedTheme.Spacing.md)
-                                .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: ReedTheme.Spacing.lg) {
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
+                    VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
+                        autoSaveHeader("Polish prompt override")
+                        ZStack(alignment: .topLeading) {
+                            ReedPlainTextEditor(
+                                text: Binding(
+                                    get: { model.config.promptOverride },
+                                    set: { model.updatePromptOverride($0) }
+                                ),
+                                font: ReedTheme.NSFonts.control,
+                                accessibilityLabel: "Prompt override",
+                                accessibilityIdentifier: "settings.promptOverrideEditor",
+                                isFocused: $promptEditorFocused
+                            )
+                            .frame(minHeight: 96, idealHeight: 120, maxHeight: 160, alignment: .topLeading)
+                            .reedInputWell(isFocused: promptEditorFocused)
+                            if model.config.promptOverride.isEmpty {
+                                Text("Leave empty to use the built-in Polish proofreading prompt.")
+                                    .font(ReedTheme.Fonts.controlRegular)
+                                    .foregroundStyle(ReedTheme.secondaryInk)
+                                    .padding(ReedTheme.Spacing.md)
+                                    .allowsHitTesting(false)
+                            }
                         }
-                    }
-                    Text(
-                        "Use neutral Polish. Replace stray English or Ukrainian words without adding new content."
-                    )
-                    .font(ReedTheme.Fonts.caption)
-                    .foregroundStyle(ReedTheme.secondaryInk)
-                    .lineSpacing(ReedTheme.Spacing.line)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(alignment: .center, spacing: ReedTheme.Spacing.sm) {
-                    Text(promptStatusLabel)
+                        Text(
+                            "Proofread neutral Polish. Keep foreign names and terms intact without adding new content."
+                        )
                         .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
-                        .accessibilityIdentifier("settings.promptStatus")
-                    Spacer(minLength: ReedTheme.Spacing.sm)
-                    Button("Reset to built-in") {
-                        model.resetPromptOverride()
-                    }
-                    .buttonStyle(ReedSecondaryButtonStyle())
-                    .disabled(model.config.promptOverride.isEmpty)
-                    .accessibilityIdentifier("settings.resetPromptButton")
-                }
-                if let message = model.promptOverrideMessage {
-                    Text(message)
-                        .font(ReedTheme.Fonts.caption)
-                        .foregroundStyle(ReedTheme.accent)
+                        .lineSpacing(ReedTheme.Spacing.line)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("settings.promptFeedback")
+                    }
+                    HStack(alignment: .center, spacing: ReedTheme.Spacing.sm) {
+                        Text(promptStatusLabel)
+                            .font(ReedTheme.Fonts.caption)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .accessibilityIdentifier("settings.promptStatus")
+                        Spacer(minLength: ReedTheme.Spacing.sm)
+                        Button("Reset to built-in") {
+                            model.resetPromptOverride()
+                        }
+                        .buttonStyle(ReedSecondaryButtonStyle())
+                        .disabled(model.config.promptOverride.isEmpty)
+                        .accessibilityIdentifier("settings.resetPromptButton")
+                    }
+                    if let message = model.promptOverrideMessage {
+                        Text(message)
+                            .font(ReedTheme.Fonts.caption)
+                            .foregroundStyle(ReedTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("settings.promptFeedback")
+                    }
+                }
+                ReedDivider(inset: .full)
+                VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
+                    VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
+                        autoSaveHeader("English prompt override")
+                        ZStack(alignment: .topLeading) {
+                            ReedPlainTextEditor(
+                                text: Binding(
+                                    get: { model.config.englishPromptOverride },
+                                    set: { model.updateEnglishPromptOverride($0) }
+                                ),
+                                font: ReedTheme.NSFonts.control,
+                                accessibilityLabel: "English prompt override",
+                                accessibilityIdentifier: "settings.englishPromptOverrideEditor",
+                                isFocused: $englishPromptEditorFocused
+                            )
+                            .frame(minHeight: 96, idealHeight: 120, maxHeight: 160, alignment: .topLeading)
+                            .reedInputWell(isFocused: englishPromptEditorFocused)
+                            if model.config.englishPromptOverride.isEmpty {
+                                Text("Leave empty to use the built-in English proofreading prompt.")
+                                    .font(ReedTheme.Fonts.controlRegular)
+                                    .foregroundStyle(ReedTheme.secondaryInk)
+                                    .padding(ReedTheme.Spacing.md)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        Text(
+                            "Fix grammar, spelling, punctuation, and clear calques while keeping US/UK variety and tone."
+                        )
+                        .font(ReedTheme.Fonts.caption)
+                        .foregroundStyle(ReedTheme.secondaryInk)
+                        .lineSpacing(ReedTheme.Spacing.line)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(alignment: .center, spacing: ReedTheme.Spacing.sm) {
+                        Text(englishPromptStatusLabel)
+                            .font(ReedTheme.Fonts.caption)
+                            .foregroundStyle(ReedTheme.secondaryInk)
+                            .accessibilityIdentifier("settings.englishPromptStatus")
+                        Spacer(minLength: ReedTheme.Spacing.sm)
+                        Button("Reset to built-in") {
+                            model.resetEnglishPromptOverride()
+                        }
+                        .buttonStyle(ReedSecondaryButtonStyle())
+                        .disabled(model.config.englishPromptOverride.isEmpty)
+                        .accessibilityIdentifier("settings.resetEnglishPromptButton")
+                    }
+                    if let message = model.englishPromptOverrideMessage {
+                        Text(message)
+                            .font(ReedTheme.Fonts.caption)
+                            .foregroundStyle(ReedTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("settings.englishPromptFeedback")
+                    }
                 }
             }
         }
@@ -349,6 +437,13 @@ public struct SettingsView: View {
             return "Using built-in prompt"
         }
         return "Custom prompt saved"
+    }
+
+    private var englishPromptStatusLabel: String {
+        if model.config.englishPromptOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Using built-in English prompt"
+        }
+        return "Custom English prompt saved"
     }
 
     private var launchAtLoginPanel: some View {
@@ -455,7 +550,7 @@ public struct SettingsView: View {
                 ReedDivider()
                 ReedLockFooter(
                     text:
-                        "Pure English, pure Ukrainian, code, excluded apps, and sensitive fields never leave this Mac.",
+                        "Pure Ukrainian, code, excluded apps, sensitive fields, and disabled languages never leave this Mac.",
                     symbol: "eye.slash"
                 )
                 ReedDivider()

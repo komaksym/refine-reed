@@ -84,6 +84,16 @@ struct PolishBenchmarkTests {
         #expect(plan.excludedAllowedByGate.isEmpty)
         #expect(plan.requestEntries.allSatisfy { !$0.fixture.excluded })
         #expect(plan.requestEntries.allSatisfy { $0.gate.isAllowed })
+
+        let englishURL = Self.repoRoot.appendingPathComponent("Evaluation/fixtures/english_correction_cases.json")
+        let englishCases = try FixtureSuite.load(from: englishURL)
+        let englishPlan = BenchmarkPlanner.plan(cases: englishCases, mode: .englishOnly)
+        #expect(englishCases.count == 15)
+        #expect(englishPlan.requestEntries.count == 9)
+        #expect(englishPlan.skippedExcluded.count == 6)
+        #expect(englishPlan.wrongRejections.isEmpty)
+        #expect(englishPlan.excludedAllowedByGate.isEmpty)
+        #expect(englishPlan.requestEntries.allSatisfy { $0.gate == .allow(.english) })
     }
 
     @Test("Planner reports wrong rejection and still blocks an excluded case allowed by the gate")
@@ -93,7 +103,7 @@ struct PolishBenchmarkTests {
             FixtureCase(id: "excluded-leak", input: "Excluded synthetic input.", excluded: true),
         ]
         let plan = BenchmarkPlanner.plan(cases: cases) { fixture in
-            fixture.id == "wrongly-rejected" ? .suppress(.noPolishSignal) : .allow(.polish)
+            fixture.id == "wrongly-rejected" ? .suppress(.noSupportedLanguage) : .allow(.polish)
         }
 
         #expect(plan.requestEntries.isEmpty)
@@ -102,7 +112,7 @@ struct PolishBenchmarkTests {
 
         let report = BenchmarkSummary.lines(plan: plan, live: false).joined(separator: "\n")
         #expect(report.contains("wrongly rejected: 1"))
-        #expect(report.contains("WRONGLY REJECTED wrongly-rejected: suppress(noPolishSignal)"))
+        #expect(report.contains("WRONGLY REJECTED wrongly-rejected: suppress(noSupportedLanguage)"))
         #expect(report.contains("excluded cases skipped before client: 1"))
         #expect(report.contains("gate allowed excluded cases (still skipped): 1"))
     }
@@ -124,6 +134,10 @@ struct PolishBenchmarkTests {
         #expect(result.output.contains("planned model requests: 19"))
         #expect(result.output.contains("excluded cases skipped before client: 6"))
         #expect(result.output.contains("wrongly rejected: 0"))
+        #expect(result.output.contains("English benchmark cases: 15"))
+        #expect(result.output.contains("English planned model requests: 9"))
+        #expect(result.output.contains("English excluded cases skipped before client: 6"))
+        #expect(result.output.contains("English wrongly rejected: 0"))
         #expect(result.output.contains("mode: dry-run"))
         #expect(!result.output.contains("mock-secret-key-not-real"))
         #expect(!result.error.contains("mock-secret-key-not-real"))
@@ -151,7 +165,8 @@ struct PolishBenchmarkTests {
             uniqueKeysWithValues: cases.map { fixture in
                 let userMessage = PromptBuilder.messages(
                     config: .defaultConfig,
-                    text: fixture.input
+                    text: fixture.input,
+                    language: .polish
                 )[1].content
                 let expected = expectedByInput[fixture.input] ?? fixture.input
                 let data = try! JSONSerialization.data(withJSONObject: [
@@ -202,13 +217,17 @@ struct PolishBenchmarkTests {
             let system = try #require(messages[0]["content"] as? String)
             let user = try #require(messages[1]["content"] as? String)
             #expect(messages[0]["role"] as? String == "system")
-            #expect(system == PromptBuilder.systemPrompt(override: ""))
+            #expect(system == PromptBuilder.systemPrompt(override: "", language: .polish))
             #expect(system.contains("neutral Polish"))
             #expect(system.contains("\"suggestion\""))
             #expect(user.hasPrefix(marker))
             let input = String(user.dropFirst(marker.count))
             requestedInputs.append(input)
-            let expectedMessages = PromptBuilder.messages(config: .defaultConfig, text: input)
+            let expectedMessages = PromptBuilder.messages(
+                config: .defaultConfig,
+                text: input,
+                language: .polish
+            )
             #expect(user == expectedMessages[1].content)
         }
         #expect(Set(requestedInputs) == nonExcludedInputs)

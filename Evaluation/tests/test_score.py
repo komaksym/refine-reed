@@ -12,6 +12,7 @@ sys.path.insert(0, str(EVAL_DIR))
 import score  # noqa: E402
 
 FIXTURES_PATH = EVAL_DIR / "fixtures" / "polish_correction_cases.json"
+ENGLISH_FIXTURES_PATH = EVAL_DIR / "fixtures" / "english_correction_cases.json"
 FAILURE_BUCKETS = ("misses", "unwanted_edits", "invalid", "missing")
 
 
@@ -58,7 +59,11 @@ class FixtureSuiteTests(unittest.TestCase):
         self.assertGreaterEqual(counts["grammar_error"], 3)
         self.assertGreaterEqual(counts["valid_neutral_polish"], 2)
         self.assertGreaterEqual(counts["proper_names"], 3)
-        for exclusion in ("exclude_pure_english", "exclude_pure_ukrainian", "exclude_code"):
+        for exclusion in (
+            "exclude_pure_english",
+            "exclude_pure_ukrainian",
+            "exclude_code",
+        ):
             self.assertGreaterEqual(counts[exclusion], 1)
         self.assertLessEqual(len(self.fixtures), 30)
 
@@ -66,24 +71,19 @@ class FixtureSuiteTests(unittest.TestCase):
         ids = [case["id"] for case in self.fixtures]
         self.assertEqual(len(ids), len(set(ids)))
 
-        corrected_categories = {"stray_english", "stray_ukrainian", "grammar_error"}
-        unchanged_categories = {
-            "valid_neutral_polish",
-            "exclude_pure_english",
-            "exclude_pure_ukrainian",
-            "exclude_code",
-        }
         for case in self.fixtures:
             with self.subTest(case_id=case["id"]):
-                if case["category"] in corrected_categories:
+                if case["category"] in score.CORRECTED_CATEGORIES:
                     self.assertEqual(case["expectation"], "corrected")
-                if case["category"] in unchanged_categories:
+                if case["category"] in score.UNCHANGED_CATEGORIES:
                     self.assertEqual(case["expectation"], "unchanged")
                 if case["expectation"] == "unchanged":
                     self.assertEqual(case["expected"], case["input"])
                 else:
                     self.assertNotEqual(case["expected"], case["input"])
-                self.assertEqual(case["excluded"], case["category"].startswith("exclude_"))
+                self.assertEqual(
+                    case["excluded"], case["category"].startswith("exclude_")
+                )
                 for protected in case.get("must_preserve", []):
                     self.assertIn(protected, case["expected"])
                 if case["category"] == "proper_names":
@@ -105,6 +105,39 @@ class FixtureSuiteTests(unittest.TestCase):
                 self.assertEqual(case["expectation"], "unchanged")
                 self.assertEqual(case["expected"], case["input"])
                 self.assertNotIn("must_preserve", case)
+
+    def test_english_suite_is_valid_and_covers_english_categories(self):
+        raw = json.loads(ENGLISH_FIXTURES_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(raw["suite"], "english_correction_quality")
+        self.assertEqual(raw["language"], "en")
+        fixtures = score.validate_fixtures(raw)
+        counts = {}
+        for case in fixtures:
+            counts[case["category"]] = counts.get(case["category"], 0) + 1
+        self.assertEqual(
+            set(counts),
+            {
+                "grammar_error",
+                "valid_natural_english",
+                "proper_names",
+                "exclude_pure_polish",
+                "exclude_pure_ukrainian",
+                "exclude_short_english",
+                "exclude_code",
+            },
+        )
+        self.assertGreaterEqual(counts["grammar_error"], 3)
+        self.assertGreaterEqual(counts["valid_natural_english"], 2)
+        self.assertGreaterEqual(counts["proper_names"], 1)
+        self.assertLessEqual(len(fixtures), 30)
+        for case in fixtures:
+            with self.subTest(case_id=case["id"]):
+                if case["category"] in score.CORRECTED_CATEGORIES:
+                    self.assertEqual(case["expectation"], "corrected")
+                if case["category"] in score.UNCHANGED_CATEGORIES:
+                    self.assertEqual(case["expectation"], "unchanged")
+                for protected in case.get("must_preserve", []):
+                    self.assertIn(protected, case["expected"])
 
     def test_validation_rejects_duplicate_ids_and_inconsistent_expectations(self):
         valid_case = {
@@ -143,23 +176,31 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual(report[bucket], [])
             self.assertEqual(report["summary"][bucket], 0)
         self.assertTrue(
-            all(stats["ok"] == stats["total"] for stats in report["by_category"].values())
+            all(
+                stats["ok"] == stats["total"]
+                for stats in report["by_category"].values()
+            )
         )
 
-    def test_correction_misses_report_stray_words_and_grammar_errors(self):
-        self.outputs["grammar-001"] = self.outputs["grammar-001"].replace("Poszedłem", "Poszłem")
+    def test_correction_misses_and_preserved_foreign_words_report_failures(self):
+        self.outputs["grammar-001"] = self.outputs["grammar-001"].replace(
+            "Poszedłem", "Poszłem"
+        )
         self.outputs["stray-english-003"] = self.outputs["stray-english-003"].replace(
-            "przed terminem", "before deadline"
+            "before deadline", "przed terminem"
         )
-        self.outputs["stray-ukrainian-002"] = self.outputs["stray-ukrainian-002"].replace(
-            "Dziękuję", "Дякую"
-        )
+        self.outputs["stray-ukrainian-002"] = self.outputs[
+            "stray-ukrainian-002"
+        ].replace("Дякую", "Dziękuję")
         report = score.score(self.fixtures, self.outputs)
 
-        expected_ids = {"grammar-001", "stray-english-003", "stray-ukrainian-002"}
-        self.assertEqual(failed_ids(report["misses"]), expected_ids)
-        self.assertEqual(report["summary"]["misses"], 3)
-        self.assertEqual(report["summary"]["unwanted_edits"], 0)
+        self.assertEqual(failed_ids(report["misses"]), {"grammar-001"})
+        self.assertEqual(
+            failed_ids(report["unwanted_edits"]),
+            {"stray-english-003", "stray-ukrainian-002"},
+        )
+        self.assertEqual(report["summary"]["misses"], 1)
+        self.assertEqual(report["summary"]["unwanted_edits"], 2)
         self.assertEqual(report["summary"]["invalid"], 0)
         self.assertEqual(report["summary"]["missing"], 0)
         self.assertEqual(report["summary"]["ok"], self.total - 3)
@@ -169,7 +210,9 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(report["by_category"]["grammar_error"]["failed"], 1)
         self.assertEqual(report["by_category"]["stray_english"]["failed"], 1)
         self.assertEqual(report["by_category"]["stray_ukrainian"]["failed"], 1)
-        miss = next(entry for entry in report["misses"] if entry["case_id"] == "grammar-001")
+        miss = next(
+            entry for entry in report["misses"] if entry["case_id"] == "grammar-001"
+        )
         self.assertIn("Poszedłem", miss["expected"])
         self.assertIn("Poszłem", miss["actual"])
 
@@ -180,9 +223,15 @@ class ScoringTests(unittest.TestCase):
         self.outputs["proper-names-001"] = self.outputs["proper-names-001"].replace(
             "Gdańsku", "Gdansku"
         )
-        self.outputs["exclude-english-001"] = "Proszę sprawdzić pull request przed jutrem."
-        self.outputs["exclude-ukrainian-001"] = "Dzień dobry! Chcę zamówić bilet na jutro."
-        self.outputs["exclude-code-001"] = "const total = items.reduce((sum, item) => sum + item.price, 0);"
+        self.outputs["exclude-english-001"] = (
+            "Proszę sprawdzić pull request przed jutrem."
+        )
+        self.outputs["exclude-ukrainian-001"] = (
+            "Dzień dobry! Chcę zamówić bilet na jutro."
+        )
+        self.outputs["exclude-code-001"] = (
+            "const total = items.reduce((sum, item) => sum + item.price, 0);"
+        )
         report = score.score(self.fixtures, self.outputs)
 
         expected_ids = {
@@ -202,9 +251,14 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(report["by_category"]["exclude_pure_english"]["failed"], 1)
         self.assertEqual(report["by_category"]["exclude_pure_ukrainian"]["failed"], 1)
         entry = next(
-            item for item in report["unwanted_edits"] if item["case_id"] == "proper-names-001"
+            item
+            for item in report["unwanted_edits"]
+            if item["case_id"] == "proper-names-001"
         )
-        self.assertEqual(entry["expected"], self.outputs["proper-names-001"].replace("Gdansku", "Gdańsku"))
+        self.assertEqual(
+            entry["expected"],
+            self.outputs["proper-names-001"].replace("Gdansku", "Gdańsku"),
+        )
         self.assertIn("Gdansku", entry["actual"])
 
     def test_corrected_case_miss_tracks_missing_proper_names(self):
@@ -296,7 +350,13 @@ class CliTests(unittest.TestCase):
             buffer = io.StringIO()
             with contextlib.redirect_stdout(buffer):
                 code = score.main(
-                    ["--fixtures", str(FIXTURES_PATH), "--outputs", str(bad_path), "--json"]
+                    [
+                        "--fixtures",
+                        str(FIXTURES_PATH),
+                        "--outputs",
+                        str(bad_path),
+                        "--json",
+                    ]
                 )
             self.assertEqual(code, 1)
             report = json.loads(buffer.getvalue())
@@ -306,32 +366,70 @@ class CliTests(unittest.TestCase):
             buffer = io.StringIO()
             with contextlib.redirect_stdout(buffer):
                 code = score.main(
-                    ["--fixtures", str(FIXTURES_PATH), "--outputs", str(good_path), "--json"]
+                    [
+                        "--fixtures",
+                        str(FIXTURES_PATH),
+                        "--outputs",
+                        str(good_path),
+                        "--json",
+                    ]
                 )
             self.assertEqual(code, 0)
-            self.assertEqual(json.loads(buffer.getvalue())["summary"]["ok"], len(self.fixtures))
+            self.assertEqual(
+                json.loads(buffer.getvalue())["summary"]["ok"], len(self.fixtures)
+            )
 
     def test_cli_human_output_lists_failure_buckets(self):
         outputs = perfect_outputs(self.fixtures)
-        outputs["stray-english-002"] = self.fixtures[1]["input"]
+        outputs["grammar-001"] = next(
+            case["input"] for case in self.fixtures if case["id"] == "grammar-001"
+        )
         del outputs["valid-polish-001"]
         with tempfile.TemporaryDirectory() as tmp:
             path = write_json(tmp, "mixed.json", outputs)
             buffer = io.StringIO()
             with contextlib.redirect_stdout(buffer):
-                code = score.main(["--fixtures", str(FIXTURES_PATH), "--outputs", str(path)])
+                code = score.main(
+                    ["--fixtures", str(FIXTURES_PATH), "--outputs", str(path)]
+                )
             text = buffer.getvalue()
         self.assertEqual(code, 1)
-        self.assertIn("MISS stray-english-002", text)
+        self.assertIn("MISS grammar-001", text)
         self.assertIn("MISSING valid-polish-001", text)
         self.assertIn("misses=1 unwanted_edits=0 invalid=0 missing=1", text)
+
+    def test_english_fixture_scores_and_cli_uses_english_label(self):
+        english_fixtures = score.load_fixtures(ENGLISH_FIXTURES_PATH)
+        outputs = perfect_outputs(english_fixtures)
+        report = score.score(english_fixtures, outputs)
+        self.assertEqual(report["summary"]["ok"], len(english_fixtures))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_json(tmp, "english.json", outputs)
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = score.main(
+                    [
+                        "--fixtures",
+                        str(ENGLISH_FIXTURES_PATH),
+                        "--outputs",
+                        str(path),
+                    ]
+                )
+            text = buffer.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn(
+            f"English correction score: {len(english_fixtures)}/{len(english_fixtures)} ok (100.0%)",
+            text,
+        )
 
     def test_cli_reports_malformed_outputs_with_exit_code_two(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_json(tmp, "bad-shape.json", [])
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
-                code = score.main(["--fixtures", str(FIXTURES_PATH), "--outputs", str(path)])
+                code = score.main(
+                    ["--fixtures", str(FIXTURES_PATH), "--outputs", str(path)]
+                )
         self.assertEqual(code, 2)
         self.assertIn("error:", stderr.getvalue())
 

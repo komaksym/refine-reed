@@ -70,10 +70,11 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
     public let summary: String
     public let tips: [CoachingTip]
     public let categoryExamples: [CategoryExamples]
+    public let language: LanguageFilter
 
     private enum CodingKeys: String, CodingKey {
         case id, generatedAt, periodStart, periodEnd, trigger, totalAccepted
-        case categoryCounts, recurringEdits, summary, tips, categoryExamples
+        case categoryCounts, recurringEdits, summary, tips, categoryExamples, language
     }
 
     public init(
@@ -87,7 +88,8 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         recurringEdits: [RecurringEdit],
         summary: String,
         tips: [CoachingTip],
-        categoryExamples: [CategoryExamples] = []
+        categoryExamples: [CategoryExamples] = [],
+        language: LanguageFilter = .polish
     ) {
         self.id = id
         self.generatedAt = generatedAt
@@ -100,6 +102,7 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         self.summary = summary
         self.tips = tips
         self.categoryExamples = categoryExamples
+        self.language = language
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,15 +115,20 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         totalAccepted = try container.decode(Int.self, forKey: .totalAccepted)
         categoryCounts = try container.decode([CategoryCount].self, forKey: .categoryCounts)
         recurringEdits = try container.decode([RecurringEdit].self, forKey: .recurringEdits)
+        let decodedLanguage =
+            try container.decodeIfPresent(LanguageFilter.self, forKey: .language) ?? .polish
+        language = decodedLanguage
         summary = CoachingReportCopy.localizedSummaryIfLegacy(
             try container.decode(String.self, forKey: .summary),
             totalAccepted: totalAccepted,
             categoryCounts: categoryCounts,
-            recurringEdits: recurringEdits
+            recurringEdits: recurringEdits,
+            language: decodedLanguage
         )
         tips = CoachingReportCopy.localizedTipsIfLegacy(
             try container.decode([CoachingTip].self, forKey: .tips),
-            recurringEdits: recurringEdits
+            recurringEdits: recurringEdits,
+            language: decodedLanguage
         )
         categoryExamples =
             try container.decodeIfPresent([CategoryExamples].self, forKey: .categoryExamples) ?? []
@@ -139,6 +147,7 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
         try container.encode(summary, forKey: .summary)
         try container.encode(tips, forKey: .tips)
         try container.encode(categoryExamples, forKey: .categoryExamples)
+        try container.encode(language, forKey: .language)
     }
 
     public func withID(_ id: Int64?) -> WeeklyCoachingReport {
@@ -153,7 +162,25 @@ public struct WeeklyCoachingReport: Codable, Equatable, Sendable, Identifiable {
             recurringEdits: recurringEdits,
             summary: summary,
             tips: tips,
-            categoryExamples: categoryExamples
+            categoryExamples: categoryExamples,
+            language: language
+        )
+    }
+
+    public func withLanguage(_ language: LanguageFilter) -> WeeklyCoachingReport {
+        WeeklyCoachingReport(
+            id: id,
+            generatedAt: generatedAt,
+            periodStart: periodStart,
+            periodEnd: periodEnd,
+            trigger: trigger,
+            totalAccepted: totalAccepted,
+            categoryCounts: categoryCounts,
+            recurringEdits: recurringEdits,
+            summary: summary,
+            tips: tips,
+            categoryExamples: categoryExamples,
+            language: language
         )
     }
 
@@ -173,13 +200,22 @@ public enum CoachingReportGenerator {
         corrections: [AcceptedCorrection],
         generatedAt: Date,
         trigger: CoachingTrigger,
+        language: LanguageFilter = .all,
         calendar: Calendar = .current
     ) -> WeeklyCoachingReport {
         let periodEnd = generatedAt
         let periodStart =
             InsightRange.last7Days.windowStart(now: generatedAt, calendar: calendar)
             ?? generatedAt.addingTimeInterval(-6 * 86_400)
-        let recent = corrections.filter { $0.timestamp >= periodStart && $0.timestamp <= periodEnd }
+        let recent = corrections.filter { correction in
+            guard correction.timestamp >= periodStart && correction.timestamp <= periodEnd else {
+                return false
+            }
+            if let requiredLanguage = language.language {
+                return correction.language == requiredLanguage
+            }
+            return true
+        }
 
         var counts: [MistakeCategory: Int] = [:]
         for correction in recent {
@@ -200,11 +236,13 @@ public enum CoachingReportGenerator {
         let summary = CoachingReportCopy.summary(
             totalAccepted: recent.count,
             categoryCounts: categoryCounts,
-            recurringEdits: recurring
+            recurringEdits: recurring,
+            language: language
         )
         let tips = CoachingReportCopy.tips(
             categoryCounts: categoryCounts,
-            recurringEdits: recurring
+            recurringEdits: recurring,
+            language: language
         )
 
         return WeeklyCoachingReport(
@@ -217,7 +255,8 @@ public enum CoachingReportGenerator {
             recurringEdits: recurring,
             summary: summary,
             tips: tips,
-            categoryExamples: examples
+            categoryExamples: examples,
+            language: language
         )
     }
 
@@ -280,27 +319,35 @@ enum CoachingReportCopy {
     static func summary(
         totalAccepted: Int,
         categoryCounts: [CategoryCount],
-        recurringEdits: [RecurringEdit]
+        recurringEdits: [RecurringEdit],
+        language: LanguageFilter = .all
     ) -> String {
         guard totalAccepted > 0 else {
             return
-                "No accepted corrections in the last 7 days. Keep writing in Polish; your next accepted fix will start the next report."
+                "No accepted corrections in the last 7 days. Keep writing in Polish or English; your next accepted fix will start the next report."
         }
         let correctionWord = totalAccepted == 1 ? "correction" : "corrections"
-        var text = "You accepted \(totalAccepted) Polish \(correctionWord) in the last 7 days."
+        let scopePhrase: String
+        switch language {
+        case .all: scopePhrase = correctionWord
+        case .polish: scopePhrase = "Polish \(correctionWord)"
+        case .english: scopePhrase = "English \(correctionWord)"
+        }
+        var text = "You accepted \(totalAccepted) \(scopePhrase) in the last 7 days."
         if let top = categoryCounts.uniqueLeader {
-            text += " The most frequent category was \(top.category.title) (\(top.count))."
+            text += " The most frequent category was \(top.category.displayTitle(for: language)) (\(top.count))."
         }
         if let repeated = recurringEdits.first {
             text +=
-                " The same edit recurred \(repeated.count) times: „\(repeated.original)” → „\(repeated.suggestion)”."
+                " The same edit recurred \(repeated.count) times: \"\(repeated.original)\" → \"\(repeated.suggestion)\"."
         }
         return text
     }
 
     static func tips(
         categoryCounts: [CategoryCount],
-        recurringEdits: [RecurringEdit]
+        recurringEdits: [RecurringEdit],
+        language: LanguageFilter = .all
     ) -> [CoachingTip] {
         guard !categoryCounts.isEmpty else {
             return [
@@ -313,7 +360,8 @@ enum CoachingReportCopy {
         return categoryCounts.map { item in
             tip(
                 for: item.category,
-                repeatCount: patternRepeatCount(for: item.category, in: recurringEdits)
+                repeatCount: patternRepeatCount(for: item.category, in: recurringEdits),
+                language: language
             )
         }
     }
@@ -322,7 +370,8 @@ enum CoachingReportCopy {
         _ summary: String,
         totalAccepted: Int,
         categoryCounts: [CategoryCount],
-        recurringEdits: [RecurringEdit]
+        recurringEdits: [RecurringEdit],
+        language: LanguageFilter = .polish
     ) -> String {
         let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard legacyPolishSummaryPrefixes.contains(where: { trimmed.hasPrefix($0) }) else {
@@ -331,15 +380,17 @@ enum CoachingReportCopy {
         return CoachingReportCopy.summary(
             totalAccepted: totalAccepted,
             categoryCounts: categoryCounts,
-            recurringEdits: recurringEdits
+            recurringEdits: recurringEdits,
+            language: language
         )
     }
 
     static func localizedTipsIfLegacy(
         _ tips: [CoachingTip],
-        recurringEdits: [RecurringEdit]
+        recurringEdits: [RecurringEdit],
+        language: LanguageFilter = .polish
     ) -> [CoachingTip] {
-        let fallback = CoachingReportCopy.tips(categoryCounts: [], recurringEdits: []).first
+        let fallback = CoachingReportCopy.tips(categoryCounts: [], recurringEdits: [], language: language).first
         return tips.map { tip in
             let trimmed = tip.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed == legacyPolishFallbackTip, let fallback {
@@ -349,7 +400,8 @@ enum CoachingReportCopy {
             guard trimmed.hasPrefix(legacyBase) else { return tip }
             return CoachingReportCopy.tip(
                 for: tip.category,
-                repeatCount: patternRepeatCount(for: tip.category, in: recurringEdits)
+                repeatCount: patternRepeatCount(for: tip.category, in: recurringEdits),
+                language: language
             )
         }
     }
@@ -363,8 +415,12 @@ enum CoachingReportCopy {
             .reduce(0) { $0 + $1.count }
     }
 
-    private static func tip(for category: MistakeCategory, repeatCount: Int) -> CoachingTip {
-        var text = category.tip
+    private static func tip(
+        for category: MistakeCategory,
+        repeatCount: Int,
+        language: LanguageFilter
+    ) -> CoachingTip {
+        var text = category.displayTip(for: language)
         if repeatCount > 1 {
             text += " This pattern recurred \(repeatCount) times this week; slow down when you see it."
         }
@@ -382,7 +438,7 @@ enum CoachingReportCopy {
 
     private static let legacyPolishTipsByCategory: [MistakeCategory: String] = [
         .punctuation:
-            "Sprawdzaj przecinki przed „że”, „który” i w zdaniach podrzędnych; nie stawiaj spacji przed znakami interpunkcyjnymi.",
+            "Sprawdzaj przecinki przed \u{201E}że\u{201D}, \u{201E}który\u{201D} i w zdaniach podrzędnych; nie stawiaj spacji przed znakami interpunkcyjnymi.",
         .spelling: "Uważaj na polskie znaki diakrytyczne oraz pary ó/u, rz/ż i ch/h.",
         .inflection:
             "Dopasuj przypadek, rodzaj i liczbę końcówek; przeczytaj ponownie pary rzeczownik–przymiotnik.",
@@ -444,19 +500,29 @@ public struct CoachingService {
         self.store = store
     }
 
-    public func reports(limit: Int = 20) throws -> [WeeklyCoachingReport] {
-        try store.fetchReports(limit: limit)
+    public func reports(
+        limit: Int = 20,
+        language: ProofreadingLanguage? = nil
+    ) throws -> [WeeklyCoachingReport] {
+        try store.fetchReports(limit: limit, language: language)
     }
 
     public func generateNow(
+        language: LanguageFilter = .all,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> WeeklyCoachingReport {
-        let corrections = try store.fetchCorrections(range: .last7Days, now: now, calendar: calendar)
+        let corrections = try store.fetchCorrections(
+            range: .last7Days,
+            language: language.language,
+            now: now,
+            calendar: calendar
+        )
         let report = CoachingReportGenerator.generate(
             corrections: corrections,
             generatedAt: now,
             trigger: .onDemand,
+            language: language,
             calendar: calendar
         )
         return try store.saveReport(report)
@@ -476,6 +542,7 @@ public struct CoachingService {
             corrections: corrections,
             generatedAt: now,
             trigger: .scheduled,
+            language: .all,
             calendar: calendar
         )
         return try store.saveReport(report)

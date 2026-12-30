@@ -69,23 +69,34 @@ enum BenchmarkCLI {
 
         let paths: BenchmarkPaths
         let cases: [FixtureCase]
+        let englishCases: [FixtureCase]
         do {
             paths = try BenchmarkPaths.discover(root: options.root)
             cases = try FixtureSuite.load(from: paths.fixtures)
+            englishCases = try FixtureSuite.load(from: paths.englishFixtures)
         } catch {
             writeError("PolishBenchmark: error: \(error.localizedDescription)")
             return 2
         }
 
-        let plan = BenchmarkPlanner.plan(cases: cases)
-        for line in BenchmarkSummary.lines(plan: plan, live: options.live) {
+        let plan = BenchmarkPlanner.plan(cases: cases, mode: .polishOnly)
+        for line in BenchmarkSummary.lines(plan: plan, live: options.live, label: "Polish") {
+            writeOutput(line)
+        }
+        let englishPlan = BenchmarkPlanner.plan(cases: englishCases, mode: .englishOnly)
+        for line in BenchmarkSummary.lines(plan: englishPlan, live: options.live, label: "English") {
             writeOutput(line)
         }
         guard options.live, let apiKey else { return 0 }
 
         let outputs: [String: String]
         do {
-            outputs = try await requestOutputs(plan: plan, apiKey: apiKey, endpoint: options.endpoint)
+            outputs = try await requestOutputs(
+                plan: plan,
+                apiKey: apiKey,
+                endpoint: options.endpoint,
+                language: .polish
+            )
         } catch {
             writeError("PolishBenchmark: error: \(errorMessage(for: error, apiKey: apiKey))")
             return 2
@@ -203,7 +214,8 @@ enum BenchmarkCLI {
     private static func requestOutputs(
         plan: BenchmarkPlan,
         apiKey: String,
-        endpoint: URL
+        endpoint: URL,
+        language: ProofreadingLanguage
     ) async throws -> [String: String] {
         let client = OpenRouterClient(endpoint: endpoint)
         let config = AppConfig.defaultConfig
@@ -219,7 +231,8 @@ enum BenchmarkCLI {
                 let payload = try await client.suggest(
                     config: config,
                     apiKey: apiKey,
-                    text: fixture.input
+                    text: fixture.input,
+                    language: language
                 )
                 outputs[fixture.id] = payload?.suggestion ?? fixture.input
             } catch is CancellationError {

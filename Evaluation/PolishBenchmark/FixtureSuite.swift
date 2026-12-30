@@ -74,6 +74,10 @@ struct BenchmarkPaths {
         root.appendingPathComponent("Evaluation/fixtures/polish_correction_cases.json")
     }
 
+    var englishFixtures: URL {
+        root.appendingPathComponent("Evaluation/fixtures/english_correction_cases.json")
+    }
+
     var scorer: URL {
         root.appendingPathComponent("Evaluation/score.py")
     }
@@ -85,7 +89,8 @@ struct BenchmarkPaths {
             ?? URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
         let paths = BenchmarkPaths(root: base.standardizedFileURL)
         if fileManager.fileExists(atPath: paths.scorer.path),
-            fileManager.fileExists(atPath: paths.fixtures.path)
+            fileManager.fileExists(atPath: paths.fixtures.path),
+            fileManager.fileExists(atPath: paths.englishFixtures.path)
         {
             return paths
         }

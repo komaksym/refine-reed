@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "suite": "english_correction_quality",
+  "language": "en",
+  "description": "Compact synthetic offline fixtures for English correction quality. Corrected cases fix grammar, spelling, punctuation, and clear calques while preserving US/UK variety and foreign names. Exclusions cover pure Polish (in englishOnly mode), pure Ukrainian, short UI labels, and code.",
+  "cases": [
+    {
+      "id": "en-grammar-001",
+      "category": "grammar_error",
+      "input": "The launch depend from the final review.",
+      "expected": "The launch depends on the final review.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "en-grammar-002",
+      "category": "grammar_error",
+      "input": "I sent report to the team yesterday.",
+      "expected": "I sent the report to the team yesterday.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "en-grammar-003",
+      "category": "grammar_error",
+      "input": "She go to the office every morning.",
+      "expected": "She goes to the office every morning.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "en-grammar-004",
+      "category": "grammar_error",
+      "input": "Always I drink coffee in the morning.",
+      "expected": "I always drink coffee in the morning.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "en-grammar-005",
+      "category": "grammar_error",
+      "input": "let's check: the draft look good.",
+      "expected": "Let's check: the draft looks good.",
+      "expectation": "corrected",
+      "excluded": false
+    },
+    {
+      "id": "en-valid-us-001",
+      "category": "valid_natural_english",
+      "input": "We analyzed the color palette before the launch.",
+      "expected": "We analyzed the color palette before the launch.",
+      "expectation": "unchanged",
+      "excluded": false
+    },
+    {
+      "id": "en-valid-uk-001",
+      "category": "valid_natural_english",
+      "input": "We analysed the colour palette before the launch.",
+      "expected": "We analysed the colour palette before the launch.",
+      "expectation": "unchanged",
+      "excluded": false
+    },
+    {
+      "id": "en-proper-names-001",
+      "category": "proper_names",
+      "input": "Please send the invoice to Łukasz by Friday morning.",
+      "expected": "Please send the invoice to Łukasz by Friday morning.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["Łukasz"]
+    },
+    {
+      "id": "en-proper-names-002",
+      "category": "proper_names",
+      "input": "Marek Kowalski sent report to Łukasz yesterday.",
+      "expected": "Marek Kowalski sent the report to Łukasz yesterday.",
+      "expectation": "corrected",
+      "excluded": false,
+      "must_preserve": ["Marek Kowalski", "Łukasz"]
+    },
+    {
+      "id": "en-exclude-polish-001",
+      "category": "exclude_pure_polish",
+      "input": "Wczoraj poszłem do sklepu po chleb.",
+      "expected": "Wczoraj poszłem do sklepu po chleb.",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "en-exclude-polish-002",
+      "category": "exclude_pure_polish",
+      "input": "Cześć, jak się masz?",
+      "expected": "Cześć, jak się masz?",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "en-exclude-ukrainian-001",
+      "category": "exclude_pure_ukrainian",
+      "input": "Добрий день! Я хочу замовити квиток на завтра.",
+      "expected": "Добрий день! Я хочу замовити квиток на завтра.",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "en-exclude-short-001",
+      "category": "exclude_short_english",
+      "input": "Save changes",
+      "expected": "Save changes",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "en-exclude-code-001",
+      "category": "exclude_code",
+      "input": "let total = items.reduce((sum, item) => sum + item.price, 0);",
+      "expected": "let total = items.reduce((sum, item) => sum + item.price, 0);",
+      "expectation": "unchanged",
+      "excluded": true
+    },
+    {
+      "id": "en-exclude-code-002",
+      "category": "exclude_code",
+      "input": "def greet(name):",
+      "expected": "def greet(name):",
+      "expectation": "unchanged",
+      "excluded": true
+    }
+  ]
+}

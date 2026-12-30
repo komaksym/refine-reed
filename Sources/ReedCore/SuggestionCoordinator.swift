@@ -183,6 +183,7 @@ public final class SuggestionCoordinator {
         let previousPhase = machine.phase
         let previousRevision = machine.revision
         let activeSnapshot = machine.active
+        machine.languageMode = configProvider().languageMode
         let effects = machine.handle(event)
 
         if let suggestion = machine.phase.suggestion {
@@ -206,18 +207,19 @@ public final class SuggestionCoordinator {
         previousPhase: WatcherPhase,
         snapshot: FieldSnapshot?
     ) {
+        let language = snapshot?.language ?? .polish
         switch event {
         case .dismissed where previousPhase.suggestion != nil:
-            recordActivity(.suggestionsDismissed, count: 1)
+            recordActivity(.suggestionsDismissed, count: 1, language: language)
         case .reply(_, _, let outcome):
             guard case .checking = previousPhase, machine.phase != .checking else { return }
             switch outcome {
             case .suggestion, .unchanged:
                 guard let snapshot else { return }
-                recordActivity(.sentencesChecked, count: 1)
+                recordActivity(.sentencesChecked, count: 1, language: language)
                 let words = WordCounter.count(in: snapshot.sentenceText)
                 if words > 0 {
-                    recordActivity(.wordsChecked, count: words)
+                    recordActivity(.wordsChecked, count: words, language: language)
                 }
             case .failure:
                 break
@@ -227,8 +229,8 @@ public final class SuggestionCoordinator {
         }
     }
 
-    private func recordActivity(_ metric: ActivityMetric, count: Int) {
-        try? history.recordActivity(metric, count: count, at: now())
+    private func recordActivity(_ metric: ActivityMetric, count: Int, language: ProofreadingLanguage) {
+        try? history.recordActivity(metric, count: count, language: language, at: now())
     }
 
     private func apply(_ effects: [WatcherEffect]) {
@@ -299,7 +301,8 @@ public final class SuggestionCoordinator {
                         let payload = try await self.client.suggest(
                             config: config,
                             apiKey: key,
-                            text: snapshot.sentenceText
+                            text: snapshot.sentenceText,
+                            language: snapshot.language
                         )
                         if Task.isCancelled { return }
                         let outcome: SuggestionOutcome = payload.map { .suggestion($0) } ?? .unchanged
@@ -344,6 +347,7 @@ public final class SuggestionCoordinator {
                             category: applied.category,
                             edits: applied.edits,
                             appBundleID: applied.field.appBundleID,
+                            language: applied.language,
                             at: now()
                         )
                     } catch {

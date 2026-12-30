@@ -4,25 +4,65 @@ import Security
 public struct AppConfig: Codable, Equatable, Sendable {
     public var modelID: String
     public var promptOverride: String
+    public var englishPromptOverride: String
+    public var languageMode: ProofreadingLanguageMode
     public var excludedBundleIDs: [String]
     public var launchAtLogin: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case modelID
+        case promptOverride
+        case englishPromptOverride
+        case languageMode
+        case excludedBundleIDs
+        case launchAtLogin
+    }
 
     public init(
         modelID: String = PromptBuilder.defaultModelID,
         promptOverride: String = "",
+        englishPromptOverride: String = "",
+        languageMode: ProofreadingLanguageMode = .auto,
         excludedBundleIDs: [String] = ExclusionPolicy.defaultExcludedBundleIDs,
         launchAtLogin: Bool = false
     ) {
         self.modelID = modelID
         self.promptOverride = promptOverride
+        self.englishPromptOverride = englishPromptOverride
+        self.languageMode = languageMode
         self.excludedBundleIDs = excludedBundleIDs
         self.launchAtLogin = launchAtLogin
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        modelID = try container.decodeIfPresent(String.self, forKey: .modelID) ?? PromptBuilder.defaultModelID
+        promptOverride = try container.decodeIfPresent(String.self, forKey: .promptOverride) ?? ""
+        englishPromptOverride = try container.decodeIfPresent(String.self, forKey: .englishPromptOverride) ?? ""
+        if let rawMode = try container.decodeIfPresent(String.self, forKey: .languageMode),
+            let decodedMode = ProofreadingLanguageMode(rawValue: rawMode)
+        {
+            languageMode = decodedMode
+        } else {
+            languageMode = .auto
+        }
+        excludedBundleIDs =
+            try container.decodeIfPresent([String].self, forKey: .excludedBundleIDs)
+            ?? ExclusionPolicy.defaultExcludedBundleIDs
+        launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
     }
 
     public static let defaultConfig = AppConfig()
 
     public var normalizedModelID: String {
         modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func promptOverride(for language: ProofreadingLanguage) -> String {
+        switch language {
+        case .polish: return promptOverride
+        case .english: return englishPromptOverride
+        }
     }
 }
 

@@ -3,32 +3,90 @@ import NaturalLanguage
 
 /// Result of the local Language Gate.
 public enum GateDecision: Equatable, Sendable {
-    case allow(LanguageKind)
+    case allow(ProofreadingLanguage)
     case suppress(SuppressionReason)
 
     public var isAllowed: Bool {
         if case .allow = self { return true }
         return false
     }
+
+    public var language: ProofreadingLanguage? {
+        if case .allow(let language) = self { return language }
+        return nil
+    }
 }
 
-public enum LanguageKind: String, Equatable, Sendable {
+public enum ProofreadingLanguage: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case polish
-    case codeSwitchedPolish
+    case english
+
+    public var title: String {
+        switch self {
+        case .polish: return "Polish"
+        case .english: return "English"
+        }
+    }
+}
+
+public typealias LanguageKind = ProofreadingLanguage
+
+public enum ProofreadingLanguageMode: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case auto
+    case polishOnly
+    case englishOnly
+
+    public var title: String {
+        switch self {
+        case .auto: return "Auto"
+        case .polishOnly: return "Polish only"
+        case .englishOnly: return "English only"
+        }
+    }
+
+    public func allows(_ language: ProofreadingLanguage) -> Bool {
+        switch self {
+        case .auto: return true
+        case .polishOnly: return language == .polish
+        case .englishOnly: return language == .english
+        }
+    }
+}
+
+public enum LanguageFilter: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case all
+    case polish
+    case english
+
+    public var title: String {
+        switch self {
+        case .all: return "All"
+        case .polish: return "Polish"
+        case .english: return "English"
+        }
+    }
+
+    public var language: ProofreadingLanguage? {
+        switch self {
+        case .all: return nil
+        case .polish: return .polish
+        case .english: return .english
+        }
+    }
 }
 
 public enum SuppressionReason: String, Equatable, Sendable {
     case empty
     case tooShort
     case tooLong
-    case pureEnglish
     case pureUkrainian
     case code
-    case noPolishSignal
+    case languageDisabled
+    case noSupportedLanguage
 }
 
-/// Local, deterministic filter that decides whether text is worth sending to the model.
-/// Pure English, pure Ukrainian, code, and very short fragments never leave the Mac.
+/// Local, deterministic filter that decides whether text is Polish or English.
+/// Pure Ukrainian, code, disabled languages, and very short fragments never leave the Mac.
 public enum LanguageGate {
     public static let maxCharacters = 4_000
 
@@ -119,7 +177,10 @@ public enum LanguageGate {
         polishFunctionWords.map { PolishTextNormalizer.fold($0) }
     )
 
-    public static func evaluate(_ text: String) -> GateDecision {
+    public static func evaluate(
+        _ text: String,
+        mode: ProofreadingLanguageMode = .auto
+    ) -> GateDecision {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .suppress(.empty) }
         if trimmed.utf16.count > maxCharacters { return .suppress(.tooLong) }
@@ -132,70 +193,120 @@ public enum LanguageGate {
         if looksLikeCode(trimmed) { return .suppress(.code) }
 
         let tokens = words(in: trimmed)
-        guard !tokens.isEmpty else { return .suppress(.noPolishSignal) }
+        guard !tokens.isEmpty else { return .suppress(.noSupportedLanguage) }
 
         let profile = tokenProfile(for: tokens)
         let signals = recognizerSignals(for: trimmed)
         let polishCount = profile.polishTokens.count
         let englishCount = profile.englishTokens.count
         let cyrillicCount = profile.cyrillicTokens.count
+
+        if cyrillicCount > 0 {
+            let cyrillicDominatesLatin =
+                polishCount == 0
+                && (cyrillicCount >= max(1, profile.latinTokens.count) || signals.dominant == .ukrainian)
+            if cyrillicDominatesLatin { return .suppress(.pureUkrainian) }
+            if polishCount == 0 && englishCount == 0 { return .suppress(.pureUkrainian) }
+            let totalTokenCount = max(1, polishCount + englishCount + cyrillicCount)
+            let cyrillicShare = Double(cyrillicCount) / Double(totalTokenCount)
+            if cyrillicCount >= max(polishCount, englishCount) || cyrillicShare >= 0.4 {
+                return .suppress(.pureUkrainian)
+            }
+        }
+
+        guard let detected = detectLanguage(profile: profile, signals: signals) else {
+            return .suppress(.noSupportedLanguage)
+        }
+        if !mode.allows(detected) {
+            return .suppress(.languageDisabled)
+        }
+        if detected == .english,
+            !meetsEnglishMinimum(tokens: tokens, letterCount: letterCount)
+        {
+            return .suppress(.tooShort)
+        }
+        return .allow(detected)
+    }
+
+    private static func detectLanguage(
+        profile: TokenProfile,
+        signals: LanguageSignals
+    ) -> ProofreadingLanguage? {
+        let polishCount = profile.polishTokens.count
+        let englishCount = profile.englishTokens.count
         let polishDominant = signals.dominant == .polish
         let englishDominant = signals.dominant == .english
 
-        if polishCount == 0 {
-            let hasCyrillic = !profile.cyrillicTokens.isEmpty
-            let cyrillicDominates =
-                hasCyrillic
-                && (cyrillicCount >= max(1, profile.latinTokens.count) || signals.dominant == .ukrainian)
-            if cyrillicDominates { return .suppress(.pureUkrainian) }
-            if englishCount > 0 || englishDominant { return .suppress(.pureEnglish) }
-            if hasCyrillic { return .suppress(.pureUkrainian) }
-            if polishDominant && signals.polishConfidence >= 0.5 { return .allow(.polish) }
-            return .suppress(.noPolishSignal)
+        if polishCount == 0 && englishCount == 0 {
+            if polishDominant && signals.polishConfidence >= 0.5 { return .polish }
+            if englishDominant && signals.englishConfidence >= 0.5 { return .english }
+            if profile.ambiguousCount > 0 {
+                if signals.polishConfidence > signals.englishConfidence && signals.polishConfidence >= 0.35 {
+                    return .polish
+                }
+                if signals.englishConfidence > signals.polishConfidence && signals.englishConfidence >= 0.35 {
+                    return .english
+                }
+            }
+            return nil
         }
 
-        let totalTokenCount = max(1, polishCount + englishCount + cyrillicCount)
-        let cyrillicShare = Double(cyrillicCount) / Double(totalTokenCount)
-        if cyrillicCount > 0 && (cyrillicCount >= polishCount || cyrillicShare >= 0.4) {
-            return .suppress(.pureUkrainian)
+        if englishCount == 0 {
+            if polishCount == 1 && englishDominant && signals.englishConfidence >= 0.6 {
+                return .english
+            }
+            if let dominant = signals.dominant,
+                dominant != .polish,
+                dominant != .english,
+                dominant != .ukrainian,
+                polishCount <= 1
+            {
+                return nil
+            }
+            return .polish
+        }
+
+        if polishCount == 0 {
+            if englishCount == 1 && polishDominant && signals.polishConfidence >= 0.6 {
+                return .polish
+            }
+            if let dominant = signals.dominant,
+                dominant != .polish,
+                dominant != .english,
+                dominant != .ukrainian,
+                englishCount <= 1
+            {
+                return nil
+            }
+            return .english
         }
 
         var polishScore = Double(polishCount)
         polishScore += 0.5 * Double(profile.polishLexicalCount)
         polishScore += 0.5 * Double(profile.polishFunctionCount)
         polishScore += 0.5 * Double(profile.polishDiacriticCount)
-        let englishScore = Double(englishCount) + Double(profile.englishFunctionCount)
+        var englishScore = Double(englishCount) + Double(profile.englishFunctionCount)
 
-        if englishCount > 0 {
-            if polishCount < 2 || englishScore > polishScore {
-                return .suppress(.pureEnglish)
-            }
-            if englishScore == polishScore,
-                englishDominant,
-                signals.englishConfidence >= 0.6,
-                profile.englishFunctionCount > 0
-            {
-                return .suppress(.pureEnglish)
+        if profile.ambiguousCount > 0 {
+            let bonus = 0.25 * Double(profile.ambiguousCount)
+            if polishDominant || signals.polishConfidence > signals.englishConfidence {
+                polishScore += bonus
+            } else if englishDominant || signals.englishConfidence > signals.polishConfidence {
+                englishScore += bonus
             }
         }
 
-        if polishCount <= 1 && englishDominant && signals.englishConfidence >= 0.6 {
-            return .suppress(.pureEnglish)
-        }
+        if englishScore > polishScore { return .english }
+        if polishScore > englishScore { return .polish }
 
-        if let dominant = signals.dominant,
-            dominant != .polish,
-            dominant != .english,
-            dominant != .ukrainian,
-            polishCount <= 1
-        {
-            return .suppress(.noPolishSignal)
-        }
+        if englishDominant || signals.englishConfidence > signals.polishConfidence { return .english }
+        if polishDominant || signals.polishConfidence > signals.englishConfidence { return .polish }
+        if profile.englishFunctionCount > profile.polishFunctionCount { return .english }
+        return .polish
+    }
 
-        if cyrillicCount > 0 || englishCount > 0 {
-            return .allow(.codeSwitchedPolish)
-        }
-        return .allow(.polish)
+    private static func meetsEnglishMinimum(tokens: [String], letterCount: Int) -> Bool {
+        tokens.count >= 3 && letterCount >= 12
     }
 
     private struct TokenProfile {
@@ -203,6 +314,7 @@ public enum LanguageGate {
         let englishTokens: [String]
         let cyrillicTokens: [String]
         let latinTokens: [String]
+        let ambiguousCount: Int
         let polishLexicalCount: Int
         let polishFunctionCount: Int
         let polishDiacriticCount: Int
@@ -220,6 +332,7 @@ public enum LanguageGate {
         var englishTokens: [String] = []
         var cyrillicTokens: [String] = []
         var latinTokens: [String] = []
+        var ambiguousCount = 0
         var polishLexicalCount = 0
         var polishFunctionCount = 0
         var polishDiacriticCount = 0
@@ -241,9 +354,8 @@ public enum LanguageGate {
             let inEnglishLexicon =
                 englishGateVocabulary.contains(token)
                 || foldedEnglishGateVocabulary.contains(folded)
-            let isPolishToken = hasPolishDiacritic || (inPolishLexicon && !inEnglishLexicon)
 
-            if isPolishToken {
+            if hasPolishDiacritic || (inPolishLexicon && !inEnglishLexicon) {
                 polishTokens.append(token)
                 if inPolishLexicon { polishLexicalCount += 1 }
                 if singleLetterPolishWords.contains(token) || foldedPolishFunctionWords.contains(folded) {
@@ -253,6 +365,9 @@ public enum LanguageGate {
             } else if inEnglishLexicon && !inPolishLexicon {
                 englishTokens.append(token)
                 if englishFunctionWords.contains(token) { englishFunctionCount += 1 }
+            } else if inPolishLexicon && inEnglishLexicon {
+                // Homographs ("dam", "auto", "pies", "ten", etc.) stay neutral for recognizer tie-breaking.
+                ambiguousCount += 1
             }
         }
 
@@ -261,6 +376,7 @@ public enum LanguageGate {
             englishTokens: englishTokens,
             cyrillicTokens: cyrillicTokens,
             latinTokens: latinTokens,
+            ambiguousCount: ambiguousCount,
             polishLexicalCount: polishLexicalCount,
             polishFunctionCount: polishFunctionCount,
             polishDiacriticCount: polishDiacriticCount,
@@ -283,16 +399,7 @@ public enum LanguageGate {
         text.unicodeScalars.contains { polishDiacriticScalars.contains($0) }
     }
 
-    public static func isEnglishLoanword(_ token: String) -> Bool {
-        let lowered = token.lowercased(with: Locale(identifier: "pl_PL"))
-        return englishVocabulary.contains(lowered) && !polishVocabulary.contains(lowered)
-    }
-
-    public static func isLoanwordLike(_ token: String) -> Bool {
-        isCyrillicToken(token) || isEnglishLoanword(token)
-    }
-
-    /// Conservative code detector tuned for short everyday writing fields.
+    /// Conservative code detector tuned for short everyday Polish and English writing fields.
     public static func looksLikeCode(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -303,7 +410,8 @@ public enum LanguageGate {
         }
 
         let patterns = [
-            #"(?m)^\s*(let|var|const|func|def|class|struct|enum|import|return|if|else|for|while|switch|case|SELECT|INSERT|UPDATE|DELETE|CREATE|function|public|private|static|package|using)\b[^\n]*[=({;:]"#,
+            #"(?m)^\s*(let|var|const|func|def|class|struct|enum|import|return|if|else|for|while|switch|case|SELECT|INSERT|UPDATE|DELETE|CREATE|function|public|private|static|package|using)\b(?!['’])[^\n]*[=({;]"#,
+            #"(?m)^\s*(?:def|class|struct|enum|else|elif|try|finally|except|case|for|while|if)\b(?!['’])[^\n]*:\s*$"#,
             #"(?m)^\s*(//|/\*|\*|#include|#import|#!/|--\s)"#,
             #"</?[A-Za-z][A-Za-z0-9-]*(\s[^>]*)?/?>"#,
             #"=>|->|::|==|!=|&&|\|\||<=|>=|\+\+|--|\+=|-=|\*=|/=|:=|\?\."#,

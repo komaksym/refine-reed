@@ -26,6 +26,7 @@ public struct AcceptedCorrection: Equatable, Sendable, Identifiable {
     public let category: MistakeCategory
     public let edits: [SelectiveEdit]
     public let appBundleID: String?
+    public let language: ProofreadingLanguage
 
     public init(
         id: Int64 = 0,
@@ -35,7 +36,8 @@ public struct AcceptedCorrection: Equatable, Sendable, Identifiable {
         explanation: String,
         category: MistakeCategory,
         edits: [SelectiveEdit],
-        appBundleID: String? = nil
+        appBundleID: String? = nil,
+        language: ProofreadingLanguage = .polish
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -45,6 +47,7 @@ public struct AcceptedCorrection: Equatable, Sendable, Identifiable {
         self.category = category
         self.edits = edits
         self.appBundleID = appBundleID
+        self.language = language
     }
 }
 
@@ -206,7 +209,8 @@ public final class HistoryStore: @unchecked Sendable {
                     category TEXT NOT NULL,
                     edits_json TEXT NOT NULL,
                     app_bundle_id TEXT,
-                    search_text TEXT NOT NULL
+                    search_text TEXT NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'polish'
                 );
                 CREATE INDEX IF NOT EXISTS idx_corrections_created_at ON corrections(created_at);
                 CREATE TABLE IF NOT EXISTS coaching_reports (
@@ -215,20 +219,48 @@ public final class HistoryStore: @unchecked Sendable {
                     period_start REAL NOT NULL,
                     period_end REAL NOT NULL,
                     trigger TEXT NOT NULL,
-                    content_json TEXT NOT NULL
+                    content_json TEXT NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'polish'
                 );
                 CREATE INDEX IF NOT EXISTS idx_reports_generated_at ON coaching_reports(generated_at);
                 CREATE TABLE IF NOT EXISTS activity_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     created_at REAL NOT NULL,
                     metric TEXT NOT NULL,
-                    count INTEGER NOT NULL
+                    count INTEGER NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'polish'
                 );
                 CREATE INDEX IF NOT EXISTS idx_activity_events_created_at ON activity_events(created_at);
-                PRAGMA user_version = 2;
                 """
             try execLocked(sql)
+            try ensureLanguageColumn(on: "corrections")
+            try ensureLanguageColumn(on: "coaching_reports")
+            try ensureLanguageColumn(on: "activity_events")
+            try execLocked(
+                """
+                CREATE INDEX IF NOT EXISTS idx_corrections_language ON corrections(language);
+                CREATE INDEX IF NOT EXISTS idx_reports_language ON coaching_reports(language);
+                CREATE INDEX IF NOT EXISTS idx_activity_events_language ON activity_events(language);
+                PRAGMA user_version = 3;
+                """
+            )
         }
+    }
+
+    private func ensureLanguageColumn(on table: String) throws {
+        guard !tableHasColumn(table: table, column: "language") else { return }
+        try execLocked("ALTER TABLE \(table) ADD COLUMN language TEXT NOT NULL DEFAULT 'polish';")
+    }
+
+    private func tableHasColumn(table: String, column: String) -> Bool {
+        guard let statement = try? prepareLocked("PRAGMA table_info(\(table));") else {
+            return false
+        }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if columnString(statement, 1) == column { return true }
+        }
+        return false
     }
 
     private func execLocked(_ sql: String) throws {
@@ -278,6 +310,7 @@ public final class HistoryStore: @unchecked Sendable {
         category: MistakeCategory,
         edits: [SelectiveEdit],
         appBundleID: String? = nil,
+        language: ProofreadingLanguage = .polish,
         at timestamp: Date = Date()
     ) throws -> Int64 {
         try withLock {
@@ -287,8 +320,8 @@ public final class HistoryStore: @unchecked Sendable {
             let statement = try prepareLocked(
                 """
                 INSERT INTO corrections
-                (created_at, original, suggestion, explanation, category, edits_json, app_bundle_id, search_text)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                (created_at, original, suggestion, explanation, category, edits_json, app_bundle_id, search_text, language)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """
             )
             defer { sqlite3_finalize(statement) }
@@ -304,6 +337,7 @@ public final class HistoryStore: @unchecked Sendable {
                 sqlite3_bind_null(statement, 7)
             }
             bind(searchText, to: statement, index: 8)
+            bind(language.rawValue, to: statement, index: 9)
             try checkDone(sqlite3_step(statement), database: database)
             let rowID = sqlite3_last_insert_rowid(database)
             try enforceFilePermissions()
@@ -314,12 +348,13 @@ public final class HistoryStore: @unchecked Sendable {
     public func fetchCorrections(
         search: String? = nil,
         range: InsightRange = .allTime,
+        language: ProofreadingLanguage? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> [AcceptedCorrection] {
         try withLock {
             var sql = """
-                SELECT id, created_at, original, suggestion, explanation, category, edits_json, app_bundle_id
+                SELECT id, created_at, original, suggestion, explanation, category, edits_json, app_bundle_id, language
                 FROM corrections
                 WHERE 1 = 1
                 """
@@ -329,6 +364,11 @@ public final class HistoryStore: @unchecked Sendable {
             if let start = range.windowStart(now: now, calendar: calendar) {
                 sql += " AND created_at >= ?"
                 realArgs.append(start.timeIntervalSince1970)
+            }
+
+            if let language {
+                sql += " AND language = ?"
+                textArgs.append(language.rawValue)
             }
 
             if let search {
@@ -376,6 +416,7 @@ public final class HistoryStore: @unchecked Sendable {
                     } else {
                         bundleID = columnString(statement, 7)
                     }
+                    let rowLanguage = ProofreadingLanguage(rawValue: columnString(statement, 8)) ?? .polish
                     results.append(
                         AcceptedCorrection(
                             id: id,
@@ -385,7 +426,8 @@ public final class HistoryStore: @unchecked Sendable {
                             explanation: explanation,
                             category: category,
                             edits: edits,
-                            appBundleID: bundleID
+                            appBundleID: bundleID,
+                            language: rowLanguage
                         )
                     )
                 } else if code == SQLITE_DONE {
@@ -400,15 +442,27 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func stats(
         range: InsightRange,
+        language: ProofreadingLanguage? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> InsightStats {
-        let corrections = try fetchCorrections(range: range, now: now, calendar: calendar)
-        let activity = try fetchActivityEvents(range: range, now: now, calendar: calendar)
+        let corrections = try fetchCorrections(
+            range: range,
+            language: language,
+            now: now,
+            calendar: calendar
+        )
+        let activity = try fetchActivityEvents(
+            range: range,
+            language: language,
+            now: now,
+            calendar: calendar
+        )
         return InsightsCalculator.stats(
             corrections: corrections,
             activity: activity,
             range: range,
+            language: language,
             now: now,
             calendar: calendar
         )
@@ -418,20 +472,22 @@ public final class HistoryStore: @unchecked Sendable {
     public func recordActivity(
         _ metric: ActivityMetric,
         count: Int = 1,
+        language: ProofreadingLanguage = .polish,
         at timestamp: Date = Date()
     ) throws {
         guard count > 0 else { return }
         try withLock {
             let statement = try prepareLocked(
                 """
-                INSERT INTO activity_events (created_at, metric, count)
-                VALUES (?, ?, ?);
+                INSERT INTO activity_events (created_at, metric, count, language)
+                VALUES (?, ?, ?, ?);
                 """
             )
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_double(statement, 1, timestamp.timeIntervalSince1970)
             bind(metric.rawValue, to: statement, index: 2)
             sqlite3_bind_int64(statement, 3, Int64(count))
+            bind(language.rawValue, to: statement, index: 4)
             try checkDone(sqlite3_step(statement), database: database)
             try enforceFilePermissions()
         }
@@ -439,21 +495,30 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func fetchActivityEvents(
         range: InsightRange = .allTime,
+        language: ProofreadingLanguage? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> [ActivityEvent] {
         try withLock {
-            var sql = "SELECT created_at, metric, count FROM activity_events WHERE 1 = 1"
+            var sql = "SELECT created_at, metric, count, language FROM activity_events WHERE 1 = 1"
             var start: Double?
             if let windowStart = range.windowStart(now: now, calendar: calendar) {
                 sql += " AND created_at >= ?"
                 start = windowStart.timeIntervalSince1970
             }
+            if language != nil {
+                sql += " AND language = ?"
+            }
             sql += " ORDER BY created_at ASC, id ASC;"
             let statement = try prepareLocked(sql)
             defer { sqlite3_finalize(statement) }
+            var index: Int32 = 1
             if let start {
-                sqlite3_bind_double(statement, 1, start)
+                sqlite3_bind_double(statement, index, start)
+                index += 1
+            }
+            if let language {
+                bind(language.rawValue, to: statement, index: index)
             }
             var events: [ActivityEvent] = []
             while true {
@@ -465,7 +530,15 @@ public final class HistoryStore: @unchecked Sendable {
                         throw HistoryStoreError.corruptData
                     }
                     let count = Int(sqlite3_column_int64(statement, 2))
-                    events.append(ActivityEvent(timestamp: timestamp, metric: metric, count: max(0, count)))
+                    let rowLanguage = ProofreadingLanguage(rawValue: columnString(statement, 3)) ?? .polish
+                    events.append(
+                        ActivityEvent(
+                            timestamp: timestamp,
+                            metric: metric,
+                            count: max(0, count),
+                            language: rowLanguage
+                        )
+                    )
                 } else if code == SQLITE_DONE {
                     break
                 } else {
@@ -484,8 +557,9 @@ public final class HistoryStore: @unchecked Sendable {
             let json = String(data: data, encoding: .utf8) ?? "{}"
             let statement = try prepareLocked(
                 """
-                INSERT INTO coaching_reports (generated_at, period_start, period_end, trigger, content_json)
-                VALUES (?, ?, ?, ?, ?);
+                INSERT INTO coaching_reports
+                (generated_at, period_start, period_end, trigger, content_json, language)
+                VALUES (?, ?, ?, ?, ?, ?);
                 """
             )
             defer { sqlite3_finalize(statement) }
@@ -494,6 +568,7 @@ public final class HistoryStore: @unchecked Sendable {
             sqlite3_bind_double(statement, 3, report.periodEnd.timeIntervalSince1970)
             bind(report.trigger.rawValue, to: statement, index: 4)
             bind(json, to: statement, index: 5)
+            bind(report.language.rawValue, to: statement, index: 6)
             try checkDone(sqlite3_step(statement), database: database)
             let rowID = sqlite3_last_insert_rowid(database)
             try enforceFilePermissions()
@@ -501,28 +576,38 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    public func fetchReports(limit: Int = 20) throws -> [WeeklyCoachingReport] {
+    public func fetchReports(
+        limit: Int = 20,
+        language: ProofreadingLanguage? = nil
+    ) throws -> [WeeklyCoachingReport] {
         try withLock {
-            let statement = try prepareLocked(
-                """
-                SELECT id, content_json FROM coaching_reports
-                ORDER BY generated_at DESC, id DESC LIMIT ?;
-                """
-            )
+            var sql = "SELECT id, content_json, language FROM coaching_reports"
+            if language != nil {
+                sql += " WHERE language = ?"
+            }
+            sql += " ORDER BY generated_at DESC, id DESC LIMIT ?;"
+            let statement = try prepareLocked(sql)
             defer { sqlite3_finalize(statement) }
-            sqlite3_bind_int(statement, 1, Int32(max(1, limit)))
+            var index: Int32 = 1
+            if let language {
+                bind(language.rawValue, to: statement, index: index)
+                index += 1
+            }
+            sqlite3_bind_int(statement, index, Int32(max(1, limit)))
             var reports: [WeeklyCoachingReport] = []
             while true {
                 let code = sqlite3_step(statement)
                 if code == SQLITE_ROW {
                     let id = sqlite3_column_int64(statement, 0)
                     let json = columnString(statement, 1)
+                    let rowLanguageRaw = columnString(statement, 2)
                     guard let data = json.data(using: .utf8),
                         let decoded = try? JSONDecoder().decode(WeeklyCoachingReport.self, from: data)
                     else {
                         throw HistoryStoreError.corruptData
                     }
-                    reports.append(decoded.withID(id))
+                    let columnFilter = LanguageFilter(rawValue: rowLanguageRaw) ?? decoded.language
+                    reports.append(decoded.withID(id).withLanguage(columnFilter))
                 } else if code == SQLITE_DONE {
                     break
                 } else {

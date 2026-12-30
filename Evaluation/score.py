@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Offline scorer for the synthetic Polish correction fixture suite.
+"""Offline scorer for the synthetic Polish and English correction fixture suites.
 
 Standard library only. This script makes no network calls and never reads
 environment variables or the macOS Keychain.
 
-Fixture schema (Evaluation/fixtures/polish_correction_cases.json):
+Fixture schema (Evaluation/fixtures/*_correction_cases.json):
   schema_version: 1
   cases: list of {id, category, input, expected, expectation, excluded, must_preserve?}
     expectation "corrected" -> output must equal expected.
@@ -46,14 +46,17 @@ DEFAULT_FIXTURES = (
 CASE_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FAILURE_BUCKETS = ("misses", "unwanted_edits", "invalid", "missing")
 
-CORRECTED_CATEGORIES = frozenset(
-    {"stray_english", "stray_ukrainian", "grammar_error"}
-)
+CORRECTED_CATEGORIES = frozenset({"grammar_error"})
 UNCHANGED_CATEGORIES = frozenset(
     {
+        "stray_english",
+        "stray_ukrainian",
         "valid_neutral_polish",
+        "valid_natural_english",
         "exclude_pure_english",
+        "exclude_pure_polish",
         "exclude_pure_ukrainian",
+        "exclude_short_english",
         "exclude_code",
     }
 )
@@ -102,7 +105,9 @@ def validate_fixtures(data: Any) -> list[dict[str, Any]]:
         if category.startswith("exclude_") and not excluded:
             raise ValueError(f"{case_id} exclusion category must set excluded=true")
         if not category.startswith("exclude_") and excluded:
-            raise ValueError(f"{case_id} non-exclusion category must set excluded=false")
+            raise ValueError(
+                f"{case_id} non-exclusion category must set excluded=false"
+            )
 
         text = case.get("input")
         expected = case.get("expected")
@@ -124,10 +129,14 @@ def validate_fixtures(data: Any) -> list[dict[str, Any]]:
         if not isinstance(protected, list) or not all(
             isinstance(token, str) and token.strip() for token in protected
         ):
-            raise ValueError(f"{case_id}.must_preserve must be a list of non-empty strings")
+            raise ValueError(
+                f"{case_id}.must_preserve must be a list of non-empty strings"
+            )
         for token in protected:
             if token not in expected:
-                raise ValueError(f"{case_id}.must_preserve missing from expected: {token!r}")
+                raise ValueError(
+                    f"{case_id}.must_preserve missing from expected: {token!r}"
+                )
         if category == "proper_names" and not protected:
             raise ValueError(f"{case_id} proper_names case needs must_preserve entries")
 
@@ -246,10 +255,10 @@ def score(fixtures: list[dict[str, Any]], outputs: dict[str, Any]) -> dict[str, 
     }
 
 
-def format_report(report: dict[str, Any]) -> str:
+def format_report(report: dict[str, Any], label: str = "Polish") -> str:
     summary = report["summary"]
     lines = [
-        f"Polish correction score: {summary['ok']}/{summary['total']} ok "
+        f"{label} correction score: {summary['ok']}/{summary['total']} ok "
         f"({summary['pass_rate'] * 100:.1f}%)",
         (
             f"misses={summary['misses']} unwanted_edits={summary['unwanted_edits']} "
@@ -314,17 +323,19 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        fixtures = load_fixtures(args.fixtures)
+        raw_fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
+        fixtures = validate_fixtures(raw_fixtures)
         outputs = load_outputs(args.outputs)
         report = score(fixtures, outputs)
     except (OSError, ValueError) as exc:
         print(f"score.py: error: {exc}", file=sys.stderr)
         return 2
 
+    label = "English" if raw_fixtures.get("language") == "en" else "Polish"
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
     else:
-        print(format_report(report))
+        print(format_report(report, label=label))
     return 1 if any(report[bucket] for bucket in FAILURE_BUCKETS) else 0
 
 

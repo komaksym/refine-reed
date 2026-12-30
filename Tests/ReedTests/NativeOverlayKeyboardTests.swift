@@ -6,7 +6,12 @@ import Testing
 @testable import ReedKit
 
 private final class NoopSuggestionClient: SuggestionCompleting {
-    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload? {
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload? {
         nil
     }
 }

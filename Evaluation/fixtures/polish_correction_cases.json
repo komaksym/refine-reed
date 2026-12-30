@@ -2,55 +2,61 @@
   "schema_version": 1,
   "suite": "polish_correction_quality",
   "language": "pl",
-  "description": "Compact synthetic offline fixtures for Polish correction quality. Corrected cases must match expected after trimming outer whitespace. Unchanged cases cover valid neutral Polish, proper names, and pure English/Ukrainian/code exclusions that must pass through untouched.",
+  "description": "Compact synthetic offline fixtures for Polish correction quality. Corrected cases must match expected after trimming outer whitespace. Unchanged cases cover valid neutral Polish, preserved foreign insertions, proper names, and pure English (in polishOnly mode)/Ukrainian/code exclusions that must pass through untouched.",
   "cases": [
     {
       "id": "stray-english-001",
       "category": "stray_english",
       "input": "Chcę zrobić meeting z zespołem w piątek.",
-      "expected": "Chcę zrobić spotkanie z zespołem w piątek.",
-      "expectation": "corrected",
-      "excluded": false
+      "expected": "Chcę zrobić meeting z zespołem w piątek.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["meeting"]
     },
     {
       "id": "stray-english-002",
       "category": "stray_english",
       "input": "To jest very ważne dla całego projektu.",
-      "expected": "To jest bardzo ważne dla całego projektu.",
-      "expectation": "corrected",
-      "excluded": false
+      "expected": "To jest very ważne dla całego projektu.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["very"]
     },
     {
       "id": "stray-english-003",
       "category": "stray_english",
       "input": "Muszę wysłać raport before deadline.",
-      "expected": "Muszę wysłać raport przed terminem.",
-      "expectation": "corrected",
-      "excluded": false
+      "expected": "Muszę wysłać raport before deadline.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["before deadline"]
     },
     {
       "id": "stray-ukrainian-001",
       "category": "stray_ukrainian",
       "input": "Так, to dobry pomysł.",
-      "expected": "Tak, to dobry pomysł.",
-      "expectation": "corrected",
-      "excluded": false
+      "expected": "Так, to dobry pomysł.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["Так"]
     },
     {
       "id": "stray-ukrainian-002",
       "category": "stray_ukrainian",
       "input": "Дякую za pomoc wczoraj.",
-      "expected": "Dziękuję za pomoc wczoraj.",
-      "expectation": "corrected",
-      "excluded": false
+      "expected": "Дякую za pomoc wczoraj.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["Дякую"]
     },
     {
       "id": "stray-ukrainian-003",
       "category": "stray_ukrainian",
       "input": "Proszę, zrób to вже dziś.",
-      "expected": "Proszę, zrób to już dziś.",
-      "expectation": "corrected",
-      "excluded": false
+      "expected": "Proszę, zrób to вже dziś.",
+      "expectation": "unchanged",
+      "excluded": false,
+      "must_preserve": ["вже"]
     },
     {
       "id": "grammar-001",

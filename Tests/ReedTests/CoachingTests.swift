@@ -14,8 +14,27 @@ struct CoachingTests {
             CategoryCount(category: .spelling, count: 3),
             CategoryCount(category: .inflection, count: 3),
         ]
-        let summary = CoachingReportCopy.summary(totalAccepted: 6, categoryCounts: counts, recurringEdits: [])
+        let summary = CoachingReportCopy.summary(
+            totalAccepted: 6,
+            categoryCounts: counts,
+            recurringEdits: [],
+            language: .polish
+        )
         #expect(summary == "You accepted 6 Polish corrections in the last 7 days.")
+        let allSummary = CoachingReportCopy.summary(
+            totalAccepted: 6,
+            categoryCounts: counts,
+            recurringEdits: [],
+            language: .all
+        )
+        #expect(allSummary == "You accepted 6 corrections in the last 7 days.")
+        let englishSummary = CoachingReportCopy.summary(
+            totalAccepted: 2,
+            categoryCounts: counts,
+            recurringEdits: [],
+            language: .english
+        )
+        #expect(englishSummary == "You accepted 2 English corrections in the last 7 days.")
     }
 
     private func correction(
@@ -80,6 +99,7 @@ struct CoachingTests {
             corrections: corrections,
             generatedAt: now,
             trigger: .onDemand,
+            language: .polish,
             calendar: calendar
         )
         #expect(report.trigger == .onDemand)
@@ -96,14 +116,14 @@ struct CoachingTests {
         #expect(!report.summary.contains("przyjęto"))
         #expect(report.summary.contains("The most frequent category was Inflection (2)."))
         #expect(report.summary.contains("The same edit recurred 2 times"))
-        #expect(report.summary.contains("„Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”"))
+        #expect(report.summary.contains("\"Wczoraj poszłem do sklepu.\" → \"Wczoraj poszedłem do sklepu.\""))
         #expect(report.tips.count == 2)
         #expect(report.tips[0].category == .inflection)
         #expect(report.tips[0].text.contains("Match case, gender, and number endings"))
         #expect(!report.tips[0].text.contains("Dopasuj"))
         #expect(report.tips[0].text.contains("This pattern recurred 2 times this week"))
         #expect(report.tips[1].category == .loanword)
-        #expect(report.tips[1].text.contains("Replace English or Ukrainian insertions"))
+        #expect(report.tips[1].text.contains("Legacy category"))
         #expect(!report.tips[1].text.contains("This pattern recurred"))
         #expect(report.categoryExamples.count == 2)
         let inflectionExamples = report.examples(for: .inflection)
@@ -212,6 +232,7 @@ struct CoachingTests {
                 corrections: corrections,
                 generatedAt: now,
                 trigger: .onDemand,
+                language: .polish,
                 calendar: calendar
             )
         }
@@ -301,13 +322,13 @@ struct CoachingTests {
         #expect(!report.summary.contains("Najczęstsza"))
         #expect(report.summary.contains("The most frequent category was Inflection (2)."))
         let recurringSummary =
-            "The same edit recurred 2 times: „Wczoraj poszłem do sklepu.” → „Wczoraj poszedłem do sklepu.”."
+            "The same edit recurred 2 times: \"Wczoraj poszłem do sklepu.\" → \"Wczoraj poszedłem do sklepu.\"."
         #expect(report.summary.contains(recurringSummary))
         #expect(report.tips.count == 2)
         #expect(report.tips[0].text.contains("Match case, gender, and number endings"))
         #expect(!report.tips[0].text.contains("Dopasuj"))
         #expect(report.tips[0].text.contains("This pattern recurred 2 times this week"))
-        #expect(report.tips[1].text.contains("Replace English or Ukrainian insertions"))
+        #expect(report.tips[1].text.contains("Legacy category"))
         let examples = report.examples(for: .inflection)
         #expect(examples.count == 1)
         #expect(examples.first?.original == "Wczoraj poszłem do sklepu.")

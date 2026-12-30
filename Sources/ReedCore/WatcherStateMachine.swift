@@ -9,6 +9,7 @@ public struct FieldSnapshot: Equatable, Sendable {
     public let caretRect: CGRect?
     /// UTF-16 range of the edited sentence in `text`, when already known by the watcher.
     public let sentenceRange: NSRange?
+    public let language: ProofreadingLanguage
 
     public init(
         fieldID: String,
@@ -17,7 +18,8 @@ public struct FieldSnapshot: Equatable, Sendable {
         selection: NSRange,
         fieldFrame: CGRect? = nil,
         caretRect: CGRect? = nil,
-        sentenceRange: NSRange? = nil
+        sentenceRange: NSRange? = nil,
+        language: ProofreadingLanguage = .polish
     ) {
         self.fieldID = fieldID
         self.appBundleID = appBundleID
@@ -26,6 +28,7 @@ public struct FieldSnapshot: Equatable, Sendable {
         self.fieldFrame = fieldFrame
         self.caretRect = caretRect
         self.sentenceRange = sentenceRange
+        self.language = language
     }
 
     public func with(text: String? = nil, selection: NSRange? = nil) -> FieldSnapshot {
@@ -39,7 +42,8 @@ public struct FieldSnapshot: Equatable, Sendable {
             selection: newSelection,
             fieldFrame: fieldFrame,
             caretRect: caretRect,
-            sentenceRange: preserveSentence ? sentenceRange : nil
+            sentenceRange: preserveSentence ? sentenceRange : nil,
+            language: language
         )
     }
 
@@ -51,7 +55,21 @@ public struct FieldSnapshot: Equatable, Sendable {
             selection: selection,
             fieldFrame: fieldFrame,
             caretRect: caretRect,
-            sentenceRange: range
+            sentenceRange: range,
+            language: language
+        )
+    }
+
+    public func withLanguage(_ language: ProofreadingLanguage) -> FieldSnapshot {
+        FieldSnapshot(
+            fieldID: fieldID,
+            appBundleID: appBundleID,
+            text: text,
+            selection: selection,
+            fieldFrame: fieldFrame,
+            caretRect: caretRect,
+            sentenceRange: sentenceRange,
+            language: language
         )
     }
 
@@ -70,7 +88,8 @@ public struct FieldSnapshot: Equatable, Sendable {
         guard lhs.fieldID == rhs.fieldID,
             lhs.appBundleID == rhs.appBundleID,
             lhs.text == rhs.text,
-            lhs.selection == rhs.selection
+            lhs.selection == rhs.selection,
+            lhs.language == rhs.language
         else { return false }
         if let left = lhs.sentenceRange, let right = rhs.sentenceRange, left != right {
             return false
@@ -126,7 +145,7 @@ public enum WatcherError: Error, Equatable, Sendable {
     public var message: String {
         switch self {
         case .missingAPIKey:
-            return "Add your OpenRouter API key in Settings to check Polish text."
+            return "Add your OpenRouter API key in Settings to check Polish or English text."
         case .keychain(let detail):
             return detail.isEmpty ? "Could not read the API key from Keychain." : detail
         case .invalidConfiguration(let reason):
@@ -178,6 +197,7 @@ public struct Suggestion: Equatable, Sendable {
     public let sentenceRange: NSRange
     /// Full field text at reply time, used to verify context before applying.
     public let fieldText: String?
+    public let language: ProofreadingLanguage
 
     public var sentenceOffset: Int { sentenceRange.location }
 
@@ -190,7 +210,8 @@ public struct Suggestion: Equatable, Sendable {
         selection: NSRange,
         revision: Int,
         sentenceRange: NSRange? = nil,
-        fieldText: String? = nil
+        fieldText: String? = nil,
+        language: ProofreadingLanguage = .polish
     ) {
         self.original = original
         self.suggested = suggested
@@ -201,6 +222,7 @@ public struct Suggestion: Equatable, Sendable {
         self.revision = revision
         self.sentenceRange = sentenceRange ?? NSRange(location: 0, length: original.utf16.count)
         self.fieldText = fieldText
+        self.language = language
     }
 }
 
@@ -217,6 +239,7 @@ public struct AppliedSuggestion: Equatable, Sendable {
     public let fullSuggested: String
     public let field: FieldSnapshot
     public let sentenceRange: NSRange
+    public let language: ProofreadingLanguage
 
     public init(
         original: String,
@@ -228,7 +251,8 @@ public struct AppliedSuggestion: Equatable, Sendable {
         fullSuggested: String,
         field: FieldSnapshot,
         suggestedText: String? = nil,
-        sentenceRange: NSRange? = nil
+        sentenceRange: NSRange? = nil,
+        language: ProofreadingLanguage = .polish
     ) {
         self.original = original
         self.newText = newText
@@ -240,6 +264,7 @@ public struct AppliedSuggestion: Equatable, Sendable {
         self.fullSuggested = fullSuggested
         self.field = field
         self.sentenceRange = sentenceRange ?? NSRange(location: 0, length: original.utf16.count)
+        self.language = language
     }
 }
 
@@ -292,10 +317,13 @@ public struct WatcherStateMachine: Sendable {
     public private(set) var phase: WatcherPhase = .idle
     public private(set) var active: FieldSnapshot?
     public private(set) var revision: Int = 0
+    public var languageMode: ProofreadingLanguageMode
     private var suppressedText: String?
     private var suppressedFieldID: String?
 
-    public init() {}
+    public init(languageMode: ProofreadingLanguageMode = .auto) {
+        self.languageMode = languageMode
+    }
 
     @discardableResult
     public mutating func handle(_ event: WatcherEvent) -> [WatcherEffect] {
@@ -390,17 +418,18 @@ public struct WatcherStateMachine: Sendable {
             explicitRange: snapshot.sentenceRange,
             previousText: previous?.fieldID == snapshot.fieldID ? previous?.text : nil
         )
-        active = snapshot.withSentenceRange(excerpt.range)
-
-        switch LanguageGate.evaluate(excerpt.text) {
+        switch LanguageGate.evaluate(excerpt.text, mode: languageMode) {
         case .suppress:
+            active = snapshot.withSentenceRange(excerpt.range)
             phase = .idle
             return [.cancelPending]
-        case .allow:
+        case .allow(let language):
+            let resolved = snapshot.withSentenceRange(excerpt.range).withLanguage(language)
+            active = resolved
             phase = .debouncing
             return [
                 .cancelPending,
-                .scheduleDebounce(revision: revision, snapshot: active ?? snapshot.withSentenceRange(excerpt.range)),
+                .scheduleDebounce(revision: revision, snapshot: resolved),
             ]
         }
     }
@@ -465,19 +494,22 @@ public struct WatcherStateMachine: Sendable {
                 original: original,
                 suggestion: suggested,
                 modelCategory: payload.category,
-                edits: edits
+                edits: edits,
+                language: active.language
             )
             let explanation = payload.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackExplanation = PromptBuilder.fallbackExplanation(for: active.language)
             let suggestion = Suggestion(
                 original: original,
                 suggested: suggested,
-                explanation: explanation.isEmpty ? "Natural, neutral Polish." : explanation,
+                explanation: explanation.isEmpty ? fallbackExplanation : explanation,
                 category: category,
                 edits: edits,
                 selection: active.selection,
                 revision: revision,
                 sentenceRange: excerpt.range,
-                fieldText: active.text
+                fieldText: active.text,
+                language: active.language
             )
             phase = .suggesting(suggestion)
             return []
@@ -519,7 +551,8 @@ public struct WatcherStateMachine: Sendable {
                 original: suggestion.original,
                 suggestion: suggestion.suggested,
                 modelCategory: nil,
-                edits: selectedEdits
+                edits: selectedEdits,
+                language: suggestion.language
             )
         }
 
@@ -577,7 +610,8 @@ public struct WatcherStateMachine: Sendable {
             fullSuggested: suggestion.suggested,
             field: current,
             suggestedText: change.text,
-            sentenceRange: sentenceRange
+            sentenceRange: sentenceRange,
+            language: suggestion.language
         )
         return [.apply(applied)]
     }

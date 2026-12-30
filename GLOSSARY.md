@@ -1,6 +1,6 @@
-# Polish Writing Assistant
+# Refine Reed
 
-Real-time Polish proofreading, natural-language rewriting, and ongoing writing coaching for everyday text input. It detects Polish errors as you type and turns accepted fixes into weekly learning feedback.
+Local proofreading, correction history, and weekly writing coaching for Polish and English text input. It checks the active field after a typing pause and turns accepted fixes into progress feedback.
 
 ## Language
 
@@ -13,29 +13,29 @@ The set of applications and sensitive fields—such as terminals, code editors, 
 _Avoid_: Blocklist, ignore list, denylist
 
 **Language Gate**:
-The local filter run by the **Typing Watcher** that suppresses pure English, pure Ukrainian, and code while letting Polish and **Code-Switched Polish** proceed to correction.
+The local filter run by the **Typing Watcher** that routes Polish and English excerpts to proofreading while suppressing pure Ukrainian, code, short fragments, and languages disabled by the **Proofreading Language Mode**.
 _Avoid_: Language detector, locale filter, classifier
 
-**Code-Switched Polish**:
-A Polish sentence containing one or more English or Ukrainian words used when the writer lacks the Polish term. It is treated as Polish and rewritten into natural neutral Polish.
-_Avoid_: Mixed-language text, foreign input, hybrid sentence
+**Proofreading Language Mode**:
+The user setting that controls which languages the **Language Gate** lets through: Auto checks Polish and English, Polish only suppresses English, and English only suppresses Polish.
+_Avoid_: Target language, locale setting
 
 **Correction Suggestion**:
-A proposed neutral-Polish rewrite of the active text—including **Code-Switched Polish**—paired with a diff, a brief explanation, and a **Mistake Category**.
-_Avoid_: Fix, autocomplete, grammar alert
+A proposed grammar, spelling, punctuation, or clarity fix for Polish or English text, paired with a diff, a brief explanation in English, and a **Mistake Category**; foreign names and words stay intact.
+_Avoid_: Fix, autocomplete, grammar alert, translation
 
 **Floating Suggestion Card**:
 The compact overlay anchored near the text cursor that shows a **Correction Suggestion** and lets the writer apply or dismiss it without leaving the active app.
 _Avoid_: Popup, tooltip, popover, banner
 
 **Mistake Category**:
-The Polish error classification assigned to a **Correction Suggestion**: punctuation, spelling, inflection, syntax, style, or English/Ukrainian loanword.
+The classification assigned to a **Correction Suggestion**: punctuation, spelling, inflection (shown as Grammar for English), syntax, or style. Legacy histories may still contain the retired English/Ukrainian loanword category.
 _Avoid_: Error type, rule tag, violation kind
 
 **Correction History**:
-The local record of accepted **Correction Suggestions** and their **Mistake Categories**, used for progress stats and each **Weekly Coaching Report**.
+The local SQLite record of accepted **Correction Suggestions**, their **Proofreading Language**, and their **Mistake Categories**, used for progress stats and each **Weekly Coaching Report**.
 _Avoid_: Edit log, suggestion archive, audit trail
 
 **Weekly Coaching Report**:
-A scheduled or on-demand Polish review generated from the last 7 days of **Correction History**, summarizing recurring **Mistake Categories** and concrete tips.
+A scheduled or on-demand review generated from the last 7 days of **Correction History**, summarizing recurring **Mistake Categories** and concrete tips, optionally filtered to Polish or English.
 _Avoid_: Weekly summary, digest, progress report

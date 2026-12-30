@@ -77,15 +77,26 @@ final class InMemorySecretStore: SecretStore {
 }
 
 final class StubSuggestionClient: SuggestionCompleting, @unchecked Sendable {
-    typealias Handler = @Sendable (AppConfig, String, String) async throws -> SuggestionPayload?
+    typealias Handler = @Sendable (AppConfig, String, String, ProofreadingLanguage) async throws -> SuggestionPayload?
     private let handler: Handler
 
     init(handler: @escaping Handler) {
         self.handler = handler
     }
 
-    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload? {
-        try await handler(config, apiKey, text)
+    init(handler: @escaping @Sendable (AppConfig, String, String) async throws -> SuggestionPayload?) {
+        self.handler = { config, key, text, _ in
+            try await handler(config, key, text)
+        }
+    }
+
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload? {
+        try await handler(config, apiKey, text, language)
     }
 }
 

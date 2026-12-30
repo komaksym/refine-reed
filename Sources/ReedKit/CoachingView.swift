@@ -68,6 +68,24 @@ public struct CoachingView: View {
                 .accessibilityLabel("Generate report")
                 .accessibilityIdentifier("titlebar.generateReportButton")
             }
+            ReedDivider(inset: .full)
+            HStack(alignment: .center, spacing: ReedTheme.Spacing.lg) {
+                Text("Language")
+                    .font(ReedTheme.Fonts.rowTitle)
+                    .foregroundStyle(ReedTheme.ink)
+                Spacer(minLength: ReedTheme.Spacing.sm)
+                ReedOptionSegmentedControl(
+                    options: LanguageFilter.allCases,
+                    selection: Binding(
+                        get: { model.coachingLanguageFilter },
+                        set: { model.setCoachingLanguageFilter($0) }
+                    ),
+                    title: { $0.title },
+                    identifier: { "coaching.language.\($0.rawValue)" },
+                    accessibilityLabel: "Coaching language filter",
+                    segmentWidth: 80
+                )
+            }
             if let message = model.coachingMessage {
                 HStack(spacing: ReedTheme.Spacing.sm) {
                     Image(
@@ -166,7 +184,7 @@ public struct CoachingView: View {
                 }
                 Spacer(minLength: ReedTheme.Spacing.sm)
                 if let top = report.topCategory {
-                    Text("Top: \(top.category.title)")
+                    Text("Top: \(top.category.displayTitle(for: report.language))")
                         .font(ReedTheme.Fonts.caption)
                         .foregroundStyle(ReedTheme.secondaryInk)
                         .lineLimit(1)
@@ -194,7 +212,8 @@ public struct CoachingView: View {
                         CategoryStatRow(
                             category: item.category,
                             count: item.count,
-                            total: max(1, report.totalAccepted)
+                            total: max(1, report.totalAccepted),
+                            languageFilter: report.language
                         )
                         .padding(.horizontal, ReedTheme.Spacing.lg)
                     }
@@ -210,7 +229,7 @@ public struct CoachingView: View {
                     ReedDivider()
                 }
                 VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
-                    ReedCategoryHeader(category: group.category)
+                    ReedCategoryHeader(category: group.category, language: report.language)
                     VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
                         ForEach(group.examples) { example in
                             HStack(alignment: .top, spacing: ReedTheme.Spacing.sm) {
@@ -224,7 +243,7 @@ public struct CoachingView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("„\(example.original)” → „\(example.suggestion)”")
+                            .accessibilityLabel("\"\(example.original)\" → \"\(example.suggestion)\"")
                         }
                     }
                 }
@@ -263,7 +282,7 @@ public struct CoachingView: View {
                             ReedDivider()
                         }
                         VStack(alignment: .leading, spacing: ReedTheme.Spacing.sm) {
-                            ReedCategoryHeader(category: tip.category)
+                            ReedCategoryHeader(category: tip.category, language: report.language)
                             HStack(alignment: .top, spacing: ReedTheme.Spacing.sm) {
                                 ReedListMarker()
                                 Text(tip.text)

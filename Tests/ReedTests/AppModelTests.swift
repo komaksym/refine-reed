@@ -102,6 +102,21 @@ struct AppModelTests {
         #expect(fixture.configStore.load().promptOverride.isEmpty)
         #expect(model.promptOverrideMessage == "Custom prompt cleared. Using the built-in prompt.")
 
+        model.updateEnglishPromptOverride("Preserve UK spelling.")
+        #expect(fixture.configStore.load().englishPromptOverride == "Preserve UK spelling.")
+        #expect(model.englishPromptOverrideMessage == nil)
+        model.resetEnglishPromptOverride()
+        #expect(fixture.configStore.load().englishPromptOverride.isEmpty)
+        #expect(model.englishPromptOverrideMessage == "Custom English prompt cleared. Using the built-in prompt.")
+
+        #expect(model.config.languageMode == .auto)
+        model.updateLanguageMode(.englishOnly)
+        #expect(fixture.configStore.load().languageMode == .englishOnly)
+        model.updateLanguageMode(.polishOnly)
+        #expect(fixture.configStore.load().languageMode == .polishOnly)
+        model.updateLanguageMode(.auto)
+        #expect(fixture.configStore.load().languageMode == .auto)
+
         model.updateExcludedBundleIDs(text: "com.example.Editor\n\n com.other.App \ncom.example.Editor")
         #expect(fixture.configStore.load().excludedBundleIDs == ["com.example.Editor", "com.other.App"])
         #expect(model.exclusionMessage == nil)
@@ -269,6 +284,55 @@ struct AppModelTests {
         #expect(model.corrections.isEmpty)
         #expect(model.stats.totalAccepted == 0)
         #expect(model.historyMessage == "Local history and reports cleared.")
+    }
+
+    @Test("Insights and Coaching filter Polish and English rows independently")
+    func languageFilters() throws {
+        let fixture = try makeFixture()
+        let model = fixture.model
+        let now = makeDate(2026, 12, 23, 12)
+        try fixture.history.recordAccepted(
+            original: "Lubie kawe.",
+            suggestion: "Lubię kawę.",
+            explanation: "Added diacritics.",
+            category: .spelling,
+            edits: TextDiff.edits(original: "Lubie kawe.", suggestion: "Lubię kawę."),
+            language: .polish,
+            at: now.addingTimeInterval(-3600)
+        )
+        try fixture.history.recordAccepted(
+            original: "She depend from me.",
+            suggestion: "She depends on me.",
+            explanation: "Fixed agreement and preposition.",
+            category: .inflection,
+            edits: TextDiff.edits(original: "She depend from me.", suggestion: "She depends on me."),
+            language: .english,
+            at: now.addingTimeInterval(-1800)
+        )
+
+        model.setInsightLanguageFilter(.all)
+        #expect(model.corrections.count == 2)
+        model.setInsightLanguageFilter(.polish)
+        #expect(model.corrections.count == 1)
+        #expect(model.corrections.first?.language == .polish)
+        model.setInsightLanguageFilter(.english)
+        #expect(model.corrections.count == 1)
+        #expect(model.corrections.first?.language == .english)
+
+        model.setCoachingLanguageFilter(.english)
+        model.generateCoachingNow()
+        #expect(model.reports.count == 1)
+        #expect(model.selectedReport?.language == .english)
+        #expect(model.selectedReport?.totalAccepted == 1)
+
+        model.setCoachingLanguageFilter(.polish)
+        #expect(model.reports.isEmpty)
+        model.generateCoachingNow()
+        #expect(model.reports.count == 1)
+        #expect(model.selectedReport?.language == .polish)
+
+        model.setCoachingLanguageFilter(.all)
+        #expect(model.reports.count == 2)
     }
 
     @Test("On-demand and scheduled coaching reports update selection and archive")

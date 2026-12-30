@@ -280,9 +280,11 @@ struct ReedBadge<Content: View>: View {
 
 public struct CategoryBadge: View {
     public let category: MistakeCategory
+    public let language: ProofreadingLanguage?
 
-    public init(category: MistakeCategory) {
+    public init(category: MistakeCategory, language: ProofreadingLanguage? = nil) {
         self.category = category
+        self.language = language
     }
 
     public var body: some View {
@@ -290,10 +292,15 @@ public struct CategoryBadge: View {
             HStack(spacing: ReedTheme.Spacing.xs) {
                 Image(systemName: category.symbolName)
                     .font(ReedTheme.Fonts.captionMedium)
-                Text(category.title)
+                Text(label)
                     .font(ReedTheme.Fonts.captionMedium)
             }
         }
+    }
+
+    private var label: String {
+        if let language { return category.title(for: language) }
+        return category.title
     }
 }
 
@@ -683,6 +690,7 @@ private struct ReedRowButtonChrome: View {
 private struct ReedSegmentButtonChrome: View {
     let configuration: ButtonStyleConfiguration
     let isSelected: Bool
+    let segmentWidth: CGFloat
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
     @Environment(\.reedForcedControlState) private var forcedState
@@ -713,7 +721,7 @@ private struct ReedSegmentButtonChrome: View {
             .font(ReedTheme.Fonts.control)
             .foregroundStyle(foreground)
             .lineLimit(1)
-            .frame(width: 104, height: ReedTheme.Size.segmentHeight)
+            .frame(width: segmentWidth, height: ReedTheme.Size.segmentHeight)
             .background(
                 RoundedRectangle(cornerRadius: ReedTheme.Radius.inner, style: .continuous)
                     .fill(fill)
@@ -756,13 +764,73 @@ private struct ReedSegmentButtonChrome: View {
 
 public struct ReedSegmentButtonStyle: ButtonStyle {
     public let isSelected: Bool
+    public let segmentWidth: CGFloat
 
-    public init(isSelected: Bool) {
+    public init(isSelected: Bool, segmentWidth: CGFloat = 104) {
         self.isSelected = isSelected
+        self.segmentWidth = segmentWidth
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        ReedSegmentButtonChrome(configuration: configuration, isSelected: isSelected)
+        ReedSegmentButtonChrome(
+            configuration: configuration,
+            isSelected: isSelected,
+            segmentWidth: segmentWidth
+        )
+    }
+}
+
+public struct ReedOptionSegmentedControl<Option: Hashable>: View {
+    public let options: [Option]
+    @Binding public var selection: Option
+    public let title: (Option) -> String
+    public let identifier: (Option) -> String
+    public let accessibilityLabelText: String
+    public let segmentWidth: CGFloat
+
+    public init(
+        options: [Option],
+        selection: Binding<Option>,
+        title: @escaping (Option) -> String,
+        identifier: @escaping (Option) -> String,
+        accessibilityLabel: String,
+        segmentWidth: CGFloat = 104
+    ) {
+        self.options = options
+        self._selection = selection
+        self.title = title
+        self.identifier = identifier
+        self.accessibilityLabelText = accessibilityLabel
+        self.segmentWidth = segmentWidth
+    }
+
+    public var body: some View {
+        HStack(spacing: ReedTheme.Spacing.xs) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    selection = option
+                } label: {
+                    Text(title(option))
+                }
+                .buttonStyle(
+                    ReedSegmentButtonStyle(
+                        isSelected: selection == option,
+                        segmentWidth: segmentWidth
+                    )
+                )
+                .accessibilityLabel(title(option))
+                .accessibilityIdentifier(identifier(option))
+                .accessibilityAddTraits(selection == option ? [.isSelected] : [])
+            }
+        }
+        .padding(ReedTheme.Spacing.xxs)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
+                .fill(ReedTheme.segmentTrack)
+        )
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityLabelText)
     }
 }
 
@@ -774,27 +842,13 @@ public struct ReedSegmentedControl: View {
     }
 
     public var body: some View {
-        HStack(spacing: ReedTheme.Spacing.xs) {
-            ForEach(Array(InsightRange.allCases.enumerated()), id: \.offset) { _, range in
-                Button {
-                    selection = range
-                } label: {
-                    Text(range.title)
-                }
-                .buttonStyle(ReedSegmentButtonStyle(isSelected: selection == range))
-                .accessibilityLabel(range.title)
-                .accessibilityIdentifier("insights.range.\(range.rawValue)")
-                .accessibilityAddTraits(selection == range ? [.isSelected] : [])
-            }
-        }
-        .padding(ReedTheme.Spacing.xxs)
-        .background(
-            RoundedRectangle(cornerRadius: ReedTheme.Radius.control, style: .continuous)
-                .fill(ReedTheme.segmentTrack)
+        ReedOptionSegmentedControl(
+            options: InsightRange.allCases,
+            selection: $selection,
+            title: { $0.title },
+            identifier: { "insights.range.\($0.rawValue)" },
+            accessibilityLabel: "Time range"
         )
-        .fixedSize()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Time range")
     }
 }
 
@@ -863,6 +917,7 @@ public struct ReedSearchField: View {
 
 struct ReedCategoryHeader: View {
     let category: MistakeCategory
+    var language: LanguageFilter = .all
 
     var body: some View {
         HStack(spacing: ReedTheme.Spacing.sm) {
@@ -870,7 +925,7 @@ struct ReedCategoryHeader: View {
                 .font(ReedTheme.Fonts.bodyMedium)
                 .foregroundStyle(ReedTheme.accent)
                 .frame(width: ReedTheme.Size.iconColumn, height: ReedTheme.Spacing.lg, alignment: .center)
-            Text(category.title)
+            Text(category.displayTitle(for: language))
                 .font(ReedTheme.Fonts.sectionHeader)
                 .foregroundStyle(ReedTheme.secondaryInk)
         }

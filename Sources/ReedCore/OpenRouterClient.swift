@@ -103,7 +103,12 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
 }
 
 public protocol SuggestionCompleting: Sendable {
-    func suggest(config: AppConfig, apiKey: String, text: String) async throws -> SuggestionPayload?
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload?
 }
 
 public struct OpenRouterClient: SuggestionCompleting, Sendable {
@@ -144,7 +149,8 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
     public func suggest(
         config: AppConfig,
         apiKey: String,
-        text: String
+        text: String,
+        language: ProofreadingLanguage = .polish
     ) async throws -> SuggestionPayload? {
         guard Self.isAllowedEndpoint(endpoint) else {
             throw WatcherError.invalidConfiguration("OpenRouter endpoint must use HTTPS.")
@@ -158,7 +164,7 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
 
         let payload = CompletionRequest(
             model: model,
-            messages: PromptBuilder.messages(config: config, text: text),
+            messages: PromptBuilder.messages(config: config, text: text, language: language),
             temperature: 0.1,
             maxTokens: 900,
             stream: false
@@ -207,7 +213,7 @@ public struct OpenRouterClient: SuggestionCompleting, Sendable {
         guard let content = decoded.choices.first?.message.content else {
             throw WatcherError.invalidResponse("OpenRouter returned no choices.")
         }
-        return try SuggestionPayloadParser.parse(content, original: text)
+        return try SuggestionPayloadParser.parse(content, original: text, language: language)
     }
 
     public static let loopbackHosts: Set<String> = [

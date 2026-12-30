@@ -39,11 +39,18 @@ public struct ActivityEvent: Equatable, Sendable {
     public let timestamp: Date
     public let metric: ActivityMetric
     public let count: Int
+    public let language: ProofreadingLanguage
 
-    public init(timestamp: Date, metric: ActivityMetric, count: Int = 1) {
+    public init(
+        timestamp: Date,
+        metric: ActivityMetric,
+        count: Int = 1,
+        language: ProofreadingLanguage = .polish
+    ) {
         self.timestamp = timestamp
         self.metric = metric
         self.count = count
+        self.language = language
     }
 }
 
@@ -81,21 +88,38 @@ public struct RecurringEdit: Codable, Equatable, Sendable, Identifiable {
     public let category: MistakeCategory
     public let count: Int
     public let lastSeen: Date
+    public let language: ProofreadingLanguage
 
-    public var id: String { "\(original)\u{1F}\(suggestion)" }
+    public var id: String { "\(language.rawValue)\u{1F}\(original)\u{1F}\(suggestion)" }
+
+    private enum CodingKeys: String, CodingKey {
+        case original, suggestion, category, count, lastSeen, language
+    }
 
     public init(
         original: String,
         suggestion: String,
         category: MistakeCategory,
         count: Int,
-        lastSeen: Date
+        lastSeen: Date,
+        language: ProofreadingLanguage = .polish
     ) {
         self.original = original
         self.suggestion = suggestion
         self.category = category
         self.count = count
         self.lastSeen = lastSeen
+        self.language = language
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        original = try container.decode(String.self, forKey: .original)
+        suggestion = try container.decode(String.self, forKey: .suggestion)
+        category = try container.decode(MistakeCategory.self, forKey: .category)
+        count = try container.decode(Int.self, forKey: .count)
+        lastSeen = try container.decode(Date.self, forKey: .lastSeen)
+        language = try container.decodeIfPresent(ProofreadingLanguage.self, forKey: .language) ?? .polish
     }
 }
 
@@ -108,6 +132,7 @@ public struct InsightStats: Equatable, Sendable {
     public let recurringEdits: [RecurringEdit]
     public let buckets: [InsightBucket]
     public let checkedBuckets: [InsightBucket]
+    public let language: ProofreadingLanguage?
 
     public init(
         totalAccepted: Int,
@@ -117,7 +142,8 @@ public struct InsightStats: Equatable, Sendable {
         categoryCounts: [CategoryCount],
         recurringEdits: [RecurringEdit],
         buckets: [InsightBucket],
-        checkedBuckets: [InsightBucket] = []
+        checkedBuckets: [InsightBucket] = [],
+        language: ProofreadingLanguage? = nil
     ) {
         self.totalAccepted = totalAccepted
         self.sentencesChecked = sentencesChecked
@@ -127,10 +153,15 @@ public struct InsightStats: Equatable, Sendable {
         self.recurringEdits = recurringEdits
         self.buckets = buckets
         self.checkedBuckets = checkedBuckets
+        self.language = language
     }
 
     public var displayCategories: [MistakeCategory] {
-        categoryCounts.map(\.category) + MistakeCategory.allCases.filter { count(for: $0) == 0 }
+        let nonZero = categoryCounts.map(\.category)
+        let remaining = MistakeCategory.allCases.filter { category in
+            count(for: category) == 0 && category != .loanword
+        }
+        return nonZero + remaining
     }
 
     public func count(for category: MistakeCategory) -> Int {
@@ -142,6 +173,7 @@ public enum InsightsCalculator {
     public static func stats(
         corrections: [AcceptedCorrection],
         range: InsightRange,
+        language: ProofreadingLanguage? = nil,
         now: Date,
         calendar: Calendar = .current
     ) -> InsightStats {
@@ -149,6 +181,7 @@ public enum InsightsCalculator {
             corrections: corrections,
             activity: [],
             range: range,
+            language: language,
             now: now,
             calendar: calendar
         )
@@ -158,6 +191,7 @@ public enum InsightsCalculator {
         corrections: [AcceptedCorrection],
         activity: [ActivityEvent],
         range: InsightRange,
+        language: ProofreadingLanguage? = nil,
         now: Date,
         calendar: Calendar = .current
     ) -> InsightStats {
@@ -200,19 +234,25 @@ public enum InsightsCalculator {
             categoryCounts: categoryCounts,
             recurringEdits: recurring,
             buckets: buckets,
-            checkedBuckets: checkedBuckets
+            checkedBuckets: checkedBuckets,
+            language: language
         )
     }
 
     public static func recurringEdits(from corrections: [AcceptedCorrection]) -> [RecurringEdit] {
         struct Key: Hashable {
+            let language: ProofreadingLanguage
             let original: String
             let suggestion: String
         }
 
         var groups: [Key: (count: Int, lastSeen: Date, category: MistakeCategory)] = [:]
         for correction in corrections {
-            let key = Key(original: correction.original, suggestion: correction.suggestion)
+            let key = Key(
+                language: correction.language,
+                original: correction.original,
+                suggestion: correction.suggestion
+            )
             if let existing = groups[key] {
                 groups[key] = (
                     count: existing.count + 1,
@@ -233,12 +273,14 @@ public enum InsightsCalculator {
                     suggestion: key.suggestion,
                     category: value.category,
                     count: value.count,
-                    lastSeen: value.lastSeen
+                    lastSeen: value.lastSeen,
+                    language: key.language
                 )
             }
             .sorted { lhs, rhs in
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
                 if lhs.lastSeen != rhs.lastSeen { return lhs.lastSeen > rhs.lastSeen }
+                if lhs.language != rhs.language { return lhs.language.rawValue < rhs.language.rawValue }
                 if lhs.original != rhs.original { return lhs.original < rhs.original }
                 return lhs.suggestion < rhs.suggestion
             }
