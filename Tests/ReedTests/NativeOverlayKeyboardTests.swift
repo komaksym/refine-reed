@@ -378,6 +378,48 @@ struct NativeOverlayKeyboardTests {
         #expect(driver.activeHotKeys.isEmpty)
     }
 
+    @Test("Hidden card prevents SuggestionKeyMonitor from registering hotkeys")
+    func hiddenCardRegistersNoHotKeys() {
+        let suggestion = makeSuggestion()
+        var cardVisible = false
+        let driver = FakeSuggestionHotKeyDriver()
+        var actions: [SuggestionKeyAction] = []
+        let monitor = SuggestionKeyMonitor(
+            cardVisibleProvider: { cardVisible },
+            phaseProvider: { .suggesting(suggestion) },
+            canApplyProvider: { true },
+            actionHandler: { actions.append($0) },
+            driver: driver
+        )
+
+        monitor.start()
+        #expect(!monitor.isMonitoring)
+        #expect(driver.installAttempts == 0)
+        #expect(driver.registrationAttempts.isEmpty)
+        #expect(!driver.isHandlerInstalled)
+        #expect(actions.isEmpty)
+
+        cardVisible = true
+        monitor.start()
+        #expect(monitor.isMonitoring)
+        #expect(driver.activeHotKeys == [SuggestionHotKey.tab, SuggestionHotKey.escape])
+
+        cardVisible = false
+        #expect(!driver.send(SuggestionHotKey.tab.id))
+        #expect(!monitor.isMonitoring)
+        #expect(driver.activeHotKeys.isEmpty)
+        #expect(actions.isEmpty)
+
+        cardVisible = true
+        monitor.start()
+        #expect(monitor.isMonitoring)
+        cardVisible = false
+        monitor.start()
+        #expect(!monitor.isMonitoring)
+        #expect(driver.activeHotKeys.isEmpty)
+        #expect(actions.isEmpty)
+    }
+
     @Test("Wave geometry stays under affected word rects with red removed and blue inserted waves")
     func waveGeometry() throws {
         let firstWord = CGRect(x: 100, y: 200, width: 64, height: 18)
@@ -402,13 +444,32 @@ struct NativeOverlayKeyboardTests {
         #expect(UnderlineOverlayGeometry.waves(for: []).isEmpty)
 
         let zeroWidthCaret = CGRect(x: 300, y: 200, width: 0, height: 18)
-        let insertionWave = try #require(
-            UnderlineOverlayGeometry.waves(
-                for: [UnderlineSpan(range: NSRange(location: 16, length: 0), kind: .inserted, rects: [zeroWidthCaret])]
-            ).first
+        let insertionSpan = UnderlineSpan(
+            range: NSRange(location: 16, length: 0),
+            kind: .inserted,
+            rects: [zeroWidthCaret]
         )
+        let insertionWave = try #require(UnderlineOverlayGeometry.waves(for: [insertionSpan]).first)
         #expect(insertionWave.frame.width >= 8)
         #expect(insertionWave.frame.midX == zeroWidthCaret.midX)
+
+        let insertionBounds = try #require(UnderlineOverlayGeometry.affectedBounds(of: [insertionSpan]))
+        #expect(insertionBounds.width == insertionWave.frame.width)
+        #expect(insertionBounds.minX == insertionWave.frame.minX)
+        #expect(insertionBounds.midX == zeroWidthCaret.midX)
+
+        let insertionHit = try #require(UnderlineOverlayGeometry.hitRects(for: [insertionSpan]).first)
+        #expect(insertionHit.contains(CGPoint(x: insertionWave.frame.midX, y: insertionWave.frame.midY)))
+        #expect(insertionHit.contains(CGPoint(x: insertionWave.frame.midX, y: zeroWidthCaret.maxY + 8)))
+
+        let zeroWidthRemoved = UnderlineSpan(
+            range: NSRange(location: 16, length: 1),
+            kind: .removed,
+            rects: [zeroWidthCaret]
+        )
+        #expect(UnderlineOverlayGeometry.waves(for: [zeroWidthRemoved]).isEmpty)
+        #expect(UnderlineOverlayGeometry.affectedBounds(of: [zeroWidthRemoved]) == nil)
+        #expect(UnderlineOverlayGeometry.hitRects(for: [zeroWidthRemoved]).isEmpty)
 
         let removed = try #require(UnderlineOverlayGeometry.color(for: .removed).usingColorSpace(.sRGB))
         let inserted = try #require(UnderlineOverlayGeometry.color(for: .inserted).usingColorSpace(.sRGB))
@@ -416,16 +477,61 @@ struct NativeOverlayKeyboardTests {
         #expect(inserted.blueComponent > inserted.redComponent)
     }
 
-    @Test("Hovering affected words reveals the card once and resets after leaving")
+    @Test("Fallback indicator spans stay compact for caret and field rects")
+    func fallbackIndicatorGeometry() throws {
+        let zeroWidthCaret = CGRect(x: 240, y: 300, width: 0, height: 18)
+        let largeField = CGRect(x: 100, y: 200, width: 600, height: 220)
+
+        let caretSpan = try #require(
+            UnderlineOverlayController.fallbackSpans(caretRect: zeroWidthCaret, fieldFrame: largeField).first
+        )
+        let caretBounds = try #require(UnderlineOverlayGeometry.affectedBounds(of: [caretSpan]))
+        #expect(caretBounds.width == UnderlineOverlayGeometry.fallbackIndicatorWidth)
+        #expect(caretBounds.midX == zeroWidthCaret.midX)
+        #expect(caretBounds.minY == zeroWidthCaret.minY)
+        #expect(caretBounds.height == zeroWidthCaret.height)
+
+        let fieldSpan = try #require(
+            UnderlineOverlayController.fallbackSpans(caretRect: nil, fieldFrame: largeField).first
+        )
+        let fieldBounds = try #require(UnderlineOverlayGeometry.affectedBounds(of: [fieldSpan]))
+        #expect(fieldBounds.width == UnderlineOverlayGeometry.fallbackIndicatorWidth)
+        #expect(fieldBounds.width < largeField.width)
+        #expect(fieldBounds.height < largeField.height)
+        #expect(largeField.contains(fieldBounds))
+        let fieldHit = try #require(UnderlineOverlayGeometry.hitRects(for: [fieldSpan]).first)
+        #expect(!fieldHit.contains(CGPoint(x: largeField.midX, y: largeField.midY)))
+
+        let degenerateCaretSpan = try #require(
+            UnderlineOverlayController.fallbackSpans(caretRect: .zero, fieldFrame: largeField).first
+        )
+        #expect(degenerateCaretSpan == fieldSpan)
+
+        #expect(UnderlineOverlayController.fallbackSpans(caretRect: nil, fieldFrame: nil).isEmpty)
+        #expect(UnderlineOverlayController.fallbackSpans(caretRect: .zero, fieldFrame: .zero).isEmpty)
+    }
+
+    @Test("Hovering affected words reveals the card once and respects leave grace")
     func hoverRevealOverlay() {
         var mouse = CGPoint(x: 10, y: 10)
+        var currentTime = makeDate(2026, 12, 30, 12)
         let overlay = UnderlineOverlayController(
             presentsWindows: false,
             hoverPollInterval: 0,
-            mouseLocationProvider: { mouse }
+            leaveGraceInterval: 0.25,
+            mouseLocationProvider: { mouse },
+            now: { currentTime }
         )
         let word = CGRect(x: 100, y: 200, width: 64, height: 18)
+        let cardFrame = SuggestionCardLayout.positionedFrame(
+            size: CGSize(width: 420, height: 120),
+            anchor: word,
+            visible: CGRect(x: 0, y: 0, width: 1200, height: 800)
+        )
         var hoverCount = 0
+        var exitCount = 0
+        overlay.keepOpenRectsProvider = { [cardFrame.insetBy(dx: -8, dy: -10)] }
+        overlay.onHoverExit = { exitCount += 1 }
         let spans = [UnderlineSpan(range: NSRange(location: 0, length: 5), kind: .removed, rects: [word])]
 
         overlay.show(spans: spans) { hoverCount += 1 }
@@ -433,6 +539,7 @@ struct NativeOverlayKeyboardTests {
         #expect(overlay.displayedWaves.count == 1)
         #expect(overlay.affectedBounds == word)
         #expect(hoverCount == 0)
+        #expect(exitCount == 0)
 
         mouse = CGPoint(x: word.midX, y: word.midY)
         overlay.pollHover()
@@ -440,8 +547,48 @@ struct NativeOverlayKeyboardTests {
         overlay.pollHover()
         #expect(hoverCount == 1)
 
-        mouse = CGPoint(x: 500, y: 500)
+        // Move across the 8pt gap onto the card frame; hover must stay open.
+        mouse = CGPoint(x: word.midX, y: word.maxY + 4)
         overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(1.0)
+        overlay.pollHover()
+        #expect(exitCount == 0)
+
+        mouse = CGPoint(x: cardFrame.midX, y: cardFrame.midY)
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(1.0)
+        overlay.pollHover()
+        #expect(exitCount == 0)
+
+        // Span update while card is open (toggleEdit) keeps hover active.
+        overlay.show(spans: spans, preserveReveal: true) { hoverCount += 1 }
+        currentTime = currentTime.addingTimeInterval(0.5)
+        overlay.pollHover()
+        #expect(hoverCount == 1)
+        #expect(exitCount == 0)
+
+        // Leaving both underline and card starts the 250ms grace timer.
+        mouse = CGPoint(x: 900, y: 700)
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(0.24)
+        overlay.pollHover()
+        #expect(exitCount == 0)
+
+        // Re-entering before 250ms cancels the pending exit.
+        mouse = CGPoint(x: word.midX, y: word.midY)
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(1.0)
+        overlay.pollHover()
+        #expect(exitCount == 0)
+        #expect(hoverCount == 1)
+
+        // Staying outside >= 250ms fires onHoverExit and allows a fresh reveal.
+        mouse = CGPoint(x: 900, y: 700)
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(0.25)
+        overlay.pollHover()
+        #expect(exitCount == 1)
+
         mouse = CGPoint(x: word.midX, y: word.midY)
         overlay.pollHover()
         #expect(hoverCount == 2)
@@ -450,9 +597,58 @@ struct NativeOverlayKeyboardTests {
         #expect(!overlay.isVisible)
         #expect(overlay.displayedWaves.isEmpty)
 
+        // hide() preserves keepOpenRectsProvider and onHoverExit for the next show().
+        mouse = CGPoint(x: 10, y: 10)
+        overlay.show(spans: spans) { hoverCount += 1 }
+        mouse = CGPoint(x: word.midX, y: word.midY)
+        overlay.pollHover()
+        #expect(hoverCount == 3)
+        mouse = CGPoint(x: 900, y: 700)
+        overlay.pollHover()
+        currentTime = currentTime.addingTimeInterval(0.25)
+        overlay.pollHover()
+        #expect(exitCount == 2)
+
         overlay.show(spans: [UnderlineSpan(range: NSRange(location: 0, length: 5), kind: .removed, rects: [])])
         #expect(!overlay.isVisible)
         #expect(overlay.displayedWaves.isEmpty)
+    }
+
+    @Test("Stationary cursor at show does not pop until movement or entry from outside")
+    func stationaryCursorSuppressesInitialPopup() {
+        let word = CGRect(x: 100, y: 200, width: 64, height: 18)
+        let spans = [UnderlineSpan(range: NSRange(location: 0, length: 5), kind: .removed, rects: [word])]
+        let startPoint = CGPoint(x: word.midX, y: word.midY)
+        var mouse = startPoint
+        let overlay = UnderlineOverlayController(
+            presentsWindows: false,
+            hoverPollInterval: 0,
+            mouseLocationProvider: { mouse }
+        )
+        var hoverCount = 0
+
+        overlay.show(spans: spans) { hoverCount += 1 }
+        overlay.pollHover()
+        overlay.pollHover()
+        #expect(hoverCount == 0)
+
+        mouse = CGPoint(x: startPoint.x + 2, y: startPoint.y)
+        overlay.pollHover()
+        #expect(hoverCount == 1)
+
+        // Leaving and re-entering at the exact initial point reveals immediately.
+        mouse = startPoint
+        overlay.show(spans: spans) { hoverCount += 1 }
+        overlay.pollHover()
+        #expect(hoverCount == 1)
+
+        mouse = CGPoint(x: 500, y: 500)
+        overlay.pollHover()
+        #expect(hoverCount == 1)
+
+        mouse = startPoint
+        overlay.pollHover()
+        #expect(hoverCount == 2)
     }
 
     @Test("Card positions above affected range, clamps to screen and caps long content")
@@ -518,9 +714,36 @@ struct NativeOverlayKeyboardTests {
         controller.reveal()
         #expect(changes == [true])
 
+        controller.conceal()
+        #expect(!controller.isVisible)
+        #expect(controller.lastFrame == nil)
+        #expect(controller.lastPresentation != nil)
+        #expect(changes == [true, false])
+
+        controller.conceal()
+        #expect(changes == [true, false])
+
+        controller.reveal()
+        #expect(controller.isVisible)
+        #expect(controller.lastFrame == frame)
+        #expect(changes == [true, false, true])
+
+        controller.update(
+            phase: .suggesting(suggestion),
+            coordinator: coordinator,
+            anchor: anchor,
+            revealOnHover: true
+        )
+        #expect(controller.isVisible)
+        #expect(changes == [true, false, true])
+
         controller.update(phase: .idle, coordinator: coordinator, anchor: anchor)
         #expect(!controller.isVisible)
-        #expect(changes == [true, false])
+        #expect(changes == [true, false, true, false])
+
+        controller.reveal()
+        #expect(!controller.isVisible)
+        #expect(changes == [true, false, true, false])
 
         controller.update(
             phase: .suggesting(suggestion),
@@ -529,11 +752,12 @@ struct NativeOverlayKeyboardTests {
             revealOnHover: false
         )
         #expect(controller.isVisible)
-        #expect(changes == [true, false, true])
+        #expect(changes == [true, false, true, false, true])
 
         controller.update(phase: .error(.missingAPIKey), coordinator: coordinator, anchor: anchor)
         #expect(controller.isVisible)
         #expect(controller.lastPresentation == nil)
+        #expect(changes == [true, false, true, false, true])
     }
 
     @Test("Selective underline spans follow enabled preview edits")

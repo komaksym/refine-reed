@@ -162,8 +162,7 @@ public final class SuggestionCardController {
         present(builder)
     }
 
-    public func hide() {
-        pendingContentBuilder = nil
+    public func conceal() {
         if presentsWindows {
             panel?.orderOut(nil)
         }
@@ -173,6 +172,11 @@ public final class SuggestionCardController {
         if wasVisible {
             onVisibilityChange?(false)
         }
+    }
+
+    public func hide() {
+        pendingContentBuilder = nil
+        conceal()
     }
 
     public func toggleWhyForPreview() {
@@ -268,9 +272,12 @@ public final class SuggestionCardController {
                 naturalHeight: 120,
                 visible: visible
             )
+            let wasVisible = isVisible
             lastFrame = SuggestionCardLayout.positionedFrame(size: size, anchor: lastAnchor, visible: visible)
             isVisible = true
-            onVisibilityChange?(true)
+            if !wasVisible {
+                onVisibilityChange?(true)
+            }
             return
         }
 
@@ -307,11 +314,14 @@ public final class SuggestionCardController {
         panel.setFrame(frame, display: false)
         effect.frame = NSRect(origin: .zero, size: size)
         hosting.frame = NSRect(origin: .zero, size: size)
+        let wasVisible = isVisible
         panel.layoutIfNeeded()
         panel.orderFrontRegardless()
         lastFrame = frame
         isVisible = true
-        onVisibilityChange?(true)
+        if !wasVisible {
+            onVisibilityChange?(true)
+        }
     }
 
     private func visibleFrame(containing rect: CGRect?) -> CGRect {

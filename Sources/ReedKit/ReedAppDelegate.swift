@@ -89,6 +89,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var trustMonitor: AccessibilityTrustMonitor?
     private var watcherPhase: WatcherPhase = .idle
     private var statusAPIKeyPresent: Bool?
+    private var lastOverlaySuggestionRevision: Int?
     private var statusKeychainError = false
     private var pendingScheduledReportID: Int64?
     private var hasPendingScheduledMessage = false
@@ -242,6 +243,18 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             self.showWindow(section: .settings)
         }
         overlayController = UnderlineOverlayController()
+        overlayController?.keepOpenRectsProvider = { [weak self] in
+            guard let cardController = self?.cardController,
+                cardController.isVisible,
+                let cardFrame = cardController.lastFrame
+            else {
+                return []
+            }
+            return [cardFrame.insetBy(dx: -8, dy: -10)]
+        }
+        overlayController?.onHoverExit = { [weak self] in
+            self?.cardController?.conceal()
+        }
 
         cardController?.onVisibilityChange = { [weak self] _ in
             self?.syncKeyMonitor()
@@ -416,26 +429,41 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         let snapshot = coordinator.activeSnapshot
         let fallbackAnchor = snapshot?.caretRect ?? snapshot?.fieldFrame
         switch phase {
-        case .suggesting:
-            let spans = affectedSpans(for: coordinator.previewEdits)
+        case .suggesting(let suggestion):
+            let isSameSuggestion = lastOverlaySuggestionRevision == suggestion.revision
+            lastOverlaySuggestionRevision = suggestion.revision
+            let rawSpans = affectedSpans(for: coordinator.previewEdits)
+            let spans =
+                rawSpans.isEmpty
+                ? UnderlineOverlayController.fallbackSpans(
+                    caretRect: snapshot?.caretRect,
+                    fieldFrame: snapshot?.fieldFrame
+                )
+                : rawSpans
             let affectedAnchor = UnderlineOverlayGeometry.affectedBounds(of: spans)
+            let keepCardOpen = isSameSuggestion && (cardController?.isVisible ?? false)
             cardController?.update(
                 phase: phase,
                 coordinator: coordinator,
-                anchor: affectedAnchor ?? fallbackAnchor,
-                revealOnHover: affectedAnchor != nil
+                anchor: keepCardOpen ? nil : (affectedAnchor ?? fallbackAnchor),
+                revealOnHover: true
             )
             if spans.isEmpty {
                 overlayController?.hide()
             } else {
-                overlayController?.show(spans: spans) { [weak self] in
+                overlayController?.show(
+                    spans: spans,
+                    preserveReveal: keepCardOpen
+                ) { [weak self] in
                     self?.cardController?.reveal()
                 }
             }
         case .error:
+            lastOverlaySuggestionRevision = nil
             overlayController?.hide()
             cardController?.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
         case .idle, .debouncing, .checking:
+            lastOverlaySuggestionRevision = nil
             overlayController?.hide()
             cardController?.update(phase: phase, coordinator: coordinator, anchor: fallbackAnchor)
         }
@@ -471,6 +499,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             return keyMonitor
         }
         let monitor = SuggestionKeyMonitor(
+            cardVisibleProvider: { [weak self] in self?.cardController?.isVisible ?? false },
             phaseProvider: { [weak self] in self?.watcherPhase ?? .idle },
             canApplyProvider: { [weak self] in self?.coordinator?.canApply ?? false },
             actionHandler: { [weak self] action in

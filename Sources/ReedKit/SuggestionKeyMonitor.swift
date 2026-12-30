@@ -187,6 +187,7 @@ private final class CarbonSuggestionHotKeyDriver: SuggestionHotKeyDriver {
 public final class SuggestionKeyMonitor {
     private static let registrationOrder: [SuggestionKeyAction] = [.apply, .dismiss]
 
+    private let cardVisibleProvider: () -> Bool
     private let phaseProvider: () -> WatcherPhase
     private let canApplyProvider: () -> Bool
     private let actionHandler: (SuggestionKeyAction) -> Void
@@ -196,10 +197,12 @@ public final class SuggestionKeyMonitor {
     public private(set) var isMonitoring = false
 
     public init(
+        cardVisibleProvider: @escaping () -> Bool = { true },
         phaseProvider: @escaping () -> WatcherPhase,
         canApplyProvider: @escaping () -> Bool = { true },
         actionHandler: @escaping (SuggestionKeyAction) -> Void
     ) {
+        self.cardVisibleProvider = cardVisibleProvider
         self.phaseProvider = phaseProvider
         self.canApplyProvider = canApplyProvider
         self.actionHandler = actionHandler
@@ -207,11 +210,13 @@ public final class SuggestionKeyMonitor {
     }
 
     init(
+        cardVisibleProvider: @escaping () -> Bool = { true },
         phaseProvider: @escaping () -> WatcherPhase,
         canApplyProvider: @escaping () -> Bool = { true },
         actionHandler: @escaping (SuggestionKeyAction) -> Void,
         driver: any SuggestionHotKeyDriver
     ) {
+        self.cardVisibleProvider = cardVisibleProvider
         self.phaseProvider = phaseProvider
         self.canApplyProvider = canApplyProvider
         self.actionHandler = actionHandler
@@ -269,7 +274,7 @@ public final class SuggestionKeyMonitor {
 
     private func desiredActions() -> Set<SuggestionKeyAction> {
         SuggestionKeyScope.actions(
-            cardVisible: true,
+            cardVisible: cardVisibleProvider(),
             phase: phaseProvider(),
             canApply: canApplyProvider()
         )
@@ -277,6 +282,10 @@ public final class SuggestionKeyMonitor {
 
     private func handleHotKey(_ id: SuggestionHotKeyID) -> Bool {
         guard isMonitoring, let action = Self.action(for: id), tokens[action] != nil else { return false }
+        guard cardVisibleProvider() else {
+            stop()
+            return false
+        }
         let keyCode: UInt16
         switch action {
         case .apply:
