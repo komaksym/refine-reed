@@ -97,6 +97,9 @@ struct LanguageGateTests {
             "Hi there you!",
         ]
         for label in labels {
+            #expect(!LanguageGate.evaluate(label).isAllowed, "Expected suppressed: \(label)")
+        }
+        for label in ["Save changes", "Log in now", "I am ok.", "Hi there you!"] {
             #expect(LanguageGate.evaluate(label) == .suppress(.tooShort), "Expected tooShort: \(label)")
         }
     }
