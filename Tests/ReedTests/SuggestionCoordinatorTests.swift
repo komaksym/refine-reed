@@ -273,7 +273,7 @@ struct SuggestionCoordinatorTests {
         let second = surface.currentSnapshot()!
         coordinator.fieldChanged(second)
         #expect(coordinator.phase == .idle)
-        #expect(coordinator.machine.revision == 2)
+        #expect(coordinator.machine.revision == 3)
 
         client.completeNext(
             with: .success(SuggestionPayload(suggestion: "Lubię kawę", explanation: "stale", category: .spelling))
