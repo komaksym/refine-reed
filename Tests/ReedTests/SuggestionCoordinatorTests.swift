@@ -379,8 +379,8 @@ struct SuggestionCoordinatorTests {
         #expect(client.requests.isEmpty)
     }
 
-    @Test("Keychain read errors surface distinctly instead of looking like a missing key")
-    func keychainReadFailureError() async throws {
+    @Test("Storage read errors surface distinctly instead of looking like a missing key")
+    func storageReadFailureError() async throws {
         let surface = FakeTextSurface(snapshot: makeSnapshot("Lubie kawe"))
         let history = try HistoryStore(path: ":memory:")
         let client = ControllableClient()

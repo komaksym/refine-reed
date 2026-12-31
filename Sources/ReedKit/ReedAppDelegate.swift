@@ -123,7 +123,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var trustMonitor: AccessibilityTrustMonitor?
     private var watcherPhase: WatcherPhase = .idle
     private var statusAPIKeyPresent: Bool?
-    private var statusKeychainError = false
+    private var statusStorageError = false
     private var pendingScheduledReportID: Int64?
     private var hasPendingScheduledMessage = false
     private var hostedStatePath: String?
@@ -240,7 +240,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         if let apiKey = overrides.openRouterAPIKey {
             secretStore = HostedTestSecretStore(apiKey: apiKey)
         } else {
-            secretStore = KeychainSecretStore()
+            secretStore = FileSecretStore()
         }
         trustMonitor = AccessibilityTrustMonitor(
             onRefresh: { [weak self] trusted in
@@ -403,13 +403,13 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if let model = self.model {
                 self.statusAPIKeyPresent = model.hasAPIKey
-                self.statusKeychainError = false
+                self.statusStorageError = false
             }
             self.statusController?.refresh()
         }
         trustMonitor?.refresh()
         statusAPIKeyPresent = model.hasAPIKey
-        statusKeychainError = false
+        statusStorageError = false
         watcherPhase = coordinator.phase
         syncKeyMonitor()
         if hasPendingScheduledMessage {
@@ -554,8 +554,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         if !accessibilityTrusted {
             return "Accessibility needed"
         }
-        if statusKeychainError {
-            return "Ready · Keychain error"
+        if statusStorageError {
+            return "Ready · Storage error"
         }
         switch watcherPhase {
         case .idle:
@@ -593,14 +593,14 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         if let model {
             model.refreshAPIKeyStatus()
             statusAPIKeyPresent = model.hasAPIKey
-            statusKeychainError = false
+            statusStorageError = false
         } else {
             do {
                 statusAPIKeyPresent = try secretStore.readAPIKey() != nil
-                statusKeychainError = false
+                statusStorageError = false
             } catch {
                 statusAPIKeyPresent = false
-                statusKeychainError = true
+                statusStorageError = true
             }
         }
     }

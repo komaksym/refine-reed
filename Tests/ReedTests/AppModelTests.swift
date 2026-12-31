@@ -141,25 +141,25 @@ struct AppModelTests {
         model.saveAPIKey()
         #expect(model.hasAPIKey)
         #expect(model.apiKeyDraft.isEmpty)
-        #expect(model.keyMessage == "Saved in macOS Keychain.")
+        #expect(model.keyMessage == "Saved locally.")
         #expect(!model.keyMessageIsError)
         #expect(try fixture.secretStore.readAPIKey() == "fixture-key-not-real")
 
         model.removeAPIKey()
         #expect(!model.hasAPIKey)
         #expect(try fixture.secretStore.readAPIKey() == nil)
-        #expect(model.keyMessage == "Key removed from Keychain.")
+        #expect(model.keyMessage == "Key removed from local storage.")
     }
 
-    @Test("Keychain read, write and delete errors surface distinctly from a missing key")
-    func keychainErrorsSurface() throws {
+    @Test("Storage read, write and delete errors surface distinctly from a missing key")
+    func storageErrorsSurface() throws {
         let fixture = try makeFixture()
         let model = fixture.model
         let readError = SecretStoreError.read(errSecInteractionNotAllowed)
         fixture.secretStore.readError = readError
         model.refreshAPIKeyStatus()
         #expect(!model.hasAPIKey)
-        #expect(model.statusText == "Ready · Keychain error")
+        #expect(model.statusText == "Ready · Storage error")
         #expect(model.keyMessageIsError)
         #expect(model.keyMessage == readError.message)
         #expect(readError.message != SecretStoreError.read(errSecAuthFailed).message)

@@ -130,7 +130,7 @@ public struct SettingsView: View {
                     }
                 }
                 Text(
-                    "Stored in the macOS Keychain and sent only to openrouter.ai. Never written to history or logs."
+                    "Stored locally (0600) in Application Support and sent only to openrouter.ai. Never written to history or logs."
                 )
                 .font(ReedTheme.Fonts.caption)
                 .foregroundStyle(ReedTheme.secondaryInk)
@@ -150,7 +150,7 @@ public struct SettingsView: View {
                 .accessibilityIdentifier("settings.cancelRemoveKeyButton")
         } message: {
             Text(
-                "The saved key will be removed from the macOS Keychain. You can add another key at any time."
+                "The saved key will be removed from local storage. You can add another key at any time."
             )
         }
     }
@@ -164,12 +164,12 @@ public struct SettingsView: View {
             HStack(spacing: ReedTheme.Spacing.xs) {
                 Image(systemName: model.hasAPIKey ? "key.fill" : "key")
                     .font(ReedTheme.Fonts.captionMedium)
-                Text(model.hasAPIKey ? "Saved in Keychain" : "No key saved")
+                Text(model.hasAPIKey ? "Saved locally" : "No key saved")
                     .font(ReedTheme.Fonts.captionMedium)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.hasAPIKey ? "API key saved in Keychain" : "No API key saved")
+        .accessibilityLabel(model.hasAPIKey ? "API key saved locally" : "No API key saved")
         .accessibilityIdentifier("settings.keyStatusBadge")
     }
 
@@ -556,7 +556,7 @@ public struct SettingsView: View {
                 ReedDivider()
                 ReedLockFooter(
                     text:
-                        "Accepted corrections and coaching reports live in local SQLite. The API key lives in Keychain.",
+                        "Accepted corrections and coaching reports live in local SQLite. The API key lives in a local 0600 file in Application Support.",
                     symbol: "lock"
                 )
                 ReedDivider()

@@ -18,7 +18,7 @@ Tests never call live OpenRouter, register login items, touch a real Keychain, o
 ## Use
 
 1. Run `scripts/package.sh`, open `dist/Refine Reed.app`, and grant Accessibility access in System Settings when the menu bar app asks.
-2. Open Settings from the menu bar, paste one OpenRouter API key (stored in the macOS Keychain), and adjust the single model ID (`google/gemma-4-26b-a4b-it` provisional default), the Language mode (`Auto`, `Polish only`, or `English only`), or the separate optional Polish and English prompt overrides.
+2. Open Settings from the menu bar, paste one OpenRouter API key (stored locally in a user-only `0600` file under Application Support), and adjust the single model ID (`google/gemma-4-26b-a4b-it` provisional default), the Language mode (`Auto`, `Polish only`, or `English only`), or the separate optional Polish and English prompt overrides.
 3. Write Polish or English in any app. Typing stays silent; press `⌃⇧Space` to check the active sentence on demand. A `Checking…` card appears above the field immediately, then shows a diff card or a brief `Looks good` confirmation. Use `Tab` to apply enabled edits or `Esc` to dismiss. `Why` explains the change; multiple hunks can be toggled individually before applying.
 
 ## Privacy and behavior
@@ -31,7 +31,7 @@ Tests never call live OpenRouter, register login items, touch a real Keychain, o
 
 ## Package layout
 
-- `Sources/ReedCore` — pure domain: Language Gate for Polish and English, exclusion policy, typed watcher state machine, selective diff, prompt builder, OpenRouter client, Keychain/config boundaries, SQLite history, insights, and coaching schedule.
+- `Sources/ReedCore` — pure domain: Language Gate for Polish and English, exclusion policy, typed watcher state machine, selective diff, prompt builder, OpenRouter client, secret/config boundaries, SQLite history, insights, and coaching schedule.
 - `Sources/ReedKit` — AppKit and SwiftUI: Accessibility watcher, menu bar controller, floating translucent card, key routing, window and SwiftUI views, app model, idle memory probe.
 - `Sources/ReedReed` — menu bar app entry point and `--idle-probe`.
 - `Sources/ReedSnapshots` — deterministic local snapshot renderer for visual proof.

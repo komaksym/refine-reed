@@ -147,7 +147,7 @@ public enum WatcherError: Error, Equatable, Sendable {
         case .missingAPIKey:
             return "Add your OpenRouter API key in Settings to check Polish or English text."
         case .keychain(let detail):
-            return detail.isEmpty ? "Could not read the API key from Keychain." : detail
+            return detail.isEmpty ? "Could not read the saved API key." : detail
         case .invalidConfiguration(let reason):
             return reason.isEmpty ? "Check the model configuration in Settings." : reason
         case .network(let detail):

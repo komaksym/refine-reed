@@ -148,7 +148,7 @@ public final class AppModel: ObservableObject {
 
     public var statusText: String {
         if !accessibilityTrusted { return "Accessibility needed" }
-        if apiKeyReadFailed { return "Ready · Keychain error" }
+        if apiKeyReadFailed { return "Ready · Storage error" }
         switch watcherPhase {
         case .idle:
             return hasAPIKey ? "Ready · ⌃⇧Space" : "Ready · Key needed"
@@ -467,7 +467,7 @@ public final class AppModel: ObservableObject {
         } catch {
             apiKeyReadFailed = true
             hasAPIKey = false
-            keyMessage = secretStoreMessage(error, fallback: "Could not read the API key from Keychain.")
+            keyMessage = secretStoreMessage(error, fallback: "Could not read the saved API key.")
             keyMessageIsError = true
         }
     }
@@ -491,7 +491,7 @@ public final class AppModel: ObservableObject {
             try secretStore.writeAPIKey(trimmed)
             apiKeyReadFailed = false
             hasAPIKey = true
-            keyMessage = "Saved in macOS Keychain."
+            keyMessage = "Saved locally."
             keyMessageIsError = false
         } catch {
             do {
@@ -499,7 +499,7 @@ public final class AppModel: ObservableObject {
             } catch {
                 hasAPIKey = false
             }
-            keyMessage = secretStoreMessage(error, fallback: "Could not save the key to Keychain.")
+            keyMessage = secretStoreMessage(error, fallback: "Could not save the API key locally.")
             keyMessageIsError = true
         }
         onStatusRefresh?()
@@ -511,10 +511,10 @@ public final class AppModel: ObservableObject {
             apiKeyReadFailed = false
             hasAPIKey = false
             apiKeyDraft = ""
-            keyMessage = "Key removed from Keychain."
+            keyMessage = "Key removed from local storage."
             keyMessageIsError = false
         } catch {
-            keyMessage = secretStoreMessage(error, fallback: "Could not remove the key from Keychain.")
+            keyMessage = secretStoreMessage(error, fallback: "Could not remove the key from local storage.")
             keyMessageIsError = true
         }
         onStatusRefresh?()

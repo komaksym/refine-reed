@@ -322,7 +322,7 @@ public final class SuggestionCoordinator {
                                 revision: revision,
                                 selection: snapshot.selection,
                                 outcome: .failure(
-                                    .keychain("Could not read the API key from Keychain.")
+                                    .keychain("Could not read the saved API key.")
                                 )
                             )
                         )

@@ -433,7 +433,7 @@ private func probeEditPasteMenuItem(_ app: AXUIElement) -> MenuProbe {
 
 private func showsBlankKeyStatus(_ ui: SettingsUI) -> Bool {
     let hasBlankLabel = ui.texts.contains("No key saved") || ui.texts.contains("No API key saved")
-    let savedLabels: Set<String> = ["Saved in Keychain", "Saved in macOS Keychain", "API key saved in Keychain"]
+    let savedLabels: Set<String> = ["Saved locally", "Saved in local storage", "API key saved locally"]
     return hasBlankLabel && ui.texts.isDisjoint(with: savedLabels)
 }
 
