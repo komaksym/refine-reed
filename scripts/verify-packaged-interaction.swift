@@ -1215,7 +1215,7 @@ private func logText(at url: URL) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
-// MARK: - Hosted packaged Option+C end-to-end verification
+// MARK: - Hosted packaged on-demand Control+Shift+Space end-to-end verification
 
 private let onDemandCardWindowLayer = 3
 

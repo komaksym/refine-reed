@@ -1103,7 +1103,7 @@ struct ExternalEditorTests {
 
         try postGlobalKey(virtualKey: CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
         let checkingAppeared = await pumpEventsUntil {
-            triggeredByHotkey && cardController.isVisible && harness.coordinator.phase == .checking
+            triggeredByHotkey && cardController.isVisible && harness.recorder.phases.contains(.checking)
         }
         #expect(checkingAppeared)
         let stateAfterTrigger = try await editor.state()
