@@ -608,20 +608,23 @@ struct NativeOverlayKeyboardTests {
         let frame = try #require(controller.lastFrame)
         #expect(frame.minY == anchor.maxY + SuggestionCardLayout.gap)
         #expect(frame.midX == anchor.midX)
-        #expect(frame.width == 420)
+        #expect(frame.width == SuggestionCardLayout.compactWidth)
 
         controller.update(phase: .suggesting(suggestion), coordinator: coordinator, anchor: anchor)
         #expect(controller.isVisible)
         #expect(controller.lastPresentation != nil)
+        #expect(controller.lastFrame?.width == SuggestionCardLayout.preferredWidth)
         #expect(changes == [true])
 
         controller.update(phase: .clean, coordinator: coordinator, anchor: anchor)
         #expect(controller.isVisible)
         #expect(controller.lastPresentation == nil)
+        #expect(controller.lastFrame?.width == SuggestionCardLayout.compactWidth)
         #expect(changes == [true])
 
         controller.update(phase: .error(.missingAPIKey), coordinator: coordinator, anchor: anchor)
         #expect(controller.isVisible)
+        #expect(controller.lastFrame?.width == SuggestionCardLayout.preferredWidth)
         #expect(changes == [true])
 
         controller.update(phase: .idle, coordinator: coordinator, anchor: anchor)

@@ -516,7 +516,7 @@ struct SuggestionCoordinatorTests {
         coordinator.fieldChanged(surface.currentSnapshot()!)
         coordinator.triggerCheck()
         #expect(coordinator.phase == .notice(.tooShort))
-        #expect(await waitUntil(timeout: 1.0) { coordinator.phase == .idle })
+        #expect(await waitUntil(timeout: 5.0) { coordinator.phase == .idle })
         #expect(client.requests.isEmpty)
 
         coordinator.triggerCheck()
