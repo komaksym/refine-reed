@@ -201,8 +201,7 @@ public final class SuggestionCardController {
         presentation: SuggestionCardPresentation,
         coordinator: SuggestionCoordinator
     ) -> (CGFloat, CGFloat?) -> AnyView {
-        { [weak self, weak coordinator] width, maxDiffHeight in
-            guard let self, let coordinator else { return AnyView(EmptyView()) }
+        { width, maxDiffHeight in
             let content = SuggestionCardView(
                 presentation: presentation,
                 cardWidth: width,
@@ -301,6 +300,7 @@ public final class SuggestionCardController {
         // instead of compressing the root view into the old window height.
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
         hosting.rootView = builder(width, nil)
+        hosting.needsLayout = true
         hosting.layoutSubtreeIfNeeded()
         var naturalHeight = hosting.fittingSize.height
         if !naturalHeight.isFinite || naturalHeight < 20 {
@@ -316,6 +316,7 @@ public final class SuggestionCardController {
             diffCap = cap
             hosting.rootView = builder(width, cap)
             hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
+            hosting.needsLayout = true
             hosting.layoutSubtreeIfNeeded()
             var capped = hosting.fittingSize.height
             if !capped.isFinite || capped < 20 {
@@ -339,8 +340,8 @@ public final class SuggestionCardController {
         let wasVisible = isVisible
         hosting.layoutSubtreeIfNeeded()
         panel.layoutIfNeeded()
+        hosting.display()
         panel.displayIfNeeded()
-        hosting.displayIfNeeded()
         panel.orderFrontRegardless()
         lastFrame = frame
         isVisible = true

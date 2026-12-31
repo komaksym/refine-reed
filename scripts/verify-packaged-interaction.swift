@@ -2107,7 +2107,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                     + "stderr=\(logText(at: appStderr).suffix(400))"
             )
         }
-        usleep(120_000)
+        usleep(800_000)
         evidence["live_suggesting_png_bytes"] = try captureLiveUIScreenshot(named: "live-suggesting.png", in: liveUI)
 
         postKey(48, flags: [])
