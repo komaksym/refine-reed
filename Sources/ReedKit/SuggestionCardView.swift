@@ -44,6 +44,7 @@ public struct SuggestionCardView: View {
                 }
                 .buttonStyle(ReedToggleChipButtonStyle(isOn: presentation.explanationVisible))
                 .accessibilityLabel("Why this change")
+                .accessibilityIdentifier("card.whyButton")
             }
 
             diffView
@@ -80,6 +81,7 @@ public struct SuggestionCardView: View {
                 }
                 .buttonStyle(ReedQuietButtonStyle())
                 .accessibilityLabel("Dismiss suggestion")
+                .accessibilityIdentifier("card.dismissButton")
 
                 Spacer(minLength: ReedTheme.Spacing.sm)
 
@@ -95,6 +97,7 @@ public struct SuggestionCardView: View {
                 .buttonStyle(ReedPrimaryButtonStyle())
                 .disabled(!presentation.canApply)
                 .accessibilityLabel("Apply suggestion")
+                .accessibilityIdentifier("card.applyButton")
             }
         }
         .padding(ReedTheme.Spacing.lg)
@@ -103,6 +106,7 @@ public struct SuggestionCardView: View {
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
                 .fill(ReedTheme.panel)
         )
+        .accessibilityIdentifier("card.suggestion")
     }
 
     @ViewBuilder private var diffView: some View {

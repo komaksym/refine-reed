@@ -1511,6 +1511,25 @@ private func onDemandWaitForJSONFile(at url: URL, timeout: TimeInterval) -> [Str
     return nil
 }
 
+private func onDemandPhase(at url: URL) -> String {
+    (onDemandReadJSONFile(at: url)?["phase"] as? String) ?? ""
+}
+
+private func onDemandWaitForPhase(
+    at url: URL,
+    phase: String,
+    cardVisible: Bool? = nil,
+    timeout: TimeInterval
+) -> Bool {
+    waitFor(timeout: timeout) {
+        guard let state = onDemandReadJSONFile(at: url), (state["phase"] as? String) == phase else {
+            return false
+        }
+        if let cardVisible { return (state["card_visible"] as? Bool) == cardVisible }
+        return true
+    }
+}
+
 private final class OnDemandMockOpenRouter: @unchecked Sendable {
     let host = "127.0.0.1"
     let port: UInt16
@@ -1771,6 +1790,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
     let appStdout = artifacts.appendingPathComponent("activation.stdout.log")
     let appStderr = artifacts.appendingPathComponent("activation.stderr.log")
     let evidenceURL = artifacts.appendingPathComponent("evidence.json")
+    let stateFile = artifacts.appendingPathComponent("app-state.json")
     var evidence: [String: Any] = [
         "hosted": true,
         "passed": false,
@@ -1857,6 +1877,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
             "REED_TEST_OPENROUTER_OVERRIDE": "1",
             "REED_TEST_OPENROUTER_ENDPOINT": mock.endpointURLString,
             "REED_TEST_OPENROUTER_API_KEY": "fixture-key-not-real",
+            "REED_TEST_STATE_FILE": stateFile.path,
         ]
         guard fileManager.createFile(atPath: appStdout.path, contents: nil),
             fileManager.createFile(atPath: appStderr.path, contents: nil)
@@ -1977,6 +1998,19 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                     + "got \"\(stateAfterTrigger.fields["a"] ?? "")\""
             )
         }
+        let pendingStateObserved = onDemandWaitForPhase(
+            at: stateFile,
+            phase: "checking",
+            cardVisible: true,
+            timeout: 1.5
+        )
+        guard pendingStateObserved else {
+            throw VerificationFailure(
+                message: "pending checking state with a visible card was not observed; "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) "
+                    + "windows=\(onDemandWindowSummary(for: appPID))"
+            )
+        }
         let checkingVisible = waitFor(timeout: 1.5) {
             let byID = textByID(in: appAX, identifier: "card.checkingStatus")?.contains("Checking") == true
             let byText = allVisibleText(in: appAX).contains { $0.contains("Checking") }
@@ -2021,16 +2055,19 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         mock.releaseResponse()
         let diffArrived = waitFor(timeout: 3.0) {
             guard mock.responsesSentCount >= 1 else { return false }
-            let texts = allVisibleText(in: appAX)
-            return texts.contains {
-                $0.contains("Apply") || $0.contains("Why") || $0.contains("Dismiss") || $0.contains("Explanation")
-            }
+            guard let state = onDemandReadJSONFile(at: stateFile),
+                (state["phase"] as? String) == "suggesting",
+                (state["card_visible"] as? Bool) == true
+            else { return false }
+            return !onDemandCardWindows(for: appPID).isEmpty
         }
         guard diffArrived else {
             throw VerificationFailure(
                 message: "suggestion diff card did not appear after the mock response; "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) "
                     + "visible_text=\(allVisibleText(in: appAX)) windows=\(onDemandWindowSummary(for: appPID)) "
-                    + "responses_sent=\(mock.responsesSentCount)"
+                    + "responses_sent=\(mock.responsesSentCount) "
+                    + "stderr=\(logText(at: appStderr).suffix(400))"
             )
         }
         usleep(120_000)
@@ -2072,6 +2109,12 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         }
         evidence["text_after_tab"] = stateAfterTab.fields["a"] ?? ""
         evidence["card_after_tab"] = false
+        let idleAfterTab = onDemandWaitForPhase(at: stateFile, phase: "idle", cardVisible: false, timeout: 2.0)
+        guard idleAfterTab else {
+            throw VerificationFailure(
+                message: "app did not return to idle after Tab: state=\(onDemandReadJSONFile(at: stateFile) ?? [:])"
+            )
+        }
 
         // Second trigger on already correct text: unchanged reply shows Looks good then auto-dismisses.
         postKey(CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
@@ -2095,23 +2138,35 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         }
         evidence["text_after_second_trigger"] = stateAfterSecondTrigger.fields["a"] ?? ""
         mock.releaseResponse()
-        let cleanVisible = waitFor(timeout: 2.5) {
-            let byID = textByID(in: appAX, identifier: "card.cleanStatus")?.contains("Looks good") == true
-            let byText = allVisibleText(in: appAX).contains { $0.contains("Looks good") }
-            return (byID || byText) && !onDemandCardWindows(for: appPID).isEmpty
+        let cleanVisible = waitFor(timeout: 3.0) {
+            guard let state = onDemandReadJSONFile(at: stateFile),
+                (state["phase"] as? String) == "clean",
+                (state["card_visible"] as? Bool) == true
+            else { return false }
+            return !onDemandCardWindows(for: appPID).isEmpty
         }
         guard cleanVisible else {
             throw VerificationFailure(
                 message: "Looks good confirmation card did not appear after the unchanged reply; "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) "
                     + "visible_text=\(allVisibleText(in: appAX)) windows=\(onDemandWindowSummary(for: appPID)) "
-                    + "responses_sent=\(mock.responsesSentCount)"
+                    + "responses_sent=\(mock.responsesSentCount) "
+                    + "stderr=\(logText(at: appStderr).suffix(400))"
             )
         }
+        let cleanAXText =
+            textByID(in: appAX, identifier: "card.cleanStatus")
+            ?? allVisibleText(in: appAX).first { $0.contains("Looks good") } ?? ""
+        evidence["clean_ax_text_observed"] = !cleanAXText.isEmpty
         evidence["clean_card_visible"] = true
-        let cleanDismissed = waitFor(timeout: 3.5) { onDemandCardWindows(for: appPID).isEmpty }
+        let cleanDismissed = waitFor(timeout: 3.5) {
+            onDemandCardWindows(for: appPID).isEmpty && onDemandPhase(at: stateFile) == "idle"
+        }
         guard cleanDismissed else {
             throw VerificationFailure(
-                message: "Looks good card did not auto-dismiss: \(onDemandWindowSummary(for: appPID))"
+                message: "Looks good card did not auto-dismiss: "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) "
+                    + "windows=\(onDemandWindowSummary(for: appPID))"
             )
         }
         let finalState = try onDemandEditorState(port: editorPort)

@@ -126,6 +126,7 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
     private var statusKeychainError = false
     private var pendingScheduledReportID: Int64?
     private var hasPendingScheduledMessage = false
+    private var hostedStatePath: String?
 
     private var accessibilityTrusted: Bool {
         trustMonitor?.isTrusted ?? false
@@ -229,7 +230,13 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         }
         coachingService = CoachingService(store: historyStore)
         configStore = UserDefaultsConfigStore()
-        let overrides = LaunchPresentation.hostedTestOverrides(environment: ProcessInfo.processInfo.environment)
+        let environment = ProcessInfo.processInfo.environment
+        if LaunchPresentation.isHostedTestOverrideEnabled(environment: environment),
+            let statePath = environment["REED_TEST_STATE_FILE"], !statePath.isEmpty
+        {
+            hostedStatePath = statePath
+        }
+        let overrides = LaunchPresentation.hostedTestOverrides(environment: environment)
         if let apiKey = overrides.openRouterAPIKey {
             secretStore = HostedTestSecretStore(apiKey: apiKey)
         } else {
@@ -457,6 +464,31 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         let anchor = snapshot?.caretRect ?? snapshot?.fieldFrame
         cardController?.update(phase: phase, coordinator: coordinator, anchor: anchor)
         syncKeyMonitor()
+        writeHostedState(phase)
+    }
+
+    /// Hosted-CI-only state beacon gated by the same environment as the mock OpenRouter override.
+    private func writeHostedState(_ phase: WatcherPhase) {
+        guard let hostedStatePath else { return }
+        let phaseName: String
+        switch phase {
+        case .idle:
+            phaseName = "idle"
+        case .checking:
+            phaseName = "checking"
+        case .suggesting:
+            phaseName = "suggesting"
+        case .clean:
+            phaseName = "clean"
+        case .error:
+            phaseName = "error"
+        }
+        let payload: [String: Any] = [
+            "phase": phaseName,
+            "card_visible": cardController?.isVisible ?? false,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
+        try? data.write(to: URL(fileURLWithPath: hostedStatePath), options: .atomic)
     }
 
     private func syncKeyMonitor() {
