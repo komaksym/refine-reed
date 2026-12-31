@@ -587,6 +587,42 @@ enum ReedSnapshotRenderer {
             opaque: false,
             to: directory.appendingPathComponent("card-error-dark.png")
         )
+        try render(
+            StatusCardScenarioView(scheme: .light) {
+                SuggestionPendingCardView(cardWidth: SuggestionCardLayout.compactWidth)
+            },
+            size: CGSize(width: 860, height: 180),
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("card-pending.png")
+        )
+        try render(
+            StatusCardScenarioView(scheme: .dark) {
+                SuggestionPendingCardView(cardWidth: SuggestionCardLayout.compactWidth)
+            },
+            size: CGSize(width: 860, height: 180),
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("card-pending-dark.png")
+        )
+        try render(
+            StatusCardScenarioView(scheme: .light) {
+                SuggestionCleanCardView(cardWidth: SuggestionCardLayout.compactWidth)
+            },
+            size: CGSize(width: 860, height: 180),
+            scheme: .light,
+            opaque: true,
+            to: directory.appendingPathComponent("card-clean.png")
+        )
+        try render(
+            StatusCardScenarioView(scheme: .dark) {
+                SuggestionCleanCardView(cardWidth: SuggestionCardLayout.compactWidth)
+            },
+            size: CGSize(width: 860, height: 180),
+            scheme: .dark,
+            opaque: true,
+            to: directory.appendingPathComponent("card-clean-dark.png")
+        )
 
         let disabledPresentation = SuggestionCardBuilder.build(
             suggestion: collapsedSuggestion,
@@ -693,7 +729,7 @@ enum ReedSnapshotRenderer {
         )
 
         let summary = """
-            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
+            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, card-pending.png, card-pending-dark.png, card-clean.png, card-clean-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
             Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2400pt, controls 1400x860pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
@@ -933,7 +969,7 @@ private struct CardScenarioView: View {
                 WavyDiffView(attributedText: editorText)
                     .frame(width: 488, alignment: .leading)
                 Spacer(minLength: 0)
-                Text("Always on · Accessibility field watcher · Tab applies, Esc dismisses")
+                Text("On-demand · Press ⌃⇧Space · Tab applies, Esc dismisses")
                     .font(ReedTheme.Fonts.caption)
                     .foregroundStyle(footerText)
             }
@@ -988,6 +1024,35 @@ private struct ErrorCardScenarioView: View {
         }
         .frame(width: 860, height: 360)
         .clipped()
+    }
+}
+
+private struct StatusCardScenarioView<Card: View>: View {
+    let scheme: ColorScheme
+    let card: Card
+
+    init(scheme: ColorScheme, @ViewBuilder card: () -> Card) {
+        self.scheme = scheme
+        self.card = card()
+    }
+
+    var body: some View {
+        card
+            .background(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                    .fill(ReedTheme.panel)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                    .stroke(Color(nsColor: ReedTheme.borderNS), lineWidth: ReedTheme.Stroke.ui)
+            )
+            .shadow(color: Color.black.opacity(0.26), radius: 24, x: 0, y: 12)
+            .environment(\.colorScheme, scheme)
+            .padding(.top, 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(width: 860, height: 180)
+            .background(ReedTheme.canvas)
     }
 }
 

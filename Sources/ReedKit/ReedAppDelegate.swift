@@ -474,6 +474,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         switch phase {
         case .idle:
             phaseName = "idle"
+        case .notice:
+            phaseName = "notice"
         case .checking:
             phaseName = "checking"
         case .suggesting:
@@ -559,6 +561,8 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         case .idle:
             guard let hasKey = statusAPIKeyPresent else { return "Ready · ⌃⇧Space" }
             return hasKey ? "Ready · ⌃⇧Space" : "Ready · Key needed"
+        case .notice(let reason):
+            return reason.noticeMessage
         case .checking:
             return "Checking…"
         case .suggesting:

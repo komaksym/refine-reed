@@ -365,7 +365,7 @@ struct NSTextViewE2ETests {
         )
         polishOnlyCoordinator.fieldChanged(try #require(surface.currentSnapshot()))
         polishOnlyCoordinator.triggerCheck()
-        #expect(polishOnlyCoordinator.phase == .idle)
+        #expect(polishOnlyCoordinator.phase == .notice(.languageDisabled))
         #expect(polishOnlyCoordinator.lastSuppression == .languageDisabled)
         try await Task.sleep(nanoseconds: 60_000_000)
         #expect(server.requests.isEmpty)

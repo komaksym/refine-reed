@@ -553,6 +553,32 @@ struct WatcherCoordinatorIntegrationTests {
         #expect(records[0].suggestion == "Lubię kawę.")
     }
 
+    @Test("Zero-width and zero-height AX field frames are discarded")
+    func zeroSizeFieldFrameDiscarded() throws {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 8010, bundleID: "com.apple.TextEdit")
+        let element = FakeAXElement(
+            id: "zero-frame",
+            value: "Lubie kawe.",
+            frame: CGRect(x: 10, y: 20, width: 0, height: 40)
+        )
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let zeroWidth = try #require(watcher.captureCurrentFocusedSnapshot())
+        #expect(zeroWidth.fieldFrame == nil)
+
+        element.frame = CGRect(x: 10, y: 20, width: 200, height: 0)
+        let zeroHeight = try #require(watcher.captureCurrentFocusedSnapshot())
+        #expect(zeroHeight.fieldFrame == nil)
+
+        let validFrame = CGRect(x: 10, y: 20, width: 200, height: 44)
+        element.frame = validFrame
+        let valid = try #require(watcher.captureCurrentFocusedSnapshot())
+        #expect(valid.fieldFrame == validFrame)
+    }
+
     @Test("On-demand capture reads the live focused field and ignores excluded or sensitive targets")
     func captureCurrentFocusedSnapshotIsOnDemandAndSafe() throws {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()

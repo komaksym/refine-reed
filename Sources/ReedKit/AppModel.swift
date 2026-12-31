@@ -152,6 +152,8 @@ public final class AppModel: ObservableObject {
         switch watcherPhase {
         case .idle:
             return hasAPIKey ? "Ready · ⌃⇧Space" : "Ready · Key needed"
+        case .notice(let reason):
+            return reason.noticeMessage
         case .checking:
             return "Checking…"
         case .suggesting:

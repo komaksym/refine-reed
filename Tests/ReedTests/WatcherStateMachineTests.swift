@@ -104,15 +104,46 @@ struct WatcherStateMachineTests {
             var machine = WatcherStateMachine(languageMode: mode)
             let snap = snapshot(text)
             let effects = machine.handle(.checkRequested(snap))
-            #expect(machine.phase == .idle, "Expected idle for \(text)")
+            #expect(machine.phase == .notice(reason), "Expected notice for \(text)")
             #expect(machine.lastSuppression == reason, "Expected \(reason) for \(text)")
-            #expect(effects.isEmpty, "Expected no request effects for \(text)")
+            #expect(!hasRequest(effects), "Expected no request effects for \(text)")
+            #expect(effects == [.scheduleNoticeDismiss(revision: machine.revision)])
         }
 
         var machine = WatcherStateMachine()
         let tooLong = String(repeating: "a", count: LanguageGate.maxCharacters + 1)
-        #expect(machine.handle(.checkRequested(snapshot(tooLong))).isEmpty)
+        let tooLongEffects = machine.handle(.checkRequested(snapshot(tooLong)))
+        #expect(!hasRequest(tooLongEffects))
+        #expect(tooLongEffects == [.scheduleNoticeDismiss(revision: machine.revision)])
         #expect(machine.lastSuppression == .tooLong)
+        #expect(machine.phase == .notice(.tooLong))
+    }
+
+    @Test("Suppression notices expose clear copy, auto-dismiss, and dismiss on Esc")
+    func suppressionNoticeLifecycle() {
+        #expect(SuppressionReason.empty.noticeMessage == "Nothing to check")
+        #expect(SuppressionReason.tooShort.noticeMessage == "Too short to check")
+        #expect(SuppressionReason.tooLong.noticeMessage == "Too long to check")
+        #expect(SuppressionReason.code.noticeMessage == "Skipped code")
+        #expect(SuppressionReason.pureUkrainian.noticeMessage == "Unsupported language")
+        #expect(SuppressionReason.languageDisabled.noticeMessage == "Language disabled")
+        #expect(SuppressionReason.noSupportedLanguage.noticeMessage == "Unsupported language")
+
+        var machine = WatcherStateMachine()
+        let snap = snapshot("Hi")
+        let effects = machine.handle(.checkRequested(snap))
+        #expect(machine.phase == .notice(.tooShort))
+        #expect(!hasRequest(effects))
+        #expect(machine.handle(.noticeElapsed(revision: machine.revision + 1)).isEmpty)
+        #expect(machine.phase == .notice(.tooShort))
+        #expect(machine.handle(.noticeElapsed(revision: machine.revision)).isEmpty)
+        #expect(machine.phase == .idle)
+
+        let secondEffects = machine.handle(.checkRequested(snap))
+        #expect(!hasRequest(secondEffects))
+        #expect(machine.phase == .notice(.tooShort))
+        let dismissEffects = machine.handle(.dismissed)
+        #expect(dismissEffects == [.cancelPending])
         #expect(machine.phase == .idle)
     }
 

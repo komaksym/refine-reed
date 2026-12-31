@@ -81,6 +81,7 @@ public final class SuggestionCoordinator {
     private let now: () -> Date
     private var requestTask: Task<Void, Never>?
     private var cleanTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
     private var lastSuggestionRevision: Int?
 
     public init(
@@ -258,6 +259,8 @@ public final class SuggestionCoordinator {
                 requestTask = nil
                 cleanTask?.cancel()
                 cleanTask = nil
+                noticeTask?.cancel()
+                noticeTask = nil
 
             case .scheduleCleanDismiss(let revision):
                 cleanTask?.cancel()
@@ -270,6 +273,19 @@ public final class SuggestionCoordinator {
                     }
                     guard let self, !Task.isCancelled else { return }
                     self.dispatch(.cleanElapsed(revision: revision))
+                }
+
+            case .scheduleNoticeDismiss(let revision):
+                noticeTask?.cancel()
+                let nanoseconds = cleanDismissNanoseconds
+                noticeTask = Task { @MainActor [weak self] in
+                    do {
+                        try await Task.sleep(nanoseconds: nanoseconds)
+                    } catch {
+                        return
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    self.dispatch(.noticeElapsed(revision: revision))
                 }
 
             case .requestSuggestion(let revision, let snapshot):

@@ -131,7 +131,7 @@ struct NativeOverlayKeyboardTests {
 
         #expect(SuggestionKeyRouter.triggerKeyCode == UInt16(kVK_Space))
         #expect(SuggestionKeyRouter.triggerModifiers == triggerModifiers)
-        for phase in [WatcherPhase.idle, .checking, suggesting, .clean, .error(.missingAPIKey)] {
+        for phase in [WatcherPhase.idle, .notice(.tooShort), .checking, suggesting, .clean, .error(.missingAPIKey)] {
             #expect(
                 SuggestionKeyRouter.action(
                     keyCode: UInt16(kVK_Space), modifiers: triggerModifiers, phase: phase, canApply: false
@@ -183,7 +183,7 @@ struct NativeOverlayKeyboardTests {
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: .idle, canApply: true) == .ignore)
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: .idle, canApply: true) == .ignore)
 
-        for phase in [WatcherPhase.checking, .clean] {
+        for phase in [WatcherPhase.notice(.tooShort), .checking, .clean] {
             #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: phase, canApply: true) == .ignore)
             #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: phase, canApply: true) == .dismiss)
         }
@@ -223,6 +223,14 @@ struct NativeOverlayKeyboardTests {
         #expect(
             SuggestionKeyScope.actions(cardVisible: true, phase: .checking, canApply: true)
                 == [.triggerCheck, .dismiss]
+        )
+        #expect(
+            SuggestionKeyScope.actions(cardVisible: true, phase: .notice(.tooShort), canApply: false)
+                == [.triggerCheck, .dismiss]
+        )
+        #expect(
+            SuggestionKeyScope.actions(cardVisible: false, phase: .notice(.tooShort), canApply: false)
+                == [.triggerCheck]
         )
         #expect(SuggestionKeyScope.actions(cardVisible: false, phase: .clean, canApply: false) == [.triggerCheck])
         #expect(
@@ -287,7 +295,9 @@ struct NativeOverlayKeyboardTests {
         #expect(!driver.send(SuggestionHotKeyID(signature: 0x4E4F_5045, id: 99)))
         #expect(actions == [.triggerCheck])
 
-        for phaseValue in [WatcherPhase.checking, .suggesting(suggestion), .clean, .error(.missingAPIKey), .idle] {
+        for phaseValue in [
+            WatcherPhase.notice(.tooShort), .checking, .suggesting(suggestion), .clean, .error(.missingAPIKey), .idle,
+        ] {
             phase = phaseValue
             cardVisible = false
             monitor.start()

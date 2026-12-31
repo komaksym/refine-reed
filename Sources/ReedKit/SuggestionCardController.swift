@@ -22,6 +22,7 @@ final class SuggestionCardEffectView: NSVisualEffectView {
 
 public enum SuggestionCardLayout {
     public static let preferredWidth: CGFloat = 420
+    public static let compactWidth: CGFloat = 240
     public static let gap: CGFloat = 8
     public static let margin: CGFloat = 8
 
@@ -102,6 +103,15 @@ public final class SuggestionCardController {
         self.coordinator = coordinator
         if let anchor { lastAnchor = anchor }
         switch phase {
+        case .notice(let reason):
+            lastSuggestionRevision = nil
+            lastPresentation = nil
+            currentShowWhy = false
+            let builder: (CGFloat, CGFloat?) -> AnyView = { width, _ in
+                AnyView(SuggestionNoticeCardView(message: reason.noticeMessage, cardWidth: width))
+            }
+            present(preferredWidth: SuggestionCardLayout.compactWidth, builder)
+
         case .checking:
             lastSuggestionRevision = nil
             lastPresentation = nil
@@ -109,7 +119,7 @@ public final class SuggestionCardController {
             let builder: (CGFloat, CGFloat?) -> AnyView = { width, _ in
                 AnyView(SuggestionPendingCardView(cardWidth: width))
             }
-            present(builder)
+            present(preferredWidth: SuggestionCardLayout.compactWidth, builder)
 
         case .suggesting(let suggestion):
             if lastSuggestionRevision != suggestion.revision {
@@ -122,7 +132,10 @@ public final class SuggestionCardController {
                 showWhy: currentShowWhy
             )
             lastPresentation = presentation
-            present(makeSuggestionContentBuilder(presentation: presentation, coordinator: coordinator))
+            present(
+                preferredWidth: SuggestionCardLayout.preferredWidth,
+                makeSuggestionContentBuilder(presentation: presentation, coordinator: coordinator)
+            )
 
         case .clean:
             lastSuggestionRevision = nil
@@ -131,7 +144,7 @@ public final class SuggestionCardController {
             let builder: (CGFloat, CGFloat?) -> AnyView = { width, _ in
                 AnyView(SuggestionCleanCardView(cardWidth: width))
             }
-            present(builder)
+            present(preferredWidth: SuggestionCardLayout.compactWidth, builder)
 
         case .error(let error):
             lastSuggestionRevision = nil
@@ -156,7 +169,7 @@ public final class SuggestionCardController {
                 return AnyView(content)
             }
             currentShowWhy = false
-            present(builder)
+            present(preferredWidth: SuggestionCardLayout.preferredWidth, builder)
 
         case .idle:
             lastSuggestionRevision = nil
@@ -257,14 +270,16 @@ public final class SuggestionCardController {
         return hosting
     }
 
-    private func present(_ builder: @escaping (CGFloat, CGFloat?) -> AnyView) {
+    private func present(
+        preferredWidth: CGFloat = SuggestionCardLayout.preferredWidth,
+        _ builder: @escaping (CGFloat, CGFloat?) -> AnyView
+    ) {
         let visible = visibleFrame(containing: lastAnchor)
-        let preferred = SuggestionCardLayout.fittedSize(
-            preferredWidth: SuggestionCardLayout.preferredWidth,
+        let width = SuggestionCardLayout.fittedSize(
+            preferredWidth: preferredWidth,
             naturalHeight: 120,
             visible: visible
         ).width
-        let width = min(SuggestionCardLayout.preferredWidth, preferred)
         guard presentsWindows else {
             let size = SuggestionCardLayout.fittedSize(
                 preferredWidth: width,
@@ -310,11 +325,15 @@ public final class SuggestionCardController {
             visible: visible
         )
         let frame = SuggestionCardLayout.positionedFrame(size: size, anchor: lastAnchor, visible: visible)
-        panel.setFrame(frame, display: false)
+        panel.setFrame(frame, display: true)
         effect.frame = NSRect(origin: .zero, size: size)
         hosting.frame = NSRect(origin: .zero, size: size)
+        effect.needsDisplay = true
+        hosting.needsLayout = true
         let wasVisible = isVisible
+        hosting.layoutSubtreeIfNeeded()
         panel.layoutIfNeeded()
+        panel.displayIfNeeded()
         panel.orderFrontRegardless()
         lastFrame = frame
         isVisible = true

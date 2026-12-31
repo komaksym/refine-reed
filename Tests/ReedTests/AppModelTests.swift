@@ -381,6 +381,8 @@ struct AppModelTests {
         #expect(granted.model.statusText == "Checking…")
         granted.model.setWatcherPhase(.clean)
         #expect(granted.model.statusText == "Looks good")
+        granted.model.setWatcherPhase(.notice(.tooShort))
+        #expect(granted.model.statusText == "Too short to check")
         let suggestion = Suggestion(
             original: "Lubie kawe.",
             suggested: "Lubię kawę.",

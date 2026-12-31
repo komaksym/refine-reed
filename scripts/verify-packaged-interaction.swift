@@ -19,6 +19,7 @@ private let openBinary = "/usr/bin/open"
 private let pgrepBinary = "/usr/bin/pgrep"
 private let pbcopyBinary = "/usr/bin/pbcopy"
 private let lsappinfoBinary = "/usr/bin/lsappinfo"
+private let screencaptureBinary = "/usr/sbin/screencapture"
 
 private struct VerificationFailure: Error, CustomStringConvertible {
     let message: String
@@ -1691,10 +1692,10 @@ private final class OnDemandMockOpenRouter: @unchecked Sendable {
         recordedUserTexts.append(userText)
         lock.unlock()
 
-        // Hold the response briefly so the verifier can observe the pending Checking… card
-        // on screen before the diff or clean state arrives.
+        // Hold the response briefly so the verifier can observe and screenshot the pending
+        // Checking… card on screen before the diff or clean state arrives.
         Thread.sleep(forTimeInterval: responseDelay)
-        _ = releaseGate.wait(timeout: .now() + 4.0)
+        _ = releaseGate.wait(timeout: .now() + 8.0)
 
         let originalText = Self.originalText(from: userText)
         let content: String
@@ -1780,9 +1781,40 @@ private func onDemandStopProcess(_ process: Process?) {
     process.waitUntilExit()
 }
 
+private func validateLiveUIScreenshot(named name: String, in directory: URL) throws -> Int {
+    let fileManager = FileManager.default
+    let url = directory.appendingPathComponent(name)
+    let attributes = try? fileManager.attributesOfItem(atPath: url.path)
+    let bytes = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+    guard fileManager.fileExists(atPath: url.path), bytes > 10 * 1024 else {
+        throw VerificationFailure(
+            message: "live screenshot \(name) is missing or too small (\(bytes) bytes, expected > 10 KB)"
+        )
+    }
+    return bytes
+}
+
+private func captureLiveUIScreenshot(named name: String, in directory: URL) throws -> Int {
+    let fileManager = FileManager.default
+    try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent(name)
+    if fileManager.fileExists(atPath: url.path) {
+        try fileManager.removeItem(at: url)
+    }
+    let result = try runProcess(screencaptureBinary, ["-x", url.path])
+    guard result.status == 0 else {
+        let stderr = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw VerificationFailure(
+            message: "screencapture \(name) failed with exit \(result.status): \(stderr)"
+        )
+    }
+    return try validateLiveUIScreenshot(named: name, in: directory)
+}
+
 private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
     let fileManager = FileManager.default
     let artifacts = options.artifactsURL.appendingPathComponent("on-demand")
+    let liveUI = options.repoRoot.appendingPathComponent("artifacts").appendingPathComponent("live-ui")
     let home = artifacts.appendingPathComponent("home")
     let tmp = artifacts.appendingPathComponent("tmp")
     let fixtureDirectory = artifacts.appendingPathComponent("fixture")
@@ -1816,7 +1848,11 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         if fileManager.fileExists(atPath: artifacts.path) {
             try fileManager.removeItem(at: artifacts)
         }
+        if fileManager.fileExists(atPath: liveUI.path) {
+            try fileManager.removeItem(at: liveUI)
+        }
         try fileManager.createDirectory(at: artifacts, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: liveUI, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: home, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
@@ -2050,6 +2086,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         ]
         evidence["text_after_trigger"] = stateAfterTrigger.fields["a"] ?? ""
         evidence["mock_requests_after_trigger"] = mock.requestCount
+        evidence["live_checking_png_bytes"] = try captureLiveUIScreenshot(named: "live-checking.png", in: liveUI)
 
         // Release the ~300 ms delayed mock response and wait for the diff card.
         mock.releaseResponse()
@@ -2071,6 +2108,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
             )
         }
         usleep(120_000)
+        evidence["live_suggesting_png_bytes"] = try captureLiveUIScreenshot(named: "live-suggesting.png", in: liveUI)
 
         postKey(48, flags: [])
         let applied = waitFor(timeout: 3.0) {
@@ -2109,6 +2147,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         }
         evidence["text_after_tab"] = stateAfterTab.fields["a"] ?? ""
         evidence["card_after_tab"] = false
+        evidence["live_applied_png_bytes"] = try captureLiveUIScreenshot(named: "live-applied.png", in: liveUI)
         let idleAfterTab = onDemandWaitForPhase(at: stateFile, phase: "idle", cardVisible: false, timeout: 2.0)
         guard idleAfterTab else {
             throw VerificationFailure(
@@ -2154,11 +2193,12 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                     + "stderr=\(logText(at: appStderr).suffix(400))"
             )
         }
+        evidence["clean_card_visible"] = true
+        evidence["live_clean_png_bytes"] = try captureLiveUIScreenshot(named: "live-clean.png", in: liveUI)
         let cleanAXText =
             textByID(in: appAX, identifier: "card.cleanStatus")
             ?? allVisibleText(in: appAX).first { $0.contains("Looks good") } ?? ""
         evidence["clean_ax_text_observed"] = !cleanAXText.isEmpty
-        evidence["clean_card_visible"] = true
         let cleanDismissed = waitFor(timeout: 3.5) {
             onDemandCardWindows(for: appPID).isEmpty && onDemandPhase(at: stateFile) == "idle"
         }
@@ -2180,6 +2220,13 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                 message: "unexpected extra mock requests after the clean confirmation: \(mock.requests)"
             )
         }
+        let liveUIScreenshotNames = [
+            "live-checking.png", "live-suggesting.png", "live-applied.png", "live-clean.png",
+        ]
+        for name in liveUIScreenshotNames {
+            _ = try validateLiveUIScreenshot(named: name, in: liveUI)
+        }
+        evidence["live_ui_screenshots"] = liveUIScreenshotNames
         evidence["clean_auto_dismissed"] = true
         evidence["mock_requests"] = mock.requestCount
         evidence["text_final"] = finalState.fields["a"] ?? ""
@@ -2193,7 +2240,7 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                 + "text_after_trigger=\"\(stateAfterTrigger.fields["a"] ?? "")\" "
                 + "mock_requests_after_trigger=1 text_after_tab=\"\(stateAfterTab.fields["a"] ?? "")\" "
                 + "card_after_tab=false clean_card_visible=true clean_auto_dismissed=true "
-                + "mock_requests=\(mock.requestCount)"
+                + "live_ui_screenshots=4 mock_requests=\(mock.requestCount)"
         )
         fflush(stdout)
         return 0

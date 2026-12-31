@@ -158,6 +158,25 @@ struct SuggestionCardPresentationTests {
         #expect(editor.attributes(at: unaffected.location, effectiveRange: nil)[.foregroundColor] as? NSColor != nil)
     }
 
+    @Test("Status cards share a compact width while suggestion cards keep full width")
+    func compactStatusWidth() {
+        #expect(SuggestionCardLayout.preferredWidth == 420)
+        #expect(SuggestionCardLayout.compactWidth >= 220)
+        #expect(SuggestionCardLayout.compactWidth <= 260)
+        let compact = SuggestionCardLayout.fittedSize(
+            preferredWidth: SuggestionCardLayout.compactWidth,
+            naturalHeight: 44,
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        #expect(compact.width == SuggestionCardLayout.compactWidth)
+        let full = SuggestionCardLayout.fittedSize(
+            preferredWidth: SuggestionCardLayout.preferredWidth,
+            naturalHeight: 44,
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        #expect(full.width == SuggestionCardLayout.preferredWidth)
+    }
+
     @Test("Long diffs wrap to a finite height and fit inside the screen cap")
     func longDiffFits() throws {
         let original =
@@ -209,11 +228,13 @@ struct SuggestionCardPresentationTests {
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: .idle) == .ignore)
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: .checking) == .ignore)
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: .checking) == .dismiss)
+        #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: .notice(.tooShort)) == .ignore)
+        #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: .notice(.tooShort)) == .dismiss)
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: .clean) == .ignore)
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: .clean) == .dismiss)
         #expect(SuggestionKeyRouter.action(keyCode: 48, modifiers: [], phase: .error(.missingAPIKey)) == .ignore)
         #expect(SuggestionKeyRouter.action(keyCode: 53, modifiers: [], phase: .error(.missingAPIKey)) == .dismiss)
-        for phase in [WatcherPhase.idle, .checking, suggesting, .clean, .error(.missingAPIKey)] {
+        for phase in [WatcherPhase.idle, .notice(.tooShort), .checking, suggesting, .clean, .error(.missingAPIKey)] {
             #expect(
                 SuggestionKeyRouter.action(
                     keyCode: SuggestionKeyRouter.triggerKeyCode,

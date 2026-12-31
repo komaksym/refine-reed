@@ -32,7 +32,7 @@ public enum SuggestionKeyRouter {
             if keyCode == escapeKeyCode { return .dismiss }
             if keyCode == tabKeyCode { return canApply ? .apply : .ignore }
             return .ignore
-        case .checking, .clean, .error:
+        case .notice, .checking, .clean, .error:
             if keyCode == escapeKeyCode { return .dismiss }
             return .ignore
         case .idle:
@@ -83,7 +83,7 @@ public enum SuggestionKeyScope {
         case .suggesting:
             actions.insert(.dismiss)
             if canApply { actions.insert(.apply) }
-        case .checking, .clean, .error:
+        case .notice, .checking, .clean, .error:
             actions.insert(.dismiss)
         case .idle:
             break

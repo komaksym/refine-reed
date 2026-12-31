@@ -447,7 +447,7 @@ struct SuggestionCoordinatorTests {
         #expect(try history.fetchCorrections().isEmpty)
     }
 
-    @Test("Suppressed texts stay idle with zero requests; disabled languages respect the mode")
+    @Test("Suppressed texts show a notice with zero requests; disabled languages respect the mode")
     func gatePreventsRequests() async throws {
         let surface = FakeTextSurface(snapshot: makeSnapshot("Save changes"))
         let history = try HistoryStore(path: ":memory:")
@@ -463,12 +463,13 @@ struct SuggestionCoordinatorTests {
             surface.snapshot = makeSnapshot(text)
             coordinator.fieldChanged(surface.currentSnapshot()!)
             coordinator.triggerCheck()
-            #expect(coordinator.phase == .idle, "Should stay idle for \(text)")
+            #expect(coordinator.phase == .notice(reason), "Should show notice for \(text)")
             #expect(coordinator.lastSuppression == reason, "Expected \(reason) for \(text)")
         }
         surface.snapshot = makeSnapshot("")
+        coordinator.fieldChanged(surface.currentSnapshot()!)
         coordinator.triggerCheck()
-        #expect(coordinator.phase == .idle)
+        #expect(coordinator.phase == .notice(.empty))
         #expect(coordinator.lastSuppression == .empty)
         try await Task.sleep(nanoseconds: 30_000_000)
         #expect(client.requests.isEmpty)
@@ -482,7 +483,7 @@ struct SuggestionCoordinatorTests {
         surface.snapshot = makeSnapshot("This is English text.")
         polishOnly.fieldChanged(surface.currentSnapshot()!)
         polishOnly.triggerCheck()
-        #expect(polishOnly.phase == .idle)
+        #expect(polishOnly.phase == .notice(.languageDisabled))
         #expect(polishOnly.lastSuppression == .languageDisabled)
         #expect(client.requests.isEmpty)
 
@@ -495,8 +496,33 @@ struct SuggestionCoordinatorTests {
         surface.snapshot = makeSnapshot("Lubie kawe.")
         englishOnly.fieldChanged(surface.currentSnapshot()!)
         englishOnly.triggerCheck()
-        #expect(englishOnly.phase == .idle)
+        #expect(englishOnly.phase == .notice(.languageDisabled))
         #expect(englishOnly.lastSuppression == .languageDisabled)
+        #expect(client.requests.isEmpty)
+    }
+
+    @Test("Suppression notice auto-dismisses, supports Esc dismiss, and never calls the client")
+    func suppressionNoticeDismissesCleanly() async throws {
+        let surface = FakeTextSurface(snapshot: makeSnapshot("Hi"))
+        let history = try HistoryStore(path: ":memory:")
+        let client = ControllableClient()
+        let coordinator = makeCoordinator(
+            client: client,
+            surface: surface,
+            history: history,
+            cleanDismiss: 80_000_000
+        )
+
+        coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .notice(.tooShort))
+        #expect(await waitUntil(timeout: 1.0) { coordinator.phase == .idle })
+        #expect(client.requests.isEmpty)
+
+        coordinator.triggerCheck()
+        #expect(coordinator.phase == .notice(.tooShort))
+        coordinator.dismiss()
+        #expect(coordinator.phase == .idle)
         #expect(client.requests.isEmpty)
     }
 

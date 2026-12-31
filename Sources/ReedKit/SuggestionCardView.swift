@@ -156,7 +156,7 @@ public struct SuggestionCardView: View {
 public struct SuggestionPendingCardView: View {
     public let cardWidth: CGFloat
 
-    public init(cardWidth: CGFloat = 420) {
+    public init(cardWidth: CGFloat = SuggestionCardLayout.compactWidth) {
         self.cardWidth = cardWidth
     }
 
@@ -172,7 +172,8 @@ public struct SuggestionPendingCardView: View {
             Spacer(minLength: ReedTheme.Spacing.sm)
             ReedKeycap(label: "Esc")
         }
-        .padding(ReedTheme.Spacing.lg)
+        .padding(.vertical, ReedTheme.Spacing.md)
+        .padding(.horizontal, ReedTheme.Spacing.lg)
         .frame(width: cardWidth, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
@@ -185,7 +186,7 @@ public struct SuggestionPendingCardView: View {
 public struct SuggestionCleanCardView: View {
     public let cardWidth: CGFloat
 
-    public init(cardWidth: CGFloat = 420) {
+    public init(cardWidth: CGFloat = SuggestionCardLayout.compactWidth) {
         self.cardWidth = cardWidth
     }
 
@@ -201,13 +202,48 @@ public struct SuggestionCleanCardView: View {
             Spacer(minLength: ReedTheme.Spacing.sm)
             ReedKeycap(label: "Esc")
         }
-        .padding(ReedTheme.Spacing.lg)
+        .padding(.vertical, ReedTheme.Spacing.md)
+        .padding(.horizontal, ReedTheme.Spacing.lg)
         .frame(width: cardWidth, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
                 .fill(ReedTheme.panel)
         )
         .accessibilityIdentifier("card.clean")
+    }
+}
+
+public struct SuggestionNoticeCardView: View {
+    public let message: String
+    public let cardWidth: CGFloat
+
+    public init(message: String, cardWidth: CGFloat = SuggestionCardLayout.compactWidth) {
+        self.message = message
+        self.cardWidth = cardWidth
+    }
+
+    public var body: some View {
+        HStack(spacing: ReedTheme.Spacing.sm) {
+            Image(systemName: "info.circle")
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.secondaryInk)
+            Text(message)
+                .font(ReedTheme.Fonts.bodyMedium)
+                .foregroundStyle(ReedTheme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+                .accessibilityIdentifier("card.noticeStatus")
+            Spacer(minLength: ReedTheme.Spacing.sm)
+            ReedKeycap(label: "Esc")
+        }
+        .padding(.vertical, ReedTheme.Spacing.md)
+        .padding(.horizontal, ReedTheme.Spacing.lg)
+        .frame(width: cardWidth, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous)
+                .fill(ReedTheme.panel)
+        )
+        .accessibilityIdentifier("card.notice")
     }
 }
 

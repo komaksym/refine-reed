@@ -688,7 +688,12 @@ public final class AccessibilityWatcher {
         let clampedLocation = min(max(0, selection.location), length)
         let clampedLength = min(max(0, selection.length), length - clampedLocation)
         selection = NSRange(location: clampedLocation, length: clampedLength)
-        let fieldFrame = ax.readFrame(of: element)
+        let fieldFrame = ax.readFrame(of: element).flatMap { rect in
+            rect.origin.x.isFinite && rect.origin.y.isFinite
+                && rect.size.width.isFinite && rect.size.height.isFinite
+                && rect.size.width > 0 && rect.size.height > 0
+                ? rect : nil
+        }
         let caretRect = readCaretBounds(element, selection: selection, textLength: length)
         let fieldID = "\(pid ?? observedPID):\(element.elementHash)"
         return FieldSnapshot(

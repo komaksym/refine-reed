@@ -268,8 +268,28 @@ public struct AppliedSuggestion: Equatable, Sendable {
     }
 }
 
+extension SuppressionReason {
+    public var noticeMessage: String {
+        switch self {
+        case .empty:
+            return "Nothing to check"
+        case .tooShort:
+            return "Too short to check"
+        case .tooLong:
+            return "Too long to check"
+        case .code:
+            return "Skipped code"
+        case .pureUkrainian, .noSupportedLanguage:
+            return "Unsupported language"
+        case .languageDisabled:
+            return "Language disabled"
+        }
+    }
+}
+
 public enum WatcherPhase: Equatable, Sendable {
     case idle
+    case notice(SuppressionReason)
     case checking
     case suggesting(Suggestion)
     case clean
@@ -285,10 +305,15 @@ public enum WatcherPhase: Equatable, Sendable {
         return nil
     }
 
+    public var suppressionNotice: SuppressionReason? {
+        if case .notice(let reason) = self { return reason }
+        return nil
+    }
+
     /// True when a floating card should be on screen for this phase.
     public var showsCard: Bool {
         switch self {
-        case .checking, .suggesting, .clean, .error:
+        case .notice, .checking, .suggesting, .clean, .error:
             return true
         case .idle:
             return false
@@ -300,6 +325,7 @@ public enum WatcherEffect: Equatable, Sendable {
     case cancelPending
     case requestSuggestion(revision: Int, snapshot: FieldSnapshot)
     case scheduleCleanDismiss(revision: Int)
+    case scheduleNoticeDismiss(revision: Int)
     case apply(AppliedSuggestion)
 }
 
@@ -309,6 +335,7 @@ public enum WatcherEvent: Equatable, Sendable {
     case checkRequested(FieldSnapshot)
     case reply(revision: Int, selection: NSRange, outcome: SuggestionOutcome)
     case cleanElapsed(revision: Int)
+    case noticeElapsed(revision: Int)
     case applyRequested(
         editIDs: Set<Int>?,
         liveFieldID: String,
@@ -348,6 +375,8 @@ public struct WatcherStateMachine: Sendable {
             return handleReply(revision: revision, selection: selection, outcome: outcome)
         case .cleanElapsed(let revision):
             return handleCleanElapsed(revision)
+        case .noticeElapsed(let revision):
+            return handleNoticeElapsed(revision)
         case .applyRequested(let editIDs, let liveFieldID, let liveText, let liveSelection):
             return handleApplyRequested(
                 editIDs: editIDs,
@@ -426,9 +455,9 @@ public struct WatcherStateMachine: Sendable {
         case .suppress(let reason):
             lastSuppression = reason
             active = resolved
-            phase = .idle
             revision += 1
-            return []
+            phase = .notice(reason)
+            return [.scheduleNoticeDismiss(revision: revision)]
         case .allow(let language):
             lastSuppression = nil
             let checking = resolved.withLanguage(language)
@@ -507,6 +536,12 @@ public struct WatcherStateMachine: Sendable {
 
     private mutating func handleCleanElapsed(_ revision: Int) -> [WatcherEffect] {
         guard revision == self.revision, phase == .clean else { return [] }
+        phase = .idle
+        return []
+    }
+
+    private mutating func handleNoticeElapsed(_ revision: Int) -> [WatcherEffect] {
+        guard revision == self.revision, case .notice = phase else { return [] }
         phase = .idle
         return []
     }

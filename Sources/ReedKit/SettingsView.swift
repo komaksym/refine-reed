@@ -544,7 +544,7 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ReedLockFooter(
                     text:
-                        "Typing never uploads. Refine Reed reads the focused field only when you press ⌃⇧Space.",
+                        "Typing never uploads. Refine Reed checks text only when you press ⌃⇧Space.",
                     symbol: "waveform.path.ecg"
                 )
                 ReedDivider()
