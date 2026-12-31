@@ -297,7 +297,9 @@ public final class SuggestionCardController {
 
         let (panel, effect) = ensurePanel()
         let hosting = ensureHosting(in: effect)
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+        // Propose a generous height so SwiftUI measures the intrinsic card height
+        // instead of compressing the root view into the old window height.
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
         hosting.rootView = builder(width, nil)
         hosting.layoutSubtreeIfNeeded()
         var naturalHeight = hosting.fittingSize.height
@@ -308,10 +310,12 @@ public final class SuggestionCardController {
             naturalHeight = 120
         }
         let maxHeight = max(120, visible.height - 2 * SuggestionCardLayout.margin)
+        var diffCap: CGFloat?
         if ceil(naturalHeight) > maxHeight {
-            let diffCap = max(72, maxHeight - 168)
-            hosting.rootView = builder(width, diffCap)
-            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+            let cap = max(72, maxHeight - 168)
+            diffCap = cap
+            hosting.rootView = builder(width, cap)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
             hosting.layoutSubtreeIfNeeded()
             var capped = hosting.fittingSize.height
             if !capped.isFinite || capped < 20 {
@@ -328,12 +332,15 @@ public final class SuggestionCardController {
         panel.setFrame(frame, display: true)
         effect.frame = NSRect(origin: .zero, size: size)
         hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.rootView = builder(width, diffCap)
         effect.needsDisplay = true
+        hosting.needsDisplay = true
         hosting.needsLayout = true
         let wasVisible = isVisible
         hosting.layoutSubtreeIfNeeded()
         panel.layoutIfNeeded()
         panel.displayIfNeeded()
+        hosting.displayIfNeeded()
         panel.orderFrontRegardless()
         lastFrame = frame
         isVisible = true
