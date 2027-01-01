@@ -84,23 +84,22 @@ struct LanguageGateTests {
         )
     }
 
-    @Test("English UI labels and fragments under three words or twelve letters stay silent")
-    func shortEnglishLabelsSuppressed() {
-        let labels = [
+    @Test("Short English sentences and single words pass for on-demand checking")
+    func shortEnglishTextPasses() {
+        let phrases = [
+            "This is a test.",
+            "Can you hear me?",
+            "I think so.",
+            "Let me check.",
+            "Good morning.",
             "Save changes",
-            "Open Settings",
-            "Cancel",
-            "Log in now",
-            "Add to cart",
-            "Go home.",
-            "I am ok.",
-            "Hi there you!",
+            "hello",
         ]
-        for label in labels {
-            #expect(!LanguageGate.evaluate(label).isAllowed, "Expected suppressed: \(label)")
+        for phrase in phrases {
+            #expect(LanguageGate.evaluate(phrase) == .allow(.english), "Expected English: \(phrase)")
         }
-        for label in ["Save changes", "Log in now", "I am ok.", "Hi there you!"] {
-            #expect(LanguageGate.evaluate(label) == .suppress(.tooShort), "Expected tooShort: \(label)")
+        for tiny in ["Ok", "To", "Hi"] {
+            #expect(LanguageGate.evaluate(tiny) == .suppress(.tooShort), "Expected tooShort: \(tiny)")
         }
     }
 
@@ -118,8 +117,8 @@ struct LanguageGateTests {
         #expect(LanguageGate.evaluate("my nama is maksym") == .allow(.english))
         #expect(LanguageGate.evaluate("my nmae is maksym") == .allow(.english))
         #expect(LanguageGate.evaluate("what is your nama my friend?") == .allow(.english))
-        #expect(LanguageGate.evaluate("we are maksym") == .suppress(.tooShort))
-        #expect(LanguageGate.evaluate("To go review") == .suppress(.tooShort))
+        #expect(LanguageGate.evaluate("we are maksym") == .allow(.english))
+        #expect(LanguageGate.evaluate("To go review") == .allow(.english))
         #expect(LanguageGate.evaluate("Bonjour le monde") == .suppress(.noSupportedLanguage))
         #expect(LanguageGate.evaluate("Це дуже добре, дякую за допомогу.") == .suppress(.pureUkrainian))
         #expect(LanguageGate.evaluate("let x = 10") == .suppress(.code))

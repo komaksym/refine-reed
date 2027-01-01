@@ -449,13 +449,13 @@ struct SuggestionCoordinatorTests {
 
     @Test("Suppressed texts show a notice with zero requests; disabled languages respect the mode")
     func gatePreventsRequests() async throws {
-        let surface = FakeTextSurface(snapshot: makeSnapshot("Save changes"))
+        let surface = FakeTextSurface(snapshot: makeSnapshot("Hi"))
         let history = try HistoryStore(path: ":memory:")
         let client = ControllableClient()
         let coordinator = makeCoordinator(client: client, surface: surface, history: history)
 
         let suppressed: [(String, SuppressionReason)] = [
-            ("Save changes", .tooShort),
+            ("Hi", .tooShort),
             ("Це українське речення.", .pureUkrainian),
             ("let value = 42", .code),
         ]
@@ -524,6 +524,21 @@ struct SuggestionCoordinatorTests {
         coordinator.dismiss()
         #expect(coordinator.phase == .idle)
         #expect(client.requests.isEmpty)
+    }
+
+    @Test("Short dictated English sentence reaches the checker on demand")
+    func shortEnglishSentenceReachesChecker() async throws {
+        let original = "Can you hear me?"
+        let surface = FakeTextSurface(snapshot: makeSnapshot(original))
+        let history = try HistoryStore(path: ":memory:")
+        let client = ControllableClient()
+        let coordinator = makeCoordinator(client: client, surface: surface, history: history)
+        coordinator.fieldChanged(surface.currentSnapshot()!)
+        coordinator.triggerCheck()
+        #expect(await waitUntil { client.requests == [original] })
+        client.completeNext(with: .success(nil))
+        #expect(await waitUntil { coordinator.phase == .clean })
+        #expect(try history.stats(range: .allTime).sentencesChecked == 1)
     }
 
     @Test("English sentence flows through coordinator with English language routing and history")

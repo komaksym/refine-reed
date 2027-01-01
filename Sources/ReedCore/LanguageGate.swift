@@ -221,11 +221,6 @@ public enum LanguageGate {
         if !mode.allows(detected) {
             return .suppress(.languageDisabled)
         }
-        if detected == .english,
-            !meetsEnglishMinimum(tokens: tokens, letterCount: letterCount)
-        {
-            return .suppress(.tooShort)
-        }
         return .allow(detected)
     }
 
@@ -309,10 +304,6 @@ public enum LanguageGate {
         if polishDominant || signals.polishConfidence > signals.englishConfidence { return .polish }
         if profile.englishFunctionCount > profile.polishFunctionCount { return .english }
         return .polish
-    }
-
-    private static func meetsEnglishMinimum(tokens: [String], letterCount: Int) -> Bool {
-        tokens.count >= 3 && letterCount >= 12
     }
 
     private struct TokenProfile {
