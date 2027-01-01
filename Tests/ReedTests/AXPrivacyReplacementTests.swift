@@ -198,6 +198,7 @@ struct AXPrivacyReplacementTests {
         element.valueReadCount = 0
         #expect(watcher.replaceFocusedText(replacement))
         #expect(element.value == newFull)
+        #expect(element.setValueCalls.isEmpty)
         #expect(element.valueReadCount >= 1)
         #expect(element.selection == newSelection)
         #expect(observation.attachedPID == app.pid)
@@ -235,7 +236,7 @@ struct AXPrivacyReplacementTests {
             selection: newSelection
         )
         #expect(watcher.replaceFocusedText(replacement))
-        #expect(element.setValueCalls.count == 1)
+        #expect(element.setValueCalls.isEmpty)
         #expect(element.selectedTextCalls == [newSentence])
         #expect(element.selectedRangeCalls.first == sentenceRange)
         #expect(
@@ -245,6 +246,199 @@ struct AXPrivacyReplacementTests {
         #expect(
             (newFull as NSString).substring(from: sentenceRange.location + newSentence.utf16.count)
                 == " Ostatnie zdanie.")
+        #expect(changes.isEmpty)
+    }
+
+    @Test("Selective edits preserve ProseMirror blank lines and Markdown when setValue collapses them")
+    func selectiveEditsPreserveProseMirrorBlankLines() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7007, bundleID: "com.apple.Safari")
+        let original =
+            "First line with a tpyo.\n\nSecond line has anothr error.\n\n"
+            + "See [the docs](https://example.com) for sort:reactions-+1-desc.\n\nFourth paragraph stays."
+        let suggested =
+            "First line with a typo.\n\nSecond line has another error.\n\n"
+            + "See [the docs](https://example.com) for sort:reactions-+1-desc.\n\nFourth paragraph stays."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "prosemirror-field", value: original, selection: selection)
+        element.setValueTransform = { $0.replacingOccurrences(of: "\n\n", with: "\n") }
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["another", "typo"])
+        #expect(element.value == suggested)
+        #expect(element.value.components(separatedBy: "\n\n").count == 4)
+        #expect(element.value.contains("[the docs](https://example.com)"))
+        #expect(element.value.contains("sort:reactions-+1-desc"))
+        #expect(element.selection == NSRange(location: (suggested as NSString).length, length: 0))
+    }
+
+    @Test("Selective edits apply in Lexical when whole-field setValue is a silent no-op")
+    func selectiveEditsApplyInLexicalWhenSetValueIsNoOp() {
+        let (watcher, workspace, ax, observation) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7008, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "lexical-field", value: original, selection: selection)
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        var changes: [FieldSnapshot] = []
+        watcher.onFieldChanged = { changes.append($0) }
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.value == suggested)
+        #expect(element.selection == NSRange(location: (suggested as NSString).length, length: 0))
+        #expect(changes.isEmpty)
+    }
+
+    @Test("Multiline replacement refuses whole-field setValue when range selection fails")
+    func multilineRefusesWholeFieldSetValue() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7009, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "multiline-refusal", value: original, selection: selection)
+        element.setSelectedRangeSucceeds = false
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.value == original)
+    }
+
+    @Test("Single-line replacement falls back to setValue when range selection fails")
+    func singleLineFallsBackToSetValue() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7011, bundleID: "com.apple.TextEdit")
+        let original = "Lubie kawe."
+        let suggested = "Lubię kawę."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "single-line-fallback", value: original, selection: selection)
+        element.setSelectedRangeSucceeds = false
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.setValueCalls == [suggested])
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.value == suggested)
+    }
+
+    @Test("Partial selective edit failure aborts without setValue and refreshes baseline silently")
+    func partialSelectiveEditFailureAborts() {
+        let (watcher, workspace, ax, observation) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7010, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let partiallyMutated = "First line with a tpyo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "partial-edit-field", value: original, selection: selection)
+        element.setSelectedTextFailureOnCall = 2
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        var changes: [FieldSnapshot] = []
+        watcher.onFieldChanged = { changes.append($0) }
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["another", "typo"])
+        #expect(element.value == partiallyMutated)
+        #expect(changes.isEmpty)
+        observation.triggerElement(element, kAXValueChangedNotification as String)
         #expect(changes.isEmpty)
     }
 }
@@ -368,5 +562,77 @@ struct WatcherCoordinatorIntegrationTests {
         #expect(records.count == 1)
         #expect(records[0].original == "To jest gotowe zdanie. Lubie kawe.")
         #expect(records[0].suggestion == expected)
+    }
+
+    @Test("Coordinator forwards selective edits so multiline web-editor accepts preserve blank lines")
+    func coordinatorForwardsSelectiveEdits() async throws {
+        let (watcher, workspace, ax, observation) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 8010, bundleID: "com.apple.Safari")
+        let original = "Intro paragraph.\n\nTo jest gotowe zdanie. Lubie kawe.\n\nOutro paragraph."
+        let suggested = "Intro paragraph.\n\nTo jest gotowe zdanie. Lubię kawę.\n\nOutro paragraph."
+        let target = "To jest gotowe zdanie. Lubie kawe."
+        let correctedTarget = "To jest gotowe zdanie. Lubię kawę."
+        let targetRange = (original as NSString).range(of: target)
+        let selection = NSRange(location: targetRange.location + targetRange.length, length: 0)
+        let expectedSelection = NSRange(
+            location: targetRange.location + (correctedTarget as NSString).length,
+            length: 0
+        )
+        let element = FakeAXElement(id: "multiline-web-field", value: original, selection: selection)
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+
+        let surface = AXTextSurface(watcher: watcher)
+        let history = try HistoryStore(path: ":memory:")
+        let client = RecordingSuggestionClient { text in
+            if text == target {
+                return SuggestionPayload(
+                    suggestion: correctedTarget,
+                    explanation: "Poprawiono diakrytyki.",
+                    category: .spelling
+                )
+            }
+            return SuggestionPayload(suggestion: text, explanation: "Bez zmian.", category: .style)
+        }
+        let coordinator = SuggestionCoordinator(
+            client: client,
+            configProvider: { .defaultConfig },
+            apiKeyProvider: { "test-key-not-real" },
+            surface: surface,
+            history: history,
+            now: { makeDate(2026, 12, 23, 12) },
+            cleanDismissNanoseconds: 80_000_000
+        )
+        watcher.onFieldChanged = { snapshot in
+            coordinator.fieldChanged(snapshot)
+        }
+        watcher.onSelectionChanged = { selection in
+            coordinator.selectionChanged(selection)
+        }
+        watcher.onFocusLost = {
+            coordinator.focusLost()
+        }
+
+        watcher.start()
+        coordinator.triggerCheck()
+        #expect(await waitUntil { coordinator.currentSuggestion != nil })
+        #expect(client.requests == [target])
+        let suggestion = try #require(coordinator.currentSuggestion)
+        #expect(suggestion.edits.count == 2)
+
+        coordinator.acceptSuggestion()
+        #expect(coordinator.phase == .idle)
+        #expect(element.value == suggested)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["kawę", "Lubię"])
+        #expect(element.value.components(separatedBy: "\n\n").count == 3)
+        #expect(element.selection == expectedSelection)
+        let records = try history.fetchCorrections()
+        #expect(records.count == 1)
+        #expect(records[0].suggestion == correctedTarget)
     }
 }

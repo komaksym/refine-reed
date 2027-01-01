@@ -19,8 +19,11 @@ final class FakeAXElement: AXElementToken {
     var selectedTextCalls: [String] = []
     var boundsQueries: [NSRange] = []
     var setValueSucceeds = true
+    var setValueIgnoresWrite = false
+    var setValueTransform: ((String) -> String)?
     var setSelectedRangeSucceeds = true
     var setSelectedTextSucceeds = true
+    var setSelectedTextFailureOnCall: Int?
 
     init(
         id: String,
@@ -105,7 +108,8 @@ final class FakeAXBridge: AXBridge {
         guard let element = element as? FakeAXElement else { return false }
         element.setValueCalls.append(value)
         guard element.setValueSucceeds else { return false }
-        element.value = value
+        if element.setValueIgnoresWrite { return true }
+        element.value = element.setValueTransform?(value) ?? value
         onFieldMutated?(element, kAXValueChangedNotification as String)
         return true
     }
@@ -129,6 +133,11 @@ final class FakeAXBridge: AXBridge {
     func setSelectedText(_ text: String, on element: any AXElementToken) -> Bool {
         guard let element = element as? FakeAXElement else { return false }
         element.selectedTextCalls.append(text)
+        if let failureCall = element.setSelectedTextFailureOnCall,
+            element.selectedTextCalls.count == failureCall
+        {
+            return false
+        }
         guard element.setSelectedTextSucceeds else { return false }
         let mutable = NSMutableString(string: element.value)
         let range = element.selection
