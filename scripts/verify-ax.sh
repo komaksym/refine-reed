@@ -189,6 +189,8 @@ assert happy["field_id"].startswith(f"{happy['editor_pid']}:"), happy
 assert happy["requests_after_typing"] == 0, happy
 assert happy["server_requests"] == 1, happy
 assert happy["echo_no_reupload"] is True, happy
+assert happy["echo_field_changes"] == 0, happy
+assert happy["applied_edit_count"] == 3, happy
 assert happy["history_records"] == 1, happy
 assert happy["applied_text"] == "Wczoraj poszedłem do sklepu i kupiłem kawę.", happy
 assert happy["helper_text_after"] == happy["applied_text"], happy
@@ -221,7 +223,7 @@ assert on_demand["server_requests"] == 1, on_demand
 assert on_demand["helper_is_active"] is False, on_demand
 
 print(
-    "evidence: happy_pid={} test_pid={} requests={} typing_requests={} stale_requests={} existing_before={} existing_after_typing={} existing_after_trigger={} on_demand_triggered={} on_demand_applied={}".format(
+    "evidence: happy_pid={} test_pid={} requests={} typing_requests={} stale_requests={} existing_before={} existing_after_typing={} existing_after_trigger={} on_demand_triggered={} on_demand_applied={} echo_field_changes={}".format(
         happy["editor_pid"],
         happy["test_pid"],
         happy["server_requests"],
@@ -232,6 +234,7 @@ print(
         existing["requests_after_trigger"],
         on_demand["triggered_by_hotkey"],
         on_demand["applied_by_hotkey"],
+        happy["echo_field_changes"],
     )
 )
 PY

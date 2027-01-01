@@ -790,11 +790,13 @@ struct ExternalEditorTests {
         #expect(request.path == "/api/v1/chat/completions")
         #expect(requestUserText(request).contains(original))
 
+        let snapshotsBeforeApply = harness.recorder.snapshots.count
         harness.coordinator.acceptSuggestion()
         #expect(harness.coordinator.phase == .idle)
         let applied = try #require(harness.recorder.applied.last)
         #expect(applied.newText == suggested)
         #expect(applied.selection == NSRange(location: 10, length: 0))
+        #expect(applied.edits.count == 3)
 
         await pumpBriefly(0.05)
         let finalState = try await editor.state()
@@ -804,10 +806,13 @@ struct ExternalEditorTests {
         #expect(!finalState.isActive)
         #expect(finalState.frontmostPID != Int(editor.pid))
 
-        // The AX value-change echo from the write must not trigger another upload.
+        // The AX value-change echoes from the selective edit loop must not trigger another upload
+        // or emit a field-change snapshot after the baseline commit.
         await pumpBriefly(0.3)
         #expect(server.requests.count == 1)
         #expect(harness.coordinator.phase == .idle)
+        let echoFieldChanges = harness.recorder.snapshots.count - snapshotsBeforeApply
+        #expect(echoFieldChanges == 0)
         let historyRecords = try harness.history.fetchCorrections()
         #expect(historyRecords.count == 1)
         #expect(historyRecords.first?.original == original)
@@ -824,6 +829,8 @@ struct ExternalEditorTests {
                 "requests_after_typing": requestsAfterTyping,
                 "server_requests": server.requests.count,
                 "echo_no_reupload": server.requests.count == 1,
+                "echo_field_changes": echoFieldChanges,
+                "applied_edit_count": applied.edits.count,
                 "applied_text": applied.newText,
                 "applied_selection": [applied.selection.location, applied.selection.length],
                 "helper_text_after": finalState.fields["a"]?.text ?? "",

@@ -10,6 +10,7 @@ public struct TextReplacement: Equatable, Sendable {
     public let sentenceRange: NSRange?
     public let newText: String
     public let selection: NSRange
+    public let edits: [SelectiveEdit]
 
     public init(
         fieldID: String,
@@ -19,7 +20,8 @@ public struct TextReplacement: Equatable, Sendable {
         expectedSentence: String? = nil,
         sentenceRange: NSRange? = nil,
         newText: String,
-        selection: NSRange
+        selection: NSRange,
+        edits: [SelectiveEdit] = []
     ) {
         self.fieldID = fieldID
         self.appBundleID = appBundleID
@@ -29,6 +31,7 @@ public struct TextReplacement: Equatable, Sendable {
         self.sentenceRange = sentenceRange
         self.newText = newText
         self.selection = selection
+        self.edits = edits
     }
 }
 
@@ -368,7 +371,8 @@ public final class SuggestionCoordinator {
                     expectedSentence: applied.original,
                     sentenceRange: applied.sentenceRange,
                     newText: applied.newText,
-                    selection: applied.selection
+                    selection: applied.selection,
+                    edits: applied.edits
                 )
                 let replaced = surface.replaceText(replacement)
                 if replaced {

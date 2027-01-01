@@ -366,8 +366,14 @@ public final class AccessibilityWatcher {
 
     private struct ReplacementPlan {
         let sentenceRange: NSRange
+        let oldSentence: String
         let newSentence: String
         let selection: NSRange
+    }
+
+    private struct ValidatedSelectiveEdit {
+        let fieldRange: NSRange
+        let replacement: String
     }
 
     public init(policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() }) {
@@ -809,19 +815,47 @@ public final class AccessibilityWatcher {
             pendingReplacementFieldID = nil
         }
 
-        if ax.setValue(replacement.newText, on: fresh) {
-            let selectionOK = ax.setSelectedRange(replacement.selection, on: fresh)
-            let readBack = ax.readValue(of: fresh)
-            let valueOK = readBack == nil || readBack == replacement.newText
-            if selectionOK && valueOK {
-                commitBaseline(text: replacement.newText, selection: replacement.selection, fieldID: live.fieldID)
-                return true
+        let expectedLength = (replacement.expectedText as NSString).length
+
+        // Step A: apply validated word-level edits from the end so earlier offsets stay valid.
+        if let edits = validatedSelectiveEdits(replacement.edits, plan: plan, fieldLength: expectedLength) {
+            var mutated = false
+            var failedBeforeMutation = false
+            for edit in edits.reversed() {
+                guard ax.setSelectedRange(edit.fieldRange, on: fresh),
+                    let selected = ax.readSelection(of: fresh),
+                    selected == edit.fieldRange
+                else {
+                    if mutated {
+                        refreshBaselineWithoutEmit(element: fresh)
+                        return false
+                    }
+                    failedBeforeMutation = true
+                    break
+                }
+                guard ax.setSelectedText(edit.replacement, on: fresh) else {
+                    if mutated {
+                        refreshBaselineWithoutEmit(element: fresh)
+                        return false
+                    }
+                    failedBeforeMutation = true
+                    break
+                }
+                mutated = true
             }
-            refreshBaselineWithoutEmit(element: fresh)
-            return false
+            if !failedBeforeMutation {
+                _ = ax.setSelectedRange(plan.selection, on: fresh)
+                let readBack = ax.readValue(of: fresh)
+                if readBack == nil || readBack == replacement.newText {
+                    commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+                    return true
+                }
+                refreshBaselineWithoutEmit(element: fresh)
+                return false
+            }
         }
 
-        // Safe fallback: replace only the verified target sentence, never the whole field.
+        // Step B: replace only the verified target sentence.
         if ax.setSelectedRange(plan.sentenceRange, on: fresh),
             let selected = ax.readSelection(of: fresh),
             selected == plan.sentenceRange,
@@ -834,10 +868,70 @@ public final class AccessibilityWatcher {
                 commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
                 return true
             }
+            refreshBaselineWithoutEmit(element: fresh)
+            return false
+        }
+
+        // Step C: whole-field replacement is only safe for single-line fields.
+        let isMultiline =
+            replacement.expectedText.contains(where: { $0.isNewline })
+            || replacement.newText.contains(where: { $0.isNewline })
+        if !isMultiline, ax.setValue(replacement.newText, on: fresh) {
+            _ = ax.setSelectedRange(plan.selection, on: fresh)
+            let readBack = ax.readValue(of: fresh)
+            if readBack == nil || readBack == replacement.newText {
+                commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+                return true
+            }
+            refreshBaselineWithoutEmit(element: fresh)
+            return false
         }
         _ = ax.setSelectedRange(replacement.expectedSelection, on: fresh)
         refreshBaselineWithoutEmit(element: fresh)
         return false
+    }
+
+    private func validatedSelectiveEdits(
+        _ edits: [SelectiveEdit],
+        plan: ReplacementPlan,
+        fieldLength: Int
+    ) -> [ValidatedSelectiveEdit]? {
+        guard !edits.isEmpty else { return nil }
+        let sentence = plan.oldSentence as NSString
+        let sorted = edits.sorted {
+            if $0.location != $1.location { return $0.location < $1.location }
+            if $0.length != $1.length { return $0.length < $1.length }
+            return $0.id < $1.id
+        }
+        var lastEnd = 0
+        var validated: [ValidatedSelectiveEdit] = []
+        for edit in sorted {
+            let range = edit.originalRange
+            guard range.location >= 0, range.length >= 0,
+                range.location <= sentence.length,
+                range.length <= sentence.length - range.location,
+                range.location >= lastEnd
+            else {
+                return nil
+            }
+            guard sentence.substring(with: range) == edit.originalText else { return nil }
+            let fieldLocation = plan.sentenceRange.location + range.location
+            guard fieldLocation >= 0,
+                fieldLocation <= fieldLength,
+                range.length <= fieldLength - fieldLocation
+            else {
+                return nil
+            }
+            lastEnd = range.location + range.length
+            validated.append(
+                ValidatedSelectiveEdit(
+                    fieldRange: NSRange(location: fieldLocation, length: range.length),
+                    replacement: edit.replacement
+                )
+            )
+        }
+        guard TextDiff.apply(edits: sorted, to: plan.oldSentence) == plan.newSentence else { return nil }
+        return validated
     }
 
     /// Replaces the focused field when the expected text and selection are the last observed ones.
@@ -902,6 +996,7 @@ public final class AccessibilityWatcher {
         guard isValidRange(replacement.selection, in: new.length) else { return nil }
         return ReplacementPlan(
             sentenceRange: sentenceRange,
+            oldSentence: oldSentence,
             newSentence: newSentence,
             selection: replacement.selection
         )

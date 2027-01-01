@@ -1234,6 +1234,7 @@ private struct OnDemandEditorState {
     let focusedField: String?
     let frontmostPID: Int
     let fields: [String: String]
+    let selections: [String: NSRange]
 
     init?(json: [String: Any]) {
         guard
@@ -1244,9 +1245,13 @@ private struct OnDemandEditorState {
             let rawFields = json["fields"] as? [String: Any]
         else { return nil }
         var parsedFields: [String: String] = [:]
+        var parsedSelections: [String: NSRange] = [:]
         for (key, value) in rawFields {
             if let field = value as? [String: Any], let text = field["text"] as? String {
                 parsedFields[key] = text
+                if let selection = field["selection"] as? [Int], selection.count == 2 {
+                    parsedSelections[key] = NSRange(location: selection[0], length: selection[1])
+                }
             }
         }
         self.pid = pid
@@ -1255,6 +1260,7 @@ private struct OnDemandEditorState {
         self.focusedField = json["focused_field"] as? String
         self.frontmostPID = frontmostPID
         self.fields = parsedFields
+        self.selections = parsedSelections
     }
 
     var summary: String {
@@ -1699,7 +1705,15 @@ private final class OnDemandMockOpenRouter: @unchecked Sendable {
 
         let originalText = Self.originalText(from: userText)
         let content: String
-        if originalText.contains("my nama is maksym") {
+        if userText.contains("first line with a tpyo.")
+            && userText.contains("second line with anothr error.")
+        {
+            content = Self.suggestionJSON(
+                "First line with a typo.\n\nSecond line with another error.",
+                "Fixed the spelling in both paragraphs.",
+                "spelling"
+            )
+        } else if originalText.contains("my nama is maksym") {
             content = Self.suggestionJSON(
                 "My name is Maksym.",
                 "Capitalize the sentence and proper noun, fix the spelling of name, and add a period.",
@@ -2220,16 +2234,162 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                 message: "unexpected extra mock requests after the clean confirmation: \(mock.requests)"
             )
         }
+
+        // Multiline check: Command-A + Control+Shift+Space + Tab must preserve blank lines.
+        let multilineOriginal = "first line with a tpyo.\n\nsecond line with anothr error."
+        let multilineSuggested = "First line with a typo.\n\nSecond line with another error."
+        let requestsBeforeMultiline = mock.requestCount
+        _ = try onDemandHTTPJSON(
+            port: editorPort,
+            method: "POST",
+            path: "/text",
+            body: [
+                "field": "a",
+                "text": multilineOriginal,
+                "selection": [(multilineOriginal as NSString).length, 0],
+            ]
+        )
+        let multilineLoaded = waitFor(timeout: 2.0) {
+            (try? onDemandEditorState(port: editorPort))?.fields["a"] == multilineOriginal
+        }
+        guard multilineLoaded else {
+            throw VerificationFailure(
+                message: "could not load the multiline editor fixture text: "
+                    + "\((try? onDemandEditorState(port: editorPort))?.summary ?? "no state")"
+            )
+        }
+        postKey(0x00, flags: .maskCommand)
+        let selectedAllMultiline = waitFor(timeout: 2.0) {
+            (try? onDemandEditorState(port: editorPort))?.selections["a"]
+                == NSRange(location: 0, length: (multilineOriginal as NSString).length)
+        }
+        guard selectedAllMultiline else {
+            let state = try? onDemandEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "Command-A did not select the multiline editor text: "
+                    + "selection=\(String(describing: state?.selections["a"])) text=\(state?.summary ?? "no state")"
+            )
+        }
+        usleep(150_000)
+        guard mock.requestCount == requestsBeforeMultiline else {
+            throw VerificationFailure(
+                message: "selecting the multiline text triggered an unexpected background upload: \(mock.requests)"
+            )
+        }
+        postKey(CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
+        let multilineRequestArrived = waitFor(timeout: 2.0) {
+            mock.requestCount == requestsBeforeMultiline + 1
+        }
+        guard multilineRequestArrived else {
+            throw VerificationFailure(
+                message: "multiline Control+Shift+Space did not send exactly one mock request: requests=\(mock.requests)"
+            )
+        }
+        guard let multilineRequest = mock.requests.last,
+            multilineRequest.contains("first line with a tpyo."),
+            multilineRequest.contains("second line with anothr error.")
+        else {
+            throw VerificationFailure(
+                message: "multiline mock request did not contain both original paragraphs: \(mock.requests)"
+            )
+        }
+        let multilineCardAppeared = waitFor(timeout: 1.5) {
+            guard let state = onDemandReadJSONFile(at: stateFile),
+                (state["phase"] as? String) == "checking",
+                (state["card_visible"] as? Bool) == true
+            else { return false }
+            return !onDemandCardWindows(for: appPID).isEmpty
+        }
+        guard multilineCardAppeared else {
+            throw VerificationFailure(
+                message: "multiline Control+Shift+Space did not show the pending card: "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) windows=\(onDemandWindowSummary(for: appPID))"
+            )
+        }
+        let stateWhileMultilineChecking = try onDemandEditorState(port: editorPort)
+        guard stateWhileMultilineChecking.fields["a"] == multilineOriginal else {
+            throw VerificationFailure(
+                message: "multiline Control+Shift+Space leaked into the editor: expected \"\(multilineOriginal)\", "
+                    + "got \"\(stateWhileMultilineChecking.fields["a"] ?? "")\""
+            )
+        }
+        mock.releaseResponse()
+        let multilineDiffVisible = waitFor(timeout: 3.0) {
+            guard let state = onDemandReadJSONFile(at: stateFile),
+                (state["phase"] as? String) == "suggesting",
+                (state["card_visible"] as? Bool) == true
+            else { return false }
+            return mock.responsesSentCount >= 3 && !onDemandCardWindows(for: appPID).isEmpty
+        }
+        guard multilineDiffVisible else {
+            throw VerificationFailure(
+                message: "multiline suggestion card did not appear: "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) "
+                    + "windows=\(onDemandWindowSummary(for: appPID)) visible_text=\(allVisibleText(in: appAX))"
+            )
+        }
+        usleep(250_000)
+        postKey(48, flags: [])
+        let multilineApplied = waitFor(timeout: 3.0) {
+            (try? onDemandEditorState(port: editorPort))?.fields["a"] == multilineSuggested
+        }
+        guard multilineApplied else {
+            let state = try? onDemandEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "Tab did not apply the multiline suggestion preserving blank lines: "
+                    + "expected \"\(multilineSuggested)\", got \"\(state?.fields["a"] ?? "")\" "
+                    + "windows=\(onDemandWindowSummary(for: appPID))"
+            )
+        }
+        let multilineCardGone = waitFor(timeout: 2.0) { onDemandCardWindows(for: appPID).isEmpty }
+        guard multilineCardGone else {
+            throw VerificationFailure(
+                message: "suggestion card remained on screen after multiline Tab: "
+                    + "\(onDemandWindowSummary(for: appPID))"
+            )
+        }
+        let stateAfterMultilineTab = try onDemandEditorState(port: editorPort)
+        guard stateAfterMultilineTab.fields["a"] == multilineSuggested else {
+            throw VerificationFailure(
+                message: "multiline editor text after Tab was \"\(stateAfterMultilineTab.fields["a"] ?? "")\", "
+                    + "expected \"\(multilineSuggested)\""
+            )
+        }
+        guard stateAfterMultilineTab.fields["a"]?.contains("\n\n") == true,
+            stateAfterMultilineTab.fields["a"]?.components(separatedBy: "\n\n").count == 2
+        else {
+            throw VerificationFailure(
+                message: "multiline apply did not preserve the blank line: "
+                    + "\"\(stateAfterMultilineTab.fields["a"] ?? "")\""
+            )
+        }
+        usleep(350_000)
+        guard mock.requestCount == requestsBeforeMultiline + 1 else {
+            throw VerificationFailure(
+                message: "multiline apply triggered an extra mock OpenRouter request: \(mock.requests)"
+            )
+        }
+        evidence["multiline_original"] = multilineOriginal
+        evidence["multiline_text_after_tab"] = stateAfterMultilineTab.fields["a"] ?? ""
+        evidence["multiline_blank_lines_preserved"] = true
+        evidence["multiline_requests_before_trigger"] = requestsBeforeMultiline
+        evidence["multiline_requests_after_tab"] = mock.requestCount
+
         let liveUIScreenshotNames = [
             "live-checking.png", "live-suggesting.png", "live-applied.png", "live-clean.png",
+            "live-multiline-applied.png",
         ]
+        evidence["live_multiline_applied_png_bytes"] = try captureLiveUIScreenshot(
+            named: "live-multiline-applied.png",
+            in: liveUI
+        )
         for name in liveUIScreenshotNames {
             _ = try validateLiveUIScreenshot(named: name, in: liveUI)
         }
         evidence["live_ui_screenshots"] = liveUIScreenshotNames
         evidence["clean_auto_dismissed"] = true
         evidence["mock_requests"] = mock.requestCount
-        evidence["text_final"] = finalState.fields["a"] ?? ""
+        evidence["text_final"] = stateAfterMultilineTab.fields["a"] ?? ""
         evidence["passed"] = true
         evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
         try? writeJSON(evidence, to: evidenceURL)
@@ -2240,7 +2400,9 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                 + "text_after_trigger=\"\(stateAfterTrigger.fields["a"] ?? "")\" "
                 + "mock_requests_after_trigger=1 text_after_tab=\"\(stateAfterTab.fields["a"] ?? "")\" "
                 + "card_after_tab=false clean_card_visible=true clean_auto_dismissed=true "
-                + "live_ui_screenshots=4 mock_requests=\(mock.requestCount)"
+                + "multiline_text_after_tab=\"\(stateAfterMultilineTab.fields["a"]?.replacingOccurrences(of: "\n", with: "\\n") ?? "")\" "
+                + "multiline_blank_lines_preserved=true "
+                + "live_ui_screenshots=\(liveUIScreenshotNames.count) mock_requests=\(mock.requestCount)"
         )
         fflush(stdout)
         return 0
