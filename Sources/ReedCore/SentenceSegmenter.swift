@@ -11,7 +11,7 @@ public struct SentenceExcerpt: Equatable, Sendable {
     }
 }
 
-/// Finds the sentence that contains an edit so requests and replacements stay local.
+/// Finds the text around an edit so requests and replacements stay local.
 public enum SentenceSegmenter {
     private static let terminators: Set<UInt16> = [46, 33, 63, 0x2026]  // . ! ? …
     private static let closingCharacters: Set<UInt16> = [34, 39, 41, 0x201D, 0x2019, 0x00BB]  // " ' ) ” ’ »
@@ -26,6 +26,11 @@ public enum SentenceSegmenter {
         let ns = text as NSString
         if let explicitRange, isValid(explicitRange, inLength: ns.length) {
             return SentenceExcerpt(text: ns.substring(with: explicitRange), range: explicitRange)
+        }
+        if changedRange == nil, previousText == nil,
+            let scoped = scopedRange(in: ns, around: selection)
+        {
+            return SentenceExcerpt(text: ns.substring(with: scoped), range: scoped)
         }
         var range = sentenceRange(in: text, around: selection, changedRange: changedRange)
         if let previousText,
@@ -185,6 +190,69 @@ public enum SentenceSegmenter {
         }
         guard end > previousRange.location else { return nil }
         return NSRange(location: previousRange.location, length: end - previousRange.location)
+    }
+
+    private static func scopedRange(in ns: NSString, around selection: NSRange) -> NSRange? {
+        let length = ns.length
+        guard length > 0 else { return nil }
+        let clamped = clampedSelection(selection, inLength: length)
+        if clamped.length > 0 {
+            return clamped
+        }
+        return paragraphRange(in: ns, around: clamped.location)
+    }
+
+    /// Returns the non-empty block of lines around the caret, excluding surrounding blank lines.
+    private static func paragraphRange(in ns: NSString, around location: Int) -> NSRange? {
+        var lines: [NSRange] = []
+        var cursor = 0
+        while cursor < ns.length {
+            var end = cursor
+            while end < ns.length && !isLineBreak(ns.character(at: end)) {
+                end += 1
+            }
+            lines.append(NSRange(location: cursor, length: end - cursor))
+            if end >= ns.length { break }
+            if ns.character(at: end) == 13 && end + 1 < ns.length && ns.character(at: end + 1) == 10 {
+                cursor = end + 2
+            } else {
+                cursor = end + 1
+            }
+        }
+        guard !lines.isEmpty else { return nil }
+
+        var current = lines.count - 1
+        let clamped = min(max(0, location), ns.length)
+        for (index, line) in lines.enumerated() where clamped >= line.location && clamped <= line.location + line.length
+        {
+            current = index
+            break
+        }
+        func isContent(_ index: Int) -> Bool {
+            let line = ns.substring(with: lines[index])
+            return !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if !isContent(current) {
+            if let previous = stride(from: current - 1, through: 0, by: -1).first(where: { isContent($0) }) {
+                current = previous
+            } else if let next = lines.indices.first(where: { $0 > current && isContent($0) }) {
+                current = next
+            } else {
+                return nil
+            }
+        }
+        var first = current
+        var last = current
+        while first > 0 && isContent(first - 1) { first -= 1 }
+        while last + 1 < lines.count && isContent(last + 1) { last += 1 }
+        let start = lines[first].location
+        let end = lines[last].location + lines[last].length
+        guard end >= start else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
+
+    private static func isLineBreak(_ unit: UInt16) -> Bool {
+        unit == 10 || unit == 13 || unit == 0x2028 || unit == 0x2029
     }
 
     private static func clampedSelection(_ selection: NSRange, inLength length: Int) -> NSRange {

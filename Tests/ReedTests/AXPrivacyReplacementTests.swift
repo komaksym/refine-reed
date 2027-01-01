@@ -253,7 +253,7 @@ struct AXPrivacyReplacementTests {
 @MainActor
 struct WatcherCoordinatorIntegrationTests {
     @Test(
-        "Typing, focus, selection, sensitive fields and excluded apps create zero requests; on-demand check sends sentence only"
+        "Typing, focus, selection, sensitive fields and excluded apps create zero requests; on-demand check sends the active paragraph only"
     )
     func zeroRequestsAndMinimizedApply() async throws {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()
@@ -269,9 +269,9 @@ struct WatcherCoordinatorIntegrationTests {
         let surface = AXTextSurface(watcher: watcher)
         let history = try HistoryStore(path: ":memory:")
         let client = RecordingSuggestionClient { text in
-            if text == "Lubie kawe." {
+            if text == "To jest gotowe zdanie. Lubie kawe." {
                 return SuggestionPayload(
-                    suggestion: "Lubię kawę.",
+                    suggestion: "To jest gotowe zdanie. Lubię kawę.",
                     explanation: "Poprawiono diakrytyki.",
                     category: .spelling
                 )
@@ -341,9 +341,9 @@ struct WatcherCoordinatorIntegrationTests {
         ax.focusedByPID[app.pid] = element
         workspace.activate(app)
         let edited = "To jest gotowe zdanie. Lubie kawe."
-        let sentenceRange = (edited as NSString).range(of: "Lubie kawe.")
+        let paragraphRange = NSRange(location: 0, length: (edited as NSString).length)
         element.value = edited
-        element.selection = NSRange(location: sentenceRange.location + sentenceRange.length, length: 0)
+        element.selection = NSRange(location: paragraphRange.length, length: 0)
         observation.triggerElement(element, kAXValueChangedNotification as String)
 
         try await Task.sleep(nanoseconds: 30_000_000)
@@ -352,21 +352,21 @@ struct WatcherCoordinatorIntegrationTests {
 
         coordinator.triggerCheck()
         #expect(await waitUntil { coordinator.currentSuggestion != nil })
-        #expect(client.requests == ["Lubie kawe."])
+        #expect(client.requests == ["To jest gotowe zdanie. Lubie kawe."])
         let suggestion = try #require(coordinator.currentSuggestion)
-        #expect(suggestion.original == "Lubie kawe.")
-        #expect(suggestion.sentenceRange == sentenceRange)
+        #expect(suggestion.original == "To jest gotowe zdanie. Lubie kawe.")
+        #expect(suggestion.sentenceRange == paragraphRange)
 
         coordinator.acceptSuggestion()
         let expected = "To jest gotowe zdanie. Lubię kawę."
         #expect(element.value == expected)
-        #expect(element.selection == NSRange(location: sentenceRange.location + "Lubię kawę.".utf16.count, length: 0))
+        #expect(element.selection == NSRange(location: (expected as NSString).length, length: 0))
         try await Task.sleep(nanoseconds: 40_000_000)
         #expect(client.requests.count == 1)
         #expect(coordinator.phase == .idle)
         let records = try history.fetchCorrections()
         #expect(records.count == 1)
-        #expect(records[0].original == "Lubie kawe.")
-        #expect(records[0].suggestion == "Lubię kawę.")
+        #expect(records[0].original == "To jest gotowe zdanie. Lubie kawe.")
+        #expect(records[0].suggestion == expected)
     }
 }

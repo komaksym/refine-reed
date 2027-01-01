@@ -173,7 +173,7 @@ struct NSTextViewE2ETests {
         #expect(try history.fetchCorrections().count == 1)
 
         // New typing stays silent until the next explicit on-demand check.
-        let typed = preview + " Poszłem do domu."
+        let typed = preview + "\n\nPoszłem do domu."
         textView.string = typed
         textView.setSelectedRange(NSRange(location: (typed as NSString).length, length: 0))
         coordinator.fieldChanged(try #require(surface.currentSnapshot()))
@@ -438,17 +438,17 @@ struct NSTextViewE2ETests {
 
         let (window, textView) = makeTextView(original)
         defer { window.close() }
+        textView.setSelectedRange(NSRange(location: 0, length: (original as NSString).length))
         let surface = NSTextViewSurface(textView: textView)
         let history = try HistoryStore(path: ":memory:")
         let coordinator = makeCoordinator(server: server, surface: surface, history: history)
-        let snapshot = try #require(surface.currentSnapshot())
-        let fullRange = NSRange(location: 0, length: (original as NSString).length)
 
-        coordinator.fieldChanged(snapshot)
-        coordinator.dispatch(.checkRequested(snapshot.withSentenceRange(fullRange)))
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        coordinator.triggerCheck()
         #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
         let suggestion = try #require(coordinator.currentSuggestion)
         #expect(suggestion.original == original)
+        #expect(requestUserText(try #require(server.requests.first)).contains(original))
         #expect(suggestion.suggested == expected)
         #expect(coordinator.previewText == expected)
         #expect(original.components(separatedBy: "\n").count == expected.components(separatedBy: "\n").count)
@@ -459,6 +459,42 @@ struct NSTextViewE2ETests {
         let records = try history.fetchCorrections()
         #expect(records.count == 1)
         #expect(records.first?.suggestion == expected)
+    }
+
+    @Test("Caret inside an unselected paragraph checks every sentence in one request")
+    func cursorChecksWholeParagraph() async throws {
+        let original = "The first sentence have an error. The second sentence also have an error."
+        let expected = "The first sentence has an error. The second sentence also has an error."
+        let server = MockOpenRouterServer { request in
+            let user = requestUserText(request)
+            if user.contains(original) {
+                return .chatCompletion(
+                    content: suggestionJSON(expected, "Fixed subject-verb agreement.", "grammar")
+                )
+            }
+            return .chatCompletion(content: suggestionJSON(user, "No changes.", "style"))
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let (window, textView) = makeTextView(original)
+        defer { window.close() }
+        textView.setSelectedRange(NSRange(location: 10, length: 0))
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        coordinator.triggerCheck()
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
+        let suggestion = try #require(coordinator.currentSuggestion)
+        #expect(suggestion.original == original)
+        #expect(suggestion.suggested == expected)
+        #expect(server.requests.count == 1)
+        #expect(requestUserText(try #require(server.requests.first)).contains(original))
+
+        coordinator.acceptSuggestion()
+        #expect(textView.string == expected)
     }
 
     @Test("Pure English typed into NSTextView uses English prompt in auto mode and stays idle in polishOnly")
