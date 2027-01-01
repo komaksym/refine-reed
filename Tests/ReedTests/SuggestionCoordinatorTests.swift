@@ -70,6 +70,38 @@ struct SuggestionCoordinatorTests {
         #expect(client.requests.isEmpty)
     }
 
+    @Test("Formatting guard preserves CRLF, indentation, and line-end word inserts")
+    func formattingPreservedThroughCoordinator() async throws {
+        let cases: [(original: String, suggestion: String, expected: String)] = [
+            (
+                "  line one\r\n\r\n    line two\r\n",
+                "Line one.\nLine two.",
+                "  Line one.\r\n\r\n    Line two.\r\n"
+            ),
+            (
+                "I went\nhome.\n\nNext paragraph.",
+                "I went to\nhome.\nNext paragraph.",
+                "I went to\nhome.\n\nNext paragraph."
+            ),
+        ]
+        for item in cases {
+            let surface = FakeTextSurface(snapshot: makeSnapshot(item.original))
+            let history = try HistoryStore(path: ":memory:")
+            let client = RecordingSuggestionClient { _ in
+                SuggestionPayload(suggestion: item.suggestion, explanation: "Fixed.", category: .syntax)
+            }
+            let coordinator = makeCoordinator(client: client, surface: surface, history: history)
+            let snapshot = try #require(surface.currentSnapshot())
+            let fullRange = NSRange(location: 0, length: (item.original as NSString).length)
+            coordinator.fieldChanged(snapshot)
+            coordinator.dispatch(.checkRequested(snapshot.withSentenceRange(fullRange)))
+            #expect(await waitUntil { coordinator.phase.suggestion != nil })
+            #expect(coordinator.currentSuggestion?.suggested == item.expected)
+            coordinator.acceptSuggestion()
+            #expect(surface.snapshot?.text == item.expected)
+        }
+    }
+
     @Test("Apply fails closed on changed context or replacement failure without storing history")
     func applySafety() async throws {
         let client = RecordingSuggestionClient { _ in

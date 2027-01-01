@@ -367,6 +367,100 @@ struct NSTextViewE2ETests {
         #expect(try history.stats(range: .allTime).sentencesChecked == 1)
     }
 
+    @Test("Flattened multiline suggestion keeps original blank lines and applies language fixes")
+    func flattenedMultilineSuggestionPreservesFormatting() async throws {
+        let original = """
+            easiest way to find an app people will pay for:
+
+            1. go to [https://github.com/search](https://t.co/uvlYnbRJpb)
+            2. paste this:
+
+            is:issue is:open "willing to pay" sort=reactions-+1-desc
+
+            7,100 open issues, most upvoted first
+
+            one person there wants to pay for a gantt chart. 894 people upvoted it
+
+            two more to try:
+
+            "happy to pay" → 1,600 issues
+            "i would pay for" → 2,800 issues
+
+            read the comments before you build. some are 7 years old and still ope
+
+            follow this advice to search for a clear pain people are asking to be solved, you can use other variations of phrase searches and other platforms as well, apply a pain searching for solving with software lens through this and research.
+            """
+        let flattened = """
+            easiest way to find an app people will pay for:
+            1. go to [https://github.com/search](https://t.co/uvlYnbRJpb)
+            2. paste this:
+            is:issue is:open "willing to pay" sort=reactions-+1-desc
+            7,100 open issues, most upvoted first
+            one person there wants to pay for a gantt chart. 894 people upvoted it
+            two more to try:
+            "happy to pay" → 1,600 issues
+            "i would pay for" → 2,800 issues
+            read the comments before you build. Some are 7 years old and still open.
+            Follow this advice to search for a clear pain that people are asking to be solved. You can use other variations of phrase searches and other platforms as well; apply a pain-searching lens for solving with software through this and research.
+            """
+        let expected = """
+            easiest way to find an app people will pay for:
+
+            1. go to [https://github.com/search](https://t.co/uvlYnbRJpb)
+            2. paste this:
+
+            is:issue is:open "willing to pay" sort=reactions-+1-desc
+
+            7,100 open issues, most upvoted first
+
+            one person there wants to pay for a gantt chart. 894 people upvoted it
+
+            two more to try:
+
+            "happy to pay" → 1,600 issues
+            "i would pay for" → 2,800 issues
+
+            read the comments before you build. Some are 7 years old and still open.
+
+            Follow this advice to search for a clear pain that people are asking to be solved. You can use other variations of phrase searches and other platforms as well; apply a pain-searching lens for solving with software through this and research.
+            """
+        let server = MockOpenRouterServer { request in
+            let user = requestUserText(request)
+            if user.contains("easiest way to find an app") {
+                return .chatCompletion(
+                    content: suggestionJSON(flattened, "Fixed capitalization, punctuation, and grammar.", "syntax")
+                )
+            }
+            return .chatCompletion(content: suggestionJSON(user, "No changes.", "style"))
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let (window, textView) = makeTextView(original)
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
+        let snapshot = try #require(surface.currentSnapshot())
+        let fullRange = NSRange(location: 0, length: (original as NSString).length)
+
+        coordinator.fieldChanged(snapshot)
+        coordinator.dispatch(.checkRequested(snapshot.withSentenceRange(fullRange)))
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
+        let suggestion = try #require(coordinator.currentSuggestion)
+        #expect(suggestion.original == original)
+        #expect(suggestion.suggested == expected)
+        #expect(coordinator.previewText == expected)
+        #expect(original.components(separatedBy: "\n").count == expected.components(separatedBy: "\n").count)
+
+        coordinator.acceptSuggestion()
+        #expect(coordinator.phase == .idle)
+        #expect(textView.string == expected)
+        let records = try history.fetchCorrections()
+        #expect(records.count == 1)
+        #expect(records.first?.suggestion == expected)
+    }
+
     @Test("Pure English typed into NSTextView uses English prompt in auto mode and stays idle in polishOnly")
     func gateE2E() async throws {
         let server = MockOpenRouterServer { _ in

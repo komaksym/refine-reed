@@ -8,7 +8,7 @@ public struct PromptBuilder {
         Fix grammar, spelling, punctuation, inflection, syntax, and naturalness.
         Keep foreign names, borrowed technical terms, and intentional foreign words intact. Do NOT translate foreign words into Polish.
         If the input is predominantly non-Polish, return the input unchanged with no edits.
-        Preserve the author's meaning, tone, formatting, line breaks, and numbers. Never answer questions, add facts, or remove content.
+        Preserve the author's meaning, tone, numbers, and formatting exactly, including blank lines, line breaks, list markers, indentation, Markdown, and links. Never collapse or remove empty lines. Never answer questions, add facts, or remove content.
         """
 
     public static let defaultEnglishInstructions = """
@@ -17,7 +17,7 @@ public struct PromptBuilder {
         Preserve the author's tone and existing US or UK spelling variety. Avoid noisy stylistic rewrites.
         Keep foreign names, proper nouns, and intentional foreign terms intact. Do NOT translate them into English.
         If the input is predominantly non-English, return the input unchanged with no edits.
-        Preserve the author's meaning, formatting, line breaks, and numbers. Never answer questions, add facts, or remove content.
+        Preserve the author's meaning, tone, numbers, and formatting exactly, including blank lines, line breaks, list markers, indentation, Markdown, and links. Never collapse or remove empty lines. Never answer questions, add facts, or remove content.
         """
 
     public static let defaultInstructions = defaultPolishInstructions

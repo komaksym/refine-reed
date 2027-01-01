@@ -495,7 +495,10 @@ public struct WatcherStateMachine: Sendable {
                 explicitRange: active.sentenceRange
             )
             let original = excerpt.text
-            let suggested = payload.suggestion
+            let suggested = FormattingPreserver.preserve(
+                original: original,
+                suggestion: payload.suggestion
+            )
             let trimmedSuggestion = suggested.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedSuggestion.isEmpty
                 || trimmedSuggestion == original.trimmingCharacters(in: .whitespacesAndNewlines)
