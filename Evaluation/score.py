@@ -56,7 +56,6 @@ UNCHANGED_CATEGORIES = frozenset(
         "exclude_pure_english",
         "exclude_pure_polish",
         "exclude_pure_ukrainian",
-        "exclude_short_english",
         "exclude_code",
     }
 )

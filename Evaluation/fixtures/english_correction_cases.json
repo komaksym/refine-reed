@@ -2,7 +2,7 @@
   "schema_version": 1,
   "suite": "english_correction_quality",
   "language": "en",
-  "description": "Compact synthetic offline fixtures for English correction quality. Corrected cases fix grammar, spelling, punctuation, and clear calques while preserving US/UK variety and foreign names. Exclusions cover pure Polish (in englishOnly mode), pure Ukrainian, short UI labels, and code.",
+  "description": "Compact synthetic offline fixtures for English correction quality. Corrected cases fix grammar, spelling, punctuation, and clear calques while preserving US/UK variety and foreign names. Exclusions cover pure Polish (in englishOnly mode), pure Ukrainian, and code.",
   "cases": [
     {
       "id": "en-grammar-001",
@@ -103,12 +103,12 @@
       "excluded": true
     },
     {
-      "id": "en-exclude-short-001",
-      "category": "exclude_short_english",
+      "id": "en-valid-short-001",
+      "category": "valid_natural_english",
       "input": "Save changes",
       "expected": "Save changes",
       "expectation": "unchanged",
-      "excluded": true
+      "excluded": false
     },
     {
       "id": "en-exclude-code-001",
