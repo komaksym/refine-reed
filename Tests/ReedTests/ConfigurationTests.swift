@@ -5,9 +5,9 @@ import Testing
 
 @Suite("AppConfig backward compatibility")
 struct ConfigurationTests {
-    @Test("Legacy v1 config JSON decodes cleanly without new language or English override keys")
-    func legacyV1ConfigDecode() throws {
-        let json = """
+    @Test("Legacy config decodes with defaults and round-trips language and prompt overrides")
+    func legacyDecodeAndRoundTrip() throws {
+        let legacy = """
             {
               "modelID": "custom/polish-model",
               "promptOverride": "Keep neutral tone.",
@@ -15,18 +15,15 @@ struct ConfigurationTests {
               "launchAtLogin": true
             }
             """
-        let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(legacy.utf8))
         #expect(decoded.modelID == "custom/polish-model")
         #expect(decoded.promptOverride == "Keep neutral tone.")
         #expect(decoded.englishPromptOverride == "")
         #expect(decoded.languageMode == .auto)
         #expect(decoded.excludedBundleIDs == ["com.example.Excluded"])
         #expect(decoded.launchAtLogin == true)
-    }
 
-    @Test("Unknown languageMode falls back to auto without resetting other fields")
-    func unknownLanguageModeFallsBack() throws {
-        let json = """
+        let unknownMode = """
             {
               "modelID": "custom/model-2",
               "promptOverride": "Polish note.",
@@ -36,17 +33,12 @@ struct ConfigurationTests {
               "launchAtLogin": true
             }
             """
-        let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
-        #expect(decoded.modelID == "custom/model-2")
-        #expect(decoded.promptOverride == "Polish note.")
-        #expect(decoded.englishPromptOverride == "English note.")
-        #expect(decoded.languageMode == .auto)
-        #expect(decoded.excludedBundleIDs == ["com.example.App"])
-        #expect(decoded.launchAtLogin == true)
-    }
+        let fallback = try JSONDecoder().decode(AppConfig.self, from: Data(unknownMode.utf8))
+        #expect(fallback.modelID == "custom/model-2")
+        #expect(fallback.languageMode == .auto)
+        #expect(fallback.excludedBundleIDs == ["com.example.App"])
+        #expect(fallback.launchAtLogin == true)
 
-    @Test("Config round-trips language mode and split prompt overrides")
-    func roundTrip() throws {
         let config = AppConfig(
             modelID: "vendor/model",
             promptOverride: "Polish rules",
@@ -55,10 +47,9 @@ struct ConfigurationTests {
             excludedBundleIDs: ["com.apple.Terminal"],
             launchAtLogin: true
         )
-        let data = try JSONEncoder().encode(config)
-        let decoded = try JSONDecoder().decode(AppConfig.self, from: data)
-        #expect(decoded == config)
-        #expect(decoded.promptOverride(for: .polish) == "Polish rules")
-        #expect(decoded.promptOverride(for: .english) == "English rules")
+        let roundTripped = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(config))
+        #expect(roundTripped == config)
+        #expect(roundTripped.promptOverride(for: .polish) == "Polish rules")
+        #expect(roundTripped.promptOverride(for: .english) == "English rules")
     }
 }

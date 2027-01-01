@@ -311,7 +311,7 @@ public final class SuggestionCoordinator {
                             .reply(
                                 revision: revision,
                                 selection: snapshot.selection,
-                                outcome: .failure(.keychain(error.message))
+                                outcome: .failure(.secretStorage(error.message))
                             )
                         )
                         return
@@ -322,7 +322,7 @@ public final class SuggestionCoordinator {
                                 revision: revision,
                                 selection: snapshot.selection,
                                 outcome: .failure(
-                                    .keychain("Could not read the saved API key.")
+                                    .secretStorage("Could not read the saved API key.")
                                 )
                             )
                         )

@@ -152,7 +152,8 @@ public enum LanguageGate {
     private static let singleLetterPolishWords: Set<String> = ["w", "z"]
     private static let polishEnglishHomographFunctionWords: Set<String> = ["a", "on", "by"]
 
-    private static let englishGateVocabulary: Set<String> = englishVocabulary
+    private static let englishGateVocabulary: Set<String> =
+        englishVocabulary
         .union(extraEnglishVocabulary)
         .union(englishFunctionWords)
 

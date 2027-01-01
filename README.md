@@ -9,7 +9,7 @@ Native macOS 14+ writing assistant for Polish and English in pure SwiftPM. Refin
 Requirements: macOS 14 or later and a Swift 6 toolchain. There is no `.xcodeproj` or Xcode project file.
 
 - `scripts/package.sh` builds the release binary and assembles an ad-hoc signed menu bar app at `dist/Refine Reed.app` (`LSUIElement`, macOS 14 minimum).
-- `scripts/verify.sh` runs lint, typecheck with warnings as errors, unit and integration tests, mock HTTP OpenRouter contract tests, native `NSTextView` end-to-end tests, packaging checks, local snapshot renders, and an idle memory probe. It writes logs and proof images to `artifacts/verification/`.
+- `scripts/verify.sh` runs lint, typecheck with warnings as errors, focused integration and end-to-end tests, mock HTTP OpenRouter contract tests, native `NSTextView` end-to-end tests, packaging checks, local snapshot renders, and an idle memory probe. It writes logs and proof images to `artifacts/verification/`.
 - `scripts/lint.sh` checks Swift format, script syntax, the no-Xcode-project rule, forbidden input or clipboard APIs, test isolation from live OpenRouter, Keychain, and login items, and protected paths.
 - `python3 -m unittest discover -s Evaluation/tests` checks the offline fixture suites and scorer for Polish and English.
 
@@ -35,7 +35,7 @@ Tests never call live OpenRouter, register login items, touch a real Keychain, o
 - `Sources/ReedKit` — AppKit and SwiftUI: Accessibility watcher, menu bar controller, floating translucent card, key routing, window and SwiftUI views, app model, idle memory probe.
 - `Sources/ReedReed` — menu bar app entry point and `--idle-probe`.
 - `Sources/ReedSnapshots` — deterministic local snapshot renderer for visual proof.
-- `Tests/ReedTests` — Swift Testing suites and mock HTTP server.
+- `Tests/ReedTests` — focused integration, mock HTTP, and native end-to-end suites.
 - `Evaluation/fixtures` — synthetic Polish and English correction quality fixtures with `Evaluation/score.py` and `Evaluation/tests/`.
 - `scripts/` — packaging, lint, and verification entry points.
 - `docs/adr/` — architecture decisions, including `0004-always-on-polish-and-english-watcher.md`.

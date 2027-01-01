@@ -15,8 +15,7 @@ let package = Package(
         .target(
             name: "ReedCore",
             linkerSettings: [
-                .linkedLibrary("sqlite3"),
-                .linkedFramework("Security"),
+                .linkedLibrary("sqlite3")
             ]
         ),
         .target(

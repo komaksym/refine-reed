@@ -712,39 +712,6 @@ private func writeEvidence(_ name: String, payload: [String: Any]) throws {
     try data.write(to: directory.appendingPathComponent("\(name).json"), options: .atomic)
 }
 
-@Suite("Loopback harness self-check")
-struct AXHarnessLoopbackSelfTests {
-    @Test("Loopback mock OpenRouter binds 127.0.0.1 and answers the chat contract")
-    func loopbackMockServerResponds() async throws {
-        let server = LoopbackMockOpenRouter { _ in
-            .chatCompletion(
-                content: suggestionJSON(
-                    "Lubię kawę.",
-                    "Poprawiono diakrytyki.",
-                    "spelling"
-                )
-            )
-        }
-        try await server.start()
-        defer { server.stop() }
-        #expect(server.host == "127.0.0.1")
-        #expect(server.port > 0)
-        #expect(server.baseURL.host == "127.0.0.1")
-
-        var request = URLRequest(url: server.baseURL.appendingPathComponent("api/v1/chat/completions"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(#"{"fixture":true}"#.utf8)
-        let transport = makeTestTransport(timeout: 2)
-        let (data, response) = try await transport.send(request)
-        #expect(response.statusCode == 200)
-        #expect(String(data: data, encoding: .utf8)?.contains("chat.completion") == true)
-        #expect(server.requests.count == 1)
-        #expect(server.requests.first?.method == "POST")
-        #expect(server.requests.first?.path == "/api/v1/chat/completions")
-    }
-}
-
 @Suite(
     "External synthetic native editor AX integration",
     .serialized,

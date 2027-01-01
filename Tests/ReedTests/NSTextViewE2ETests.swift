@@ -338,6 +338,35 @@ struct NSTextViewE2ETests {
         #expect(coordinator.phase == .idle)
     }
 
+    @Test("Short dictated English sentence reaches the checker on demand")
+    func shortEnglishSentenceReachesChecker() async throws {
+        let original = "Can you hear me?"
+        let server = MockOpenRouterServer { request in
+            let user = requestUserText(request)
+            let suggestion = user.contains(original) ? "Can you hear me now?" : user
+            return .chatCompletion(
+                content: suggestionJSON(suggestion, "Clarified the phrase.", "style")
+            )
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let (window, textView) = makeTextView(original)
+        defer { window.close() }
+        let surface = NSTextViewSurface(textView: textView)
+        let history = try HistoryStore(path: ":memory:")
+        let coordinator = makeCoordinator(server: server, surface: surface, history: history)
+
+        coordinator.fieldChanged(try #require(surface.currentSnapshot()))
+        coordinator.triggerCheck()
+        #expect(await waitUntil(timeout: 3) { coordinator.phase.suggestion != nil })
+        #expect(coordinator.currentSuggestion?.original == original)
+        #expect(coordinator.currentSuggestion?.suggested == "Can you hear me now?")
+        #expect(server.requests.count == 1)
+        #expect(requestUserText(try #require(server.requests.first)).contains(original))
+        #expect(try history.stats(range: .allTime).sentencesChecked == 1)
+    }
+
     @Test("Pure English typed into NSTextView uses English prompt in auto mode and stays idle in polishOnly")
     func gateE2E() async throws {
         let server = MockOpenRouterServer { _ in

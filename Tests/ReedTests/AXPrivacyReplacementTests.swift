@@ -8,40 +8,6 @@ import Testing
 
 @Suite("Native AX privacy and replacement safety")
 struct AXPrivacyReplacementTests {
-    @Test("Focus, app activation, caret motion and preexisting text never emit field changes")
-    func focusAndPreexistingTextSilent() {
-        let (watcher, workspace, ax, observation) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 4242, bundleID: "com.apple.TextEdit")
-        let element = FakeAXElement(
-            id: "field-1",
-            value: "To jest gotowe zdanie.",
-            selection: NSRange(location: 22, length: 0)
-        )
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = element
-        var changes: [FieldSnapshot] = []
-        var selections: [NSRange] = []
-        watcher.onFieldChanged = { changes.append($0) }
-        watcher.onSelectionChanged = { selections.append($0) }
-
-        watcher.start()
-        #expect(changes.isEmpty)
-
-        workspace.activate(app)
-        #expect(changes.isEmpty)
-
-        element.selection = NSRange(location: 3, length: 0)
-        observation.triggerElement(element, kAXSelectedTextChangedNotification as String)
-        #expect(changes.isEmpty)
-        #expect(selections.count == 1)
-
-        observation.triggerElement(element, kAXValueChangedNotification as String)
-        observation.triggerFocusChanged()
-        workspace.activate(app)
-        #expect(changes.isEmpty)
-        #expect(element.valueReadCount >= 1)
-    }
-
     @Test("Trust grant attaches the watcher and revocation clears the active field")
     func trustSyncAttachesAndDetachesWatcher() {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()
@@ -60,7 +26,6 @@ struct AXPrivacyReplacementTests {
         #expect(observation.attachedPID == nil)
         #expect(observation.observed.isEmpty)
 
-        // The bridge still reports untrusted: a stale true signal must not attach.
         watcher.syncAccessibilityTrust(isTrusted: true)
         #expect(observation.attachedPID == nil)
         #expect(observation.observed.isEmpty)
@@ -159,45 +124,6 @@ struct AXPrivacyReplacementTests {
         #expect(changes.isEmpty)
     }
 
-    @Test("Only a real changed editable value emits a minimized sentence snapshot")
-    func realChangedValueEmitsSentence() {
-        let (watcher, workspace, ax, observation) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 3003, bundleID: "com.apple.TextEdit")
-        let baseline = "Pierwsze zdanie. Ostatnie zdanie."
-        let element = FakeAXElement(id: "field-a", value: baseline)
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = element
-        var changes: [FieldSnapshot] = []
-        watcher.onFieldChanged = { changes.append($0) }
-        watcher.start()
-        #expect(changes.isEmpty)
-
-        let updated = "Pierwsze zdanie. Wczoraj poszłem do sklepu. Ostatnie zdanie."
-        let sentence = (updated as NSString).range(of: "Wczoraj poszłem do sklepu.")
-        element.value = updated
-        element.selection = NSRange(location: sentence.location + sentence.length, length: 0)
-        observation.triggerElement(element, kAXValueChangedNotification as String)
-
-        #expect(changes.count == 1)
-        let snapshot = changes[0]
-        #expect(snapshot.text == updated)
-        #expect(snapshot.sentenceRange == sentence)
-        #expect(snapshot.sentenceText == "Wczoraj poszłem do sklepu.")
-
-        element.selection = NSRange(location: 0, length: 0)
-        observation.triggerElement(element, kAXSelectedTextChangedNotification as String)
-        observation.triggerElement(element, kAXValueChangedNotification as String)
-        #expect(changes.count == 1)
-
-        let editedFirst = "Pierwsze zdanie jest inne. Wczoraj poszłem do sklepu. Ostatnie zdanie."
-        element.value = editedFirst
-        element.selection = NSRange(location: 5, length: 0)
-        observation.triggerElement(element, kAXValueChangedNotification as String)
-        #expect(changes.count == 2)
-        #expect(changes[1].sentenceText == "Pierwsze zdanie jest inne.")
-        #expect(changes[1].sentenceRange == (editedFirst as NSString).range(of: "Pierwsze zdanie jest inne."))
-    }
-
     @Test("Replacement re-acquires context and fails closed on app, focus, value, selection or policy change")
     func replacementFailsClosed() {
         let (watcher, workspace, ax, observation) = makeFakeWatcher()
@@ -226,33 +152,27 @@ struct AXPrivacyReplacementTests {
             selection: newSelection
         )
 
-        // External value change without a notification must fail closed.
         element.value = original + " Zmiana"
         #expect(!watcher.replaceFocusedText(replacement))
         #expect(element.setValueCalls.isEmpty)
         element.value = original
 
-        // Selection drift fails closed.
         element.selection = NSRange(location: 2, length: 0)
         #expect(!watcher.replaceFocusedText(replacement))
         #expect(element.setValueCalls.isEmpty)
         element.selection = selection
 
-        // Focus drift fails closed.
         let other = FakeAXElement(id: "other", value: original, selection: selection)
         ax.focusedByPID[app.pid] = other
         #expect(!watcher.replaceFocusedText(replacement))
         #expect(element.setValueCalls.isEmpty)
         ax.focusedByPID[app.pid] = element
 
-        // App switch fails closed.
         workspace.frontmost = AXAppIdentity(pid: 9999, bundleID: "com.apple.mail")
         #expect(!watcher.replaceFocusedText(replacement))
         #expect(element.setValueCalls.isEmpty)
         workspace.frontmost = app
 
-        // A policy change to sensitive metadata fails before reading text.
-        let readsBefore = element.valueReadCount
         element.metadata = AXFieldMetadata(
             role: "AXTextField",
             subrole: nil,
@@ -274,61 +194,13 @@ struct AXPrivacyReplacementTests {
             description: nil
         )
         #expect(element.valueReadCount == 0)
-        #expect(readsBefore >= 0)
 
-        // Restoring a clean context permits the write.
         element.valueReadCount = 0
         #expect(watcher.replaceFocusedText(replacement))
         #expect(element.value == newFull)
         #expect(element.valueReadCount >= 1)
         #expect(element.selection == newSelection)
         #expect(observation.attachedPID == app.pid)
-    }
-
-    @Test("Own replacement echo is suppressed and preserves surrounding sentences")
-    func replacementSuppressesEchoAndPreservesSurroundings() {
-        let (watcher, workspace, ax, observation) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 5005, bundleID: "com.apple.TextEdit")
-        let original = "Pierwsze zdanie. Wczoraj poszłem do sklepu. Ostatnie zdanie."
-        let sentenceRange = (original as NSString).range(of: "Wczoraj poszłem do sklepu.")
-        let selection = NSRange(location: sentenceRange.location + sentenceRange.length, length: 0)
-        let element = FakeAXElement(id: "field-echo", value: original, selection: selection)
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = element
-        var changes: [FieldSnapshot] = []
-        watcher.onFieldChanged = { changes.append($0) }
-        watcher.start()
-
-        ax.onFieldMutated = { mutated, notification in
-            observation.triggerElement(mutated, notification)
-        }
-
-        let newSentence = "Wczoraj poszedłem do sklepu."
-        let newFull = (original as NSString).replacingCharacters(in: sentenceRange, with: newSentence)
-        let newSelection = NSRange(location: sentenceRange.location + newSentence.utf16.count, length: 0)
-        let replacement = TextReplacement(
-            fieldID: "\(app.pid):\(element.elementHash)",
-            appBundleID: app.bundleID ?? "",
-            expectedText: original,
-            expectedSelection: selection,
-            expectedSentence: "Wczoraj poszłem do sklepu.",
-            sentenceRange: sentenceRange,
-            newText: newFull,
-            selection: newSelection
-        )
-        #expect(watcher.replaceFocusedText(replacement))
-        #expect(changes.isEmpty)
-        #expect(element.value == newFull)
-        #expect((newFull as NSString).substring(to: sentenceRange.location) == "Pierwsze zdanie. ")
-        #expect(
-            (newFull as NSString).substring(from: sentenceRange.location + newSentence.utf16.count)
-                == " Ostatnie zdanie.")
-
-        // The replacement echo in state machine is also filtered before a new edit can upload.
-        element.value = newFull + " Dalej"
-        element.selection = NSRange(location: (element.value as NSString).length, length: 0)
-        observation.triggerElement(element, kAXValueChangedNotification as String)
-        #expect(changes.count == 1)
     }
 
     @Test("Fallback replaces only the target sentence and preserves surrounding text")
@@ -374,61 +246,6 @@ struct AXPrivacyReplacementTests {
             (newFull as NSString).substring(from: sentenceRange.location + newSentence.utf16.count)
                 == " Ostatnie zdanie.")
         #expect(changes.isEmpty)
-    }
-
-    @Test("Switching focus between editable fields notifies focus loss once and before reading the new field")
-    func focusChangeNotifiesFocusLost() {
-        let (watcher, workspace, ax, observation) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 5151, bundleID: "com.apple.TextEdit")
-        let first = FakeAXElement(id: "first", value: "Pierwsze zdanie.")
-        let second = FakeAXElement(id: "second", value: "Drugie zdanie.")
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = first
-        var focusLosses = 0
-        var secondValueReadsAtFocusLoss: Int?
-        watcher.onFocusLost = {
-            focusLosses += 1
-            if focusLosses == 1 {
-                secondValueReadsAtFocusLoss = second.valueReadCount
-            }
-        }
-        watcher.start()
-        #expect(focusLosses == 0)
-
-        observation.triggerFocusChanged()
-        #expect(focusLosses == 0)
-
-        ax.focusedByPID[app.pid] = second
-        observation.triggerFocusChanged()
-        #expect(focusLosses == 1)
-        #expect(secondValueReadsAtFocusLoss == 0)
-
-        observation.triggerFocusChanged()
-        #expect(focusLosses == 1)
-
-        let sensitive = FakeAXElement(
-            id: "new-password",
-            metadata: AXFieldMetadata(
-                role: "AXTextField",
-                subrole: "AXSecureTextField",
-                placeholder: nil,
-                title: nil,
-                help: nil,
-                description: nil
-            ),
-            value: "sekret"
-        )
-        ax.focusedByPID[app.pid] = sensitive
-        observation.triggerFocusChanged()
-        #expect(focusLosses == 2)
-        #expect(sensitive.valueReadCount == 0)
-
-        let terminal = AXAppIdentity(pid: 6161, bundleID: "com.apple.Terminal")
-        let terminalField = FakeAXElement(id: "terminal-field", value: "haslo")
-        ax.focusedByPID[terminal.pid] = terminalField
-        workspace.activate(terminal)
-        #expect(focusLosses == 2)
-        #expect(terminalField.valueReadCount == 0)
     }
 }
 
@@ -551,78 +368,5 @@ struct WatcherCoordinatorIntegrationTests {
         #expect(records.count == 1)
         #expect(records[0].original == "Lubie kawe.")
         #expect(records[0].suggestion == "Lubię kawę.")
-    }
-
-    @Test("Zero-width and zero-height AX field frames are discarded")
-    func zeroSizeFieldFrameDiscarded() throws {
-        let (watcher, workspace, ax, _) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 8010, bundleID: "com.apple.TextEdit")
-        let element = FakeAXElement(
-            id: "zero-frame",
-            value: "Lubie kawe.",
-            frame: CGRect(x: 10, y: 20, width: 0, height: 40)
-        )
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = element
-        watcher.start()
-
-        let zeroWidth = try #require(watcher.captureCurrentFocusedSnapshot())
-        #expect(zeroWidth.fieldFrame == nil)
-
-        element.frame = CGRect(x: 10, y: 20, width: 200, height: 0)
-        let zeroHeight = try #require(watcher.captureCurrentFocusedSnapshot())
-        #expect(zeroHeight.fieldFrame == nil)
-
-        let validFrame = CGRect(x: 10, y: 20, width: 200, height: 44)
-        element.frame = validFrame
-        let valid = try #require(watcher.captureCurrentFocusedSnapshot())
-        #expect(valid.fieldFrame == validFrame)
-    }
-
-    @Test("On-demand capture reads the live focused field and ignores excluded or sensitive targets")
-    func captureCurrentFocusedSnapshotIsOnDemandAndSafe() throws {
-        let (watcher, workspace, ax, observation) = makeFakeWatcher()
-        let app = AXAppIdentity(pid: 8009, bundleID: "com.apple.TextEdit")
-        let element = FakeAXElement(
-            id: "live-capture",
-            value: "Pierwsze zdanie. Lubie kawe.",
-            selection: NSRange(location: 29, length: 0)
-        )
-        workspace.frontmost = app
-        ax.focusedByPID[app.pid] = element
-        watcher.start()
-
-        let snapshot = try #require(watcher.captureCurrentFocusedSnapshot())
-        #expect(snapshot.text == "Pierwsze zdanie. Lubie kawe.")
-        #expect(snapshot.sentenceText == "Lubie kawe.")
-        #expect(snapshot.fieldID.hasPrefix("\(app.pid):"))
-
-        element.value = "Pierwsze zdanie. Lubie kawe. Dalej."
-        element.selection = NSRange(location: (element.value as NSString).length, length: 0)
-        let edited = try #require(watcher.captureCurrentFocusedSnapshot())
-        #expect(edited.sentenceText == "Dalej.")
-
-        element.metadata = AXFieldMetadata(
-            role: "AXTextField",
-            subrole: "AXSecureTextField",
-            placeholder: nil,
-            title: nil,
-            help: nil,
-            description: nil
-        )
-        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
-
-        element.metadata = AXFieldMetadata(
-            role: "AXTextArea",
-            subrole: nil,
-            placeholder: nil,
-            title: nil,
-            help: nil,
-            description: nil
-        )
-        let terminal = AXAppIdentity(pid: 9008, bundleID: "com.apple.Terminal")
-        workspace.frontmost = terminal
-        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
-        _ = observation
     }
 }

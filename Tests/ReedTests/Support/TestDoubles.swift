@@ -24,58 +24,6 @@ final class FakeTextSurface: TextEditingSurface {
     }
 }
 
-final class InMemoryConfigStore: ConfigStore {
-    var config: AppConfig
-    private(set) var hasSavedConfig: Bool
-    private(set) var saveCount = 0
-
-    init(config: AppConfig = .defaultConfig, hasSavedConfig: Bool = true) {
-        self.config = config
-        self.hasSavedConfig = hasSavedConfig
-    }
-
-    func load() -> AppConfig { config }
-
-    func save(_ config: AppConfig) {
-        self.config = config
-        hasSavedConfig = true
-        saveCount += 1
-    }
-}
-
-final class InMemorySecretStore: SecretStore {
-    private let lock = NSLock()
-    private var key: String?
-    var readError: Error?
-    var writeError: Error?
-    var deleteError: Error?
-
-    init(key: String? = nil) {
-        self.key = key
-    }
-
-    func readAPIKey() throws -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let readError { throw readError }
-        return key
-    }
-
-    func writeAPIKey(_ key: String) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        if let writeError { throw writeError }
-        self.key = key
-    }
-
-    func deleteAPIKey() throws {
-        lock.lock()
-        defer { lock.unlock() }
-        if let deleteError { throw deleteError }
-        key = nil
-    }
-}
-
 final class StubSuggestionClient: SuggestionCompleting, @unchecked Sendable {
     typealias Handler = @Sendable (AppConfig, String, String, ProofreadingLanguage) async throws -> SuggestionPayload?
     private let handler: Handler
@@ -100,6 +48,38 @@ final class StubSuggestionClient: SuggestionCompleting, @unchecked Sendable {
     }
 }
 
+final class RecordingSuggestionClient: SuggestionCompleting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _requests: [String] = []
+    private let handler: (@Sendable (String) -> SuggestionPayload?)?
+
+    init(handler: (@Sendable (String) -> SuggestionPayload?)? = nil) {
+        self.handler = handler
+    }
+
+    var requests: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _requests
+    }
+
+    private func record(_ text: String) {
+        lock.lock()
+        _requests.append(text)
+        lock.unlock()
+    }
+
+    func suggest(
+        config: AppConfig,
+        apiKey: String,
+        text: String,
+        language: ProofreadingLanguage
+    ) async throws -> SuggestionPayload? {
+        record(text)
+        return handler?(text)
+    }
+}
+
 @MainActor
 func waitUntil(
     timeout: TimeInterval = 2.0,
@@ -111,18 +91,6 @@ func waitUntil(
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
     return condition()
-}
-
-func waitUntilAsync(
-    timeout: TimeInterval = 2.0,
-    _ condition: @Sendable () async -> Bool
-) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if await condition() { return true }
-        try? await Task.sleep(nanoseconds: 5_000_000)
-    }
-    return await condition()
 }
 
 func fixedCalendar(timeZone: String = "Europe/Warsaw") -> Calendar {

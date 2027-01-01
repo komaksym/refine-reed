@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 public struct AppConfig: Codable, Equatable, Sendable {
     public var modelID: String
@@ -72,8 +71,8 @@ public protocol ConfigStore: AnyObject {
     var hasSavedConfig: Bool { get }
 }
 
-public extension ConfigStore {
-    var hasSavedConfig: Bool { true }
+extension ConfigStore {
+    public var hasSavedConfig: Bool { true }
 }
 
 public final class UserDefaultsConfigStore: ConfigStore {
@@ -111,10 +110,6 @@ public protocol SecretStore: AnyObject {
 }
 
 public enum SecretStoreError: Error, Equatable {
-    case keychain(OSStatus)
-    case read(OSStatus)
-    case write(OSStatus)
-    case delete(OSStatus)
     case invalidData
     case emptyKey
     case storageRead
@@ -123,14 +118,6 @@ public enum SecretStoreError: Error, Equatable {
 
     public var message: String {
         switch self {
-        case .keychain(let status):
-            return "Could not access the saved API key (error \(status))."
-        case .read(let status):
-            return "Could not read the saved API key (error \(status))."
-        case .write(let status):
-            return "Could not save the API key locally (error \(status))."
-        case .delete(let status):
-            return "Could not remove the saved API key (error \(status))."
         case .invalidData:
             return "The saved API key could not be read."
         case .emptyKey:
@@ -141,119 +128,6 @@ public enum SecretStoreError: Error, Equatable {
             return "Could not save the API key locally."
         case .storageDelete:
             return "Could not remove the saved API key."
-        }
-    }
-}
-
-public protocol KeychainBackend: AnyObject {
-    func copyMatching(_ query: [String: Any]) -> (OSStatus, Any?)
-    func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus
-    func add(_ attributes: [String: Any]) -> OSStatus
-    func delete(_ query: [String: Any]) -> OSStatus
-}
-
-public final class SystemKeychainBackend: KeychainBackend {
-    public init() {}
-
-    public func copyMatching(_ query: [String: Any]) -> (OSStatus, Any?) {
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        return (status, item)
-    }
-
-    public func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
-        SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-    }
-
-    public func add(_ attributes: [String: Any]) -> OSStatus {
-        SecItemAdd(attributes as CFDictionary, nil)
-    }
-
-    public func delete(_ query: [String: Any]) -> OSStatus {
-        SecItemDelete(query as CFDictionary)
-    }
-}
-
-/// Keychain item storage with in-place updates and pinned device-only attributes.
-public final class KeychainItemStore {
-    public let service: String
-    public let account: String
-    public let label: String
-    private let backend: KeychainBackend
-
-    public init(
-        service: String,
-        account: String,
-        label: String = "Refine Reed OpenRouter API Key",
-        backend: KeychainBackend = SystemKeychainBackend()
-    ) {
-        self.service = service
-        self.account = account
-        self.label = label
-        self.backend = backend
-    }
-
-    private var baseQuery: [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-        ]
-    }
-
-    public func readAPIKey() throws -> String? {
-        var query = baseQuery
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        let (status, item) = backend.copyMatching(query)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw SecretStoreError.read(status) }
-        guard let data = item as? Data, let key = String(data: data, encoding: .utf8) else {
-            throw SecretStoreError.invalidData
-        }
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    public func writeAPIKey(_ key: String) throws {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            try deleteAPIKey()
-            return
-        }
-        let data = Data(trimmed.utf8)
-        let updateAttributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrLabel as String: label,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-        ]
-        let updateStatus = backend.update(baseQuery, attributes: updateAttributes)
-        if updateStatus == errSecSuccess { return }
-        guard updateStatus == errSecItemNotFound else {
-            throw SecretStoreError.write(updateStatus)
-        }
-
-        var addQuery = baseQuery
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrLabel as String] = label
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
-        addQuery[kSecAttrSynchronizable as String] = kCFBooleanFalse
-        let addStatus = backend.add(addQuery)
-        if addStatus == errSecSuccess { return }
-        if addStatus == errSecDuplicateItem {
-            let retryStatus = backend.update(baseQuery, attributes: updateAttributes)
-            guard retryStatus == errSecSuccess else { throw SecretStoreError.write(retryStatus) }
-            return
-        }
-        throw SecretStoreError.write(addStatus)
-    }
-
-    public func deleteAPIKey() throws {
-        let status = backend.delete(baseQuery)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw SecretStoreError.delete(status)
         }
     }
 }
