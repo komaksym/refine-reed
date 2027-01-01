@@ -249,6 +249,18 @@ private final class LoopbackHTTPServer {
 }
 
 @MainActor
+private final class SyntheticTextView: NSTextView {
+    override func keyDown(with event: NSEvent) {
+        let relevant = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 0, relevant == NSEvent.ModifierFlags.command {
+            selectAll(nil)
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+@MainActor
 private final class EditorWindowController: NSObject, NSApplicationDelegate {
     private let arguments: EditorArguments
     private var panel: SyntheticPanel?
@@ -322,7 +334,7 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func makeTextView(frame: NSRect) -> NSTextView {
-        let textView = NSTextView(frame: frame)
+        let textView = SyntheticTextView(frame: frame)
         textView.isEditable = true
         textView.isSelectable = true
         textView.isRichText = false
