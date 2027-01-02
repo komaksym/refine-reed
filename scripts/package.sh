@@ -9,9 +9,42 @@ BUNDLE_ID="com.refinereed.app"
 VERSION="${REED_VERSION:-1.0.0}"
 BUILD_NUMBER="${REED_BUILD:-1}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+CONFIG="release"
+SKIP_BUILD=false
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --config)
+            if [ "$#" -lt 2 ]; then
+                echo "[package] --config requires debug or release" >&2
+                exit 2
+            fi
+            CONFIG="$2"
+            shift 2
+            ;;
+        --skip-build)
+            SKIP_BUILD=true
+            shift
+            ;;
+        *)
+            echo "[package] unknown argument: $1" >&2
+            echo "usage: scripts/package.sh [--config debug|release] [--skip-build]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+case "$CONFIG" in
+    debug|release) ;;
+    *)
+        echo "[package] invalid config '$CONFIG': expected debug or release" >&2
+        exit 2
+        ;;
+esac
+
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
-BIN="$ROOT/.build/release/RefineReed"
+BIN="$ROOT/.build/$CONFIG/RefineReed"
 ICON_NAME="AppIcon"
 PREBUILT_ICON="$ROOT/assets/AppIcon.icns"
 SOURCE_ICON="$ROOT/assets/icon.svg"
@@ -28,11 +61,15 @@ validate_dotted_numeric() {
 validate_dotted_numeric REED_VERSION "$VERSION"
 validate_dotted_numeric REED_BUILD "$BUILD_NUMBER"
 
-echo "[package] building RefineReed release binary (arm64)"
-swift build -c release --product RefineReed --arch arm64
+if [ "$SKIP_BUILD" = true ]; then
+    echo "[package] reusing prebuilt RefineReed $CONFIG binary at $BIN"
+else
+    echo "[package] building RefineReed $CONFIG binary (arm64)"
+    swift build -c "$CONFIG" --product RefineReed --arch arm64
+fi
 
 if [ ! -x "$BIN" ]; then
-    echo "[package] missing release binary at $BIN" >&2
+    echo "[package] missing $CONFIG binary at $BIN" >&2
     exit 1
 fi
 

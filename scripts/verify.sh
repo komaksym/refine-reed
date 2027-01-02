@@ -42,22 +42,30 @@ say "commit: $(git rev-parse HEAD)"
 say "branch: $(git branch --show-current)"
 
 section "1/8 Lint"
-if ! scripts/lint.sh > "$ART/lint.log" 2>&1; then
-    cat "$ART/lint.log" | tee -a "$LOG"
-    record "lint: FAILED"
-    exit 1
+if [ "${REED_VERIFY_SKIP_LINT:-0}" = "1" ]; then
+    record "lint: skipped (already passed in calling workflow)"
+else
+    if ! scripts/lint.sh > "$ART/lint.log" 2>&1; then
+        cat "$ART/lint.log" | tee -a "$LOG"
+        record "lint: FAILED"
+        exit 1
+    fi
+    cat "$ART/lint.log" >> "$LOG"
+    record "lint: passed (swift-format, policy, privacy, no Xcode project, script syntax)"
 fi
-cat "$ART/lint.log" >> "$LOG"
-record "lint: passed (swift-format, policy, privacy, no Xcode project, script syntax)"
 
 section "2/8 Typecheck and build"
-if ! swift build --build-tests "${TEST_FLAGS[@]}" > "$ART/typecheck.log" 2>&1; then
-    cat "$ART/typecheck.log" | tee -a "$LOG"
-    record "typecheck: FAILED"
-    exit 1
+if [ "${REED_VERIFY_SKIP_BUILD:-0}" = "1" ]; then
+    record "typecheck: skipped (debug build already passed in calling workflow)"
+else
+    if ! swift build --build-tests "${TEST_FLAGS[@]}" > "$ART/typecheck.log" 2>&1; then
+        cat "$ART/typecheck.log" | tee -a "$LOG"
+        record "typecheck: FAILED"
+        exit 1
+    fi
+    cat "$ART/typecheck.log" >> "$LOG"
+    record "typecheck: passed (swift build --build-tests, warnings as errors)"
 fi
-cat "$ART/typecheck.log" >> "$LOG"
-record "typecheck: passed (swift build --build-tests, warnings as errors)"
 
 section "3/8 Swift tests (all compiled suites)"
 TESTS_LOG="$ART/tests.log"
@@ -97,7 +105,13 @@ check_suite_passed "native NSTextView E2E" "NSTextView native E2E"
 record "external AX: NOT RUN in verify.sh (run scripts/verify-ax.sh on a pre-trusted macOS host)"
 
 section "6/8 Package and snapshots"
-if ! scripts/package.sh > "$ART/package.log" 2>&1; then
+PACKAGE_CONFIG="${REED_VERIFY_CONFIG:-release}"
+SNAPSHOT_CONFIG="${REED_VERIFY_SNAPSHOT_CONFIG:-$PACKAGE_CONFIG}"
+PACKAGE_ARGS=(--config "$PACKAGE_CONFIG")
+if [ "$PACKAGE_CONFIG" = "debug" ] && [ "${REED_VERIFY_SKIP_BUILD:-0}" = "1" ]; then
+    PACKAGE_ARGS+=(--skip-build)
+fi
+if ! scripts/package.sh "${PACKAGE_ARGS[@]}" > "$ART/package.log" 2>&1; then
     cat "$ART/package.log" | tee -a "$LOG"
     record "package: FAILED"
     exit 1
@@ -119,14 +133,18 @@ if ! /usr/bin/codesign --verify --deep --strict "$APP" > "$ART/codesign.log" 2>&
     say "codesign verification failed"
     exit 1
 fi
-record "package: Refine Reed.app built, LSUIElement=true, LSMinimumSystemVersion=14.0, codesign verification passed"
+record "package: Refine Reed.app built ($PACKAGE_CONFIG), LSUIElement=true, LSMinimumSystemVersion=14.0, codesign verification passed"
 
-if ! swift build -c release --product ReedSnapshots > "$ART/snapshots-build.log" 2>&1; then
-    cat "$ART/snapshots-build.log" | tee -a "$LOG"
-    record "snapshots: FAILED to build"
-    exit 1
+if [ "$SNAPSHOT_CONFIG" = "debug" ] && [ "${REED_VERIFY_SKIP_BUILD:-0}" = "1" ]; then
+    require_file "$ROOT/.build/debug/ReedSnapshots"
+else
+    if ! swift build -c "$SNAPSHOT_CONFIG" --product ReedSnapshots > "$ART/snapshots-build.log" 2>&1; then
+        cat "$ART/snapshots-build.log" | tee -a "$LOG"
+        record "snapshots: FAILED to build"
+        exit 1
+    fi
 fi
-if ! "$ROOT/.build/release/ReedSnapshots" "$ART" > "$ART/snapshots.log" 2>&1; then
+if ! "$ROOT/.build/$SNAPSHOT_CONFIG/ReedSnapshots" "$ART" > "$ART/snapshots.log" 2>&1; then
     cat "$ART/snapshots.log" | tee -a "$LOG"
     record "snapshots: FAILED to render"
     exit 1
