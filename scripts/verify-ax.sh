@@ -141,8 +141,12 @@ say "note: Accessibility trust is checked by the swift test runner; this script 
 say ""
 say "== 4/4 External synthetic native editor AX integration =="
 set +e
+AX_TEST_ARGS=("${TEST_FLAGS[@]}")
+if [ "${REED_AX_SKIP_BUILD:-0}" = "1" ]; then
+    AX_TEST_ARGS=(--skip-build)
+fi
 REED_AX_FIXTURE_EXECUTABLE="$HELPER" REED_AX_EVIDENCE_DIR="$EVIDENCE" \
-    swift test "${TEST_FLAGS[@]}" --filter ExternalEditorTests > "$SWIFT_LOG" 2>&1
+    swift test "${AX_TEST_ARGS[@]}" --filter ExternalEditorTests > "$SWIFT_LOG" 2>&1
 TEST_STATUS=$?
 set -e
 cat "$SWIFT_LOG" >> "$LOG"
