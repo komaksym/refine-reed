@@ -410,8 +410,8 @@ struct ManualAccessibilityRetryTests {
         #expect(scheduler.cancelledCount >= 1)
     }
 
-    @Test("Hotkey with no focus starts the loop and runs deferred check once when focus appears")
-    func hotkeyStartsLoopAndRunsDeferredCheckOnce() {
+    @Test("Hotkey with no focus starts one loop without checking, attaches, and second press returns snapshot")
+    func hotkeyStartsLoopAttachesAndSecondPressReturnsSnapshot() {
         let scheduler = FakeFocusRetryScheduler()
         let (watcher, workspace, ax, observation) = makeFakeWatcher(
             focusRetryMaxAttempts: 4,
@@ -421,8 +421,8 @@ struct ManualAccessibilityRetryTests {
         let electronApp = AXAppIdentity(pid: 5001, bundleID: "com.example.ElectronHotkey")
         let editor = FakeAXElement(id: "hotkey-editor", value: "Fix ths sentence.")
         ax.manualAccessibilityByPID[electronApp.pid] = false
-        var deferredChecks: [FieldSnapshot] = []
-        watcher.onDeferredCheckReady = { deferredChecks.append($0) }
+        var fieldChanges: [FieldSnapshot] = []
+        watcher.onFieldChanged = { fieldChanges.append($0) }
 
         // Exhaust the initial activation loop while unfocused.
         workspace.frontmost = electronApp
@@ -431,53 +431,136 @@ struct ManualAccessibilityRetryTests {
         ax.manualAXCallLog.removeAll()
         ax.focusedElementReadCalls.removeAll()
 
-        // Pressing hotkey with no focus returns nil without extra synchronous manual AX calls.
-        let immediate = watcher.captureCurrentFocusedSnapshot()
-        #expect(immediate == nil)
+        // Pressing hotkey with no focus returns nil and starts one loop without synchronous manual AX calls.
+        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
         #expect(ax.focusedElementReadCalls == [electronApp.pid])
         #expect(ax.manualAXCallLog.isEmpty)
         #expect(scheduler.pendingCount == 1)
 
-        // Pressing hotkey again while loop is running leaves the single loop in place.
+        // Pressing hotkey again while loop is running keeps a single loop.
         #expect(watcher.captureCurrentFocusedSnapshot() == nil)
         #expect(scheduler.pendingCount == 1)
 
-        // Pressing hotkey during an active activation loop keeps the remaining budget and arms deferred check.
-        let activeApp = AXAppIdentity(pid: 5002, bundleID: "com.example.ElectronActiveLoop")
-        ax.manualAccessibilityByPID[activeApp.pid] = false
-        workspace.activate(activeApp)
-        #expect(scheduler.runNext())
-        #expect(scheduler.pendingCount == 1)
-        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
-        #expect(scheduler.pendingCount == 1)
-        #expect(scheduler.runAll() == 3)
-        #expect(deferredChecks.isEmpty)
-
-        // Previously enabled process starts at readFocus and fires deferred check once when focused.
-        ax.manualAXCallLog.removeAll()
-        workspace.activate(electronApp)
-        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
-        ax.focusedByPID[electronApp.pid] = editor
+        // Previously enabled process starts at readFocus; empty tick reads no value and triggers no check.
         #expect(scheduler.runNext())
         #expect(ax.manualAXCallLog == ["readFocus"])
+        #expect(observation.observed.isEmpty)
+        #expect(editor.valueReadCount == 0)
+        #expect(fieldChanges.isEmpty)
+
+        // Focus appears on the next tick: field attaches with no automatic check.
+        ax.focusedByPID[electronApp.pid] = editor
+        #expect(scheduler.runNext())
+        #expect(ax.manualAXCallLog == ["readFocus", "readFocus"])
         #expect(observation.observed.count == 1)
-        #expect(deferredChecks.count == 1)
-        #expect(deferredChecks[0].text == "Fix ths sentence.")
-        let expectedRange = NSRange(location: 0, length: ("Fix ths sentence." as NSString).length)
-        #expect(deferredChecks[0].sentenceRange == expectedRange)
         #expect(scheduler.pendingCount == 0)
+        #expect(fieldChanges.isEmpty)
+
+        // Second hotkey press returns the snapshot for the attached field.
+        let snapshot = watcher.captureCurrentFocusedSnapshot()
+        #expect(snapshot?.text == "Fix ths sentence.")
+        let expectedRange = NSRange(location: 0, length: ("Fix ths sentence." as NSString).length)
+        #expect(snapshot?.sentenceRange == expectedRange)
+        #expect(fieldChanges.isEmpty)
     }
 
-    @Test("Hotkey on unattached app reads focus once and drops deferred check on switch or secure field")
-    func hotkeyUnattachedReadsOnceAndDropsOnSwitchOrSecureField() {
+    @Test("Hotkey near end of a running loop restores full budget and later focus attaches")
+    func hotkeyNearEndOfRunningLoopRestoresFullBudget() {
         let scheduler = FakeFocusRetryScheduler()
         let (watcher, workspace, ax, observation) = makeFakeWatcher(
             focusRetryMaxAttempts: 4,
             focusRetryDelay: 0.1,
             focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
         )
-        var deferredChecks: [FieldSnapshot] = []
-        watcher.onDeferredCheckReady = { deferredChecks.append($0) }
+        let electronApp = AXAppIdentity(pid: 5002, bundleID: "com.example.ElectronBudgetReset")
+        let editor = FakeAXElement(id: "late-editor", value: "Arrived late.")
+        ax.manualAccessibilityByPID[electronApp.pid] = false
+        var fieldChanges: [FieldSnapshot] = []
+        watcher.onFieldChanged = { fieldChanges.append($0) }
+
+        workspace.frontmost = electronApp
+        watcher.start()
+
+        // Spend 3 of 4 ticks so only 1 remains.
+        #expect(scheduler.runNext())
+        #expect(scheduler.runNext())
+        #expect(scheduler.runNext())
+        #expect(scheduler.pendingCount == 1)
+
+        // Hotkey press restores the full 4-tick budget without adding a second loop.
+        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
+        #expect(scheduler.pendingCount == 1)
+
+        // 3 more unfocused ticks keep the loop alive (would have stopped after 1 without reset).
+        #expect(scheduler.runNext())
+        #expect(scheduler.runNext())
+        #expect(scheduler.runNext())
+        #expect(scheduler.pendingCount == 1)
+
+        // Focus arriving on the 4th tick after reset still attaches with no automatic check.
+        ax.focusedByPID[electronApp.pid] = editor
+        #expect(scheduler.runNext())
+        #expect(observation.observed.count == 1)
+        #expect(scheduler.pendingCount == 0)
+        #expect(fieldChanges.isEmpty)
+
+        // Reset grants exactly one full budget, not an unbounded loop.
+        let hungApp = AXAppIdentity(pid: 5003, bundleID: "com.example.ElectronResetBound")
+        ax.manualAccessibilityByPID[hungApp.pid] = false
+        workspace.activate(hungApp)
+        #expect(scheduler.runNext())
+        #expect(scheduler.runNext())
+        #expect(scheduler.runNext())
+        #expect(watcher.captureCurrentFocusedSnapshot() == nil)
+        #expect(scheduler.runAll() == 4)
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test("Loop reads no text value beyond what normal attachment reads")
+    func loopReadsNoTextValueBeyondNormalAttachment() {
+        let scheduler = FakeFocusRetryScheduler()
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(
+            focusRetryMaxAttempts: 5,
+            focusRetryDelay: 0.1,
+            focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
+        )
+
+        // Baseline: normal synchronous attachment on a focused native field.
+        let nativeApp = AXAppIdentity(pid: 5011, bundleID: "com.apple.TextEdit")
+        let nativeEditor = FakeAXElement(id: "native-editor", value: "Baseline text.")
+        ax.focusedByPID[nativeApp.pid] = nativeEditor
+        workspace.frontmost = nativeApp
+        watcher.start()
+        let normalValueReads = nativeEditor.valueReadCount
+        #expect(normalValueReads == 1)
+
+        // Electron loop reads zero values during probe, enable, and failed/empty focus reads.
+        let electronApp = AXAppIdentity(pid: 5012, bundleID: "com.example.ElectronPrivacy")
+        let loopEditor = FakeAXElement(id: "loop-editor", value: "Private draft.")
+        ax.manualAccessibilityByPID[electronApp.pid] = false
+        ax.retryFocusedElementResults = [.cannotComplete, .empty, .focused(loopEditor)]
+        workspace.activate(electronApp)
+
+        #expect(scheduler.runNext())  // probe
+        #expect(scheduler.runNext())  // enable
+        #expect(scheduler.runNext())  // readFocus -> cannotComplete
+        #expect(scheduler.runNext())  // readFocus -> empty
+        #expect(loopEditor.valueReadCount == 0)
+
+        #expect(scheduler.runNext())  // readFocus -> focused -> attach
+        #expect(observation.observed.count == 1)
+        #expect(loopEditor.valueReadCount == normalValueReads)
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test("Hotkey on unattached app reads focus once and respects switch, exclusion, trust, and secure guards")
+    func hotkeyUnattachedReadsOnceAndRespectsGuards() {
+        let scheduler = FakeFocusRetryScheduler()
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(
+            focusRetryMaxAttempts: 4,
+            focusRetryDelay: 0.1,
+            focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
+        )
 
         // Start while no app is frontmost, then hotkey runs on a newly frontmost Electron app.
         workspace.frontmost = nil
@@ -494,10 +577,9 @@ struct ManualAccessibilityRetryTests {
         #expect(ax.manualAXCallLog.isEmpty)
         #expect(scheduler.pendingCount == 1)
 
-        // Switching away cancels the loop and drops the deferred check.
+        // Switching away cancels the loop.
         workspace.activate(otherApp)
         #expect(scheduler.pendingCount == 0)
-        #expect(deferredChecks.isEmpty)
 
         // Excluded and untrusted hotkeys never start a loop or probe.
         let excludedApp = AXAppIdentity(pid: 5104, bundleID: "com.microsoft.VSCode")
@@ -514,7 +596,7 @@ struct ManualAccessibilityRetryTests {
         #expect(ax.manualAXCallLog.isEmpty)
         workspace.trusted = true
 
-        // A secure field cancels the loop, is never observed, and drops the deferred check.
+        // A secure field cancels the loop, is never observed, and its value is never read.
         let secureApp = AXAppIdentity(pid: 5103, bundleID: "com.example.ElectronSecure")
         let passwordField = FakeAXElement(
             id: "password",
@@ -538,7 +620,6 @@ struct ManualAccessibilityRetryTests {
         #expect(ax.manualAXCallLog == ["probe", "enable", "readFocus"])
         #expect(observation.observed.isEmpty)
         #expect(passwordField.valueReadCount == 0)
-        #expect(deferredChecks.isEmpty)
         #expect(scheduler.pendingCount == 0)
     }
 

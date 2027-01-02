@@ -291,10 +291,6 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         watcher.onFocusLost = { [weak self] in
             self?.coordinator?.focusLost()
         }
-        watcher.onDeferredCheckReady = { [weak self] snapshot in
-            guard let coordinator = self?.coordinator, coordinator.phase == .idle else { return }
-            coordinator.dispatch(.checkRequested(snapshot))
-        }
 
         cardController = SuggestionCardController()
         cardController?.onOpenSettings = { [weak self] in

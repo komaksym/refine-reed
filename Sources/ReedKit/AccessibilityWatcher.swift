@@ -655,7 +655,6 @@ public final class AccessibilityWatcher {
     public var onFieldChanged: ((FieldSnapshot) -> Void)?
     public var onSelectionChanged: ((NSRange) -> Void)?
     public var onFocusLost: (() -> Void)?
-    public var onDeferredCheckReady: ((FieldSnapshot) -> Void)?
 
     public private(set) var isRunning = false
 
@@ -679,7 +678,6 @@ public final class AccessibilityWatcher {
         let bundleID: String
         var phase: ManualAXPhase
         var remainingTicks: Int
-        var runCheckOnFocus: Bool
         var cancelScheduledTick: (() -> Void)?
     }
 
@@ -883,13 +881,13 @@ public final class AccessibilityWatcher {
             }
             return
         }
-        _ = attachFocusedElement(newElement)
+        attachFocusedElement(newElement)
     }
 
-    private func attachFocusedElement(_ newElement: any AXElementToken) -> FieldSnapshot? {
+    private func attachFocusedElement(_ newElement: any AXElementToken) {
         cancelManualAXLoop()
         if let old = focusedElement, old.isSameElement(as: newElement) {
-            return nil
+            return
         }
         if let old = focusedElement {
             observation.unobserve(element: old)
@@ -903,7 +901,7 @@ public final class AccessibilityWatcher {
         guard allowedPolicy(for: newElement) != nil else {
             focusedElement = nil
             notifyFocusLostIfNeeded()
-            return nil
+            return
         }
         focusedElement = newElement
         observation.observe(element: newElement)
@@ -911,26 +909,23 @@ public final class AccessibilityWatcher {
             observation.unobserve(element: newElement)
             focusedElement = nil
             notifyFocusLostIfNeeded()
-            return nil
+            return
         }
         lastValue = snapshot.text
         lastSelection = snapshot.selection
         lastFieldID = snapshot.fieldID
         hasActiveField = true
         activeSentenceRange = nil
-        return snapshot
     }
 
-    private func startManualAXLoop(pid: pid_t, bundleID: String, runCheckOnFocus: Bool = false) {
+    private func startManualAXLoop(pid: pid_t, bundleID: String) {
         guard isRunning, pid > 0, pid == observedPID, bundleID == attachedBundleID else { return }
         guard focusRetryMaxAttempts > 0 else { return }
+        guard isCurrentFrontmostAllowed() else { return }
         if manualAXLoop != nil {
-            if runCheckOnFocus {
-                manualAXLoop?.runCheckOnFocus = true
-            }
+            manualAXLoop?.remainingTicks = focusRetryMaxAttempts
             return
         }
-        guard isCurrentFrontmostAllowed() else { return }
 
         manualAXGeneration &+= 1
         let generation = manualAXGeneration
@@ -944,7 +939,6 @@ public final class AccessibilityWatcher {
             bundleID: bundleID,
             phase: initialPhase,
             remainingTicks: focusRetryMaxAttempts,
-            runCheckOnFocus: runCheckOnFocus,
             cancelScheduledTick: nil
         )
         scheduleNextManualAXTick(generation: generation)
@@ -1008,14 +1002,8 @@ public final class AccessibilityWatcher {
         case .readFocus(let returnToProbeIfEmpty):
             switch ax.retryFocusedElement(pid: loop.pid) {
             case .focused(let element):
-                let shouldRunCheck = loop.runCheckOnFocus
                 cancelManualAXLoop()
-                let snapshot = attachFocusedElement(element)
-                if shouldRunCheck, let snapshot, isCurrentFrontmostAllowed() {
-                    let excerpt = SentenceSegmenter.excerpt(in: snapshot.text, around: snapshot.selection)
-                    activeSentenceRange = excerpt.range
-                    onDeferredCheckReady?(snapshot.withSentenceRange(excerpt.range))
-                }
+                attachFocusedElement(element)
                 return
             case .empty:
                 clearFocusedField()
@@ -1269,7 +1257,7 @@ public final class AccessibilityWatcher {
         }
         guard observedPID == front.pid, attachedBundleID == bundleID else { return nil }
         guard let element = ax.focusedElement(pid: front.pid) else {
-            startManualAXLoop(pid: front.pid, bundleID: bundleID, runCheckOnFocus: true)
+            startManualAXLoop(pid: front.pid, bundleID: bundleID)
             return nil
         }
         cancelManualAXLoop()
