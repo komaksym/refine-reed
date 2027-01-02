@@ -81,11 +81,14 @@ final class FakeAXBridge: AXBridge {
     var retryFocusedElementReadCalls: [pid_t] = []
     var retryFocusedElementResults: [AXFocusReadResult] = []
     var manualAccessibilityByPID: [pid_t: Bool] = [:]
+    var manualAccessibilityResults: [AXManualAccessibilityProbeResult] = []
     var manualAccessibilityReadCalls: [pid_t] = []
     var enableManualAccessibilityCalls: [pid_t] = []
+    var enableManualAccessibilityResults: [AXManualAccessibilityEnableResult] = []
     var enableManualAccessibilitySucceeds = true
     var enableManualAccessibilityResult: AXManualAccessibilityEnableResult?
     var enableManualAccessibilityUpdatesState = false
+    var manualAXCallLog: [String] = []
 
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
         focusedElementReadCalls.append(pid)
@@ -95,6 +98,7 @@ final class FakeAXBridge: AXBridge {
     func retryFocusedElement(pid: pid_t) -> AXFocusReadResult {
         focusedElementReadCalls.append(pid)
         retryFocusedElementReadCalls.append(pid)
+        manualAXCallLog.append("readFocus")
         if !retryFocusedElementResults.isEmpty {
             return retryFocusedElementResults.removeFirst()
         }
@@ -104,14 +108,27 @@ final class FakeAXBridge: AXBridge {
         return .empty
     }
 
-    func manualAccessibilityState(pid: pid_t) -> Bool? {
+    func manualAccessibilityState(pid: pid_t) -> AXManualAccessibilityProbeResult {
         manualAccessibilityReadCalls.append(pid)
-        return manualAccessibilityByPID[pid]
+        manualAXCallLog.append("probe")
+        if !manualAccessibilityResults.isEmpty {
+            return manualAccessibilityResults.removeFirst()
+        }
+        guard let state = manualAccessibilityByPID[pid] else {
+            return .unsupported
+        }
+        return state ? .enabled : .disabled
     }
 
     func enableManualAccessibility(pid: pid_t) -> AXManualAccessibilityEnableResult {
         enableManualAccessibilityCalls.append(pid)
-        let result = enableManualAccessibilityResult ?? (enableManualAccessibilitySucceeds ? .succeeded : .failed)
+        manualAXCallLog.append("enable")
+        let result: AXManualAccessibilityEnableResult
+        if !enableManualAccessibilityResults.isEmpty {
+            result = enableManualAccessibilityResults.removeFirst()
+        } else {
+            result = enableManualAccessibilityResult ?? (enableManualAccessibilitySucceeds ? .succeeded : .failed)
+        }
         if result == .succeeded && enableManualAccessibilityUpdatesState {
             manualAccessibilityByPID[pid] = true
         }
@@ -518,7 +535,7 @@ final class FakeFocusRetryScheduler {
 func makeFakeWatcher(
     policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() },
     pasteboard: any ScopedPasteboard = FakeScopedPasteboard(),
-    focusRetryMaxAttempts: Int = 10,
+    focusRetryMaxAttempts: Int = 15,
     focusRetryDelay: TimeInterval = 0.1,
     focusRetryScheduler: @escaping AccessibilityWatcher.FocusRetryScheduler =
         AccessibilityWatcher.mainQueueFocusRetryScheduler
