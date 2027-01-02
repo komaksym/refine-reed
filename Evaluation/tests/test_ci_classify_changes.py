@@ -62,6 +62,17 @@ class CIClassifyChangesTests(unittest.TestCase):
         self.assertTrue(push["run_ci"])
         self.assertFalse(push["run_release"])
 
+    def test_electron_verifier_or_fixture_change_runs_mac_ci(self):
+        for path in (
+            "scripts/verify-electron-lexical.swift",
+            "scripts/fixtures/ElectronLexicalEditor/renderer.mjs",
+            "scripts/fixtures/ElectronLexicalEditor/main.mjs",
+            "scripts/fixtures/ElectronLexicalEditor/package-lock.json",
+        ):
+            for event in ("pull_request", "push"):
+                result = MODULE.classify([path], event_name=event)
+                self.assertTrue(result["run_ci"], f"{event}:{path}")
+
     def test_unknown_file_fails_safe_to_running_ci(self):
         pr = MODULE.classify(["some-new-config.json"], event_name="pull_request")
         self.assertTrue(pr["run_ci"])

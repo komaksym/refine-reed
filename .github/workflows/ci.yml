@@ -199,6 +199,47 @@ jobs:
           fi
           bash scripts/verify-installed.sh "dist/Refine Reed.zip"
 
+      - name: Cache Electron Lexical fixture dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            scripts/fixtures/ElectronLexicalEditor/node_modules
+            ~/Library/Caches/electron
+          key: electron-lexical-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fixtures/ElectronLexicalEditor/package-lock.json') }}
+
+      - name: Build Electron Lexical fixture
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          cd scripts/fixtures/ElectronLexicalEditor
+          if [ ! -d node_modules/lexical ] || [ ! -d node_modules/electron ]; then
+            npm ci --no-audit --no-fund
+          fi
+          if [ ! -f node_modules/electron/path.txt ]; then
+            ./node_modules/.bin/install-electron
+          fi
+          npm run build
+
+      - name: Verify packaged app against Electron Lexical composer
+        run: |
+          set -euo pipefail
+          /usr/bin/xcrun swift scripts/verify-electron-lexical.swift \
+            --repo-root "$PWD" \
+            --app "$PWD/dist/Refine Reed.app" \
+            --fixture "$PWD/scripts/fixtures/ElectronLexicalEditor" \
+            --artifacts "$PWD/artifacts/electron-lexical" \
+            --mode auto
+
+      - name: Upload Electron Lexical verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: electron-lexical-evidence
+          path: artifacts/electron-lexical/evidence.json
+          retention-days: 3
+          if-no-files-found: warn
+
       - name: Upload signed app zip and verification screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

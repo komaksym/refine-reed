@@ -27,6 +27,32 @@ protocol AXWorkspaceBridge: AnyObject {
     func frontmostApplication() -> AXAppIdentity?
     func observeActivation(_ handler: @escaping (AXAppIdentity?) -> Void)
     func stopObservingActivation()
+    func observeTermination(_ handler: @escaping (pid_t) -> Void)
+    func stopObservingTermination()
+}
+
+extension AXWorkspaceBridge {
+    func observeTermination(_ handler: @escaping (pid_t) -> Void) {}
+    func stopObservingTermination() {}
+}
+
+enum AXFocusReadResult {
+    case focused(any AXElementToken)
+    case empty
+    case cannotComplete
+}
+
+enum AXManualAccessibilityProbeResult: Equatable {
+    case enabled
+    case disabled
+    case cannotComplete
+    case unsupported
+}
+
+enum AXManualAccessibilityEnableResult: Equatable {
+    case succeeded
+    case cannotComplete
+    case failed
 }
 
 protocol AXBridge: AnyObject {
@@ -34,6 +60,9 @@ protocol AXBridge: AnyObject {
     var settleMaxAttempts: Int { get }
     var pasteSettleMaxAttempts: Int { get }
     func focusedElement(pid: pid_t) -> (any AXElementToken)?
+    func retryFocusedElement(pid: pid_t) -> AXFocusReadResult
+    func manualAccessibilityState(pid: pid_t) -> AXManualAccessibilityProbeResult
+    func enableManualAccessibility(pid: pid_t) -> AXManualAccessibilityEnableResult
     func metadata(of element: any AXElementToken) -> AXFieldMetadata
     func readValue(of element: any AXElementToken) -> String?
     func readSelection(of element: any AXElementToken) -> NSRange?
@@ -51,6 +80,12 @@ extension AXBridge {
     var settlePollInterval: TimeInterval { 0 }
     var settleMaxAttempts: Int { 1 }
     var pasteSettleMaxAttempts: Int { 1 }
+    func retryFocusedElement(pid: pid_t) -> AXFocusReadResult {
+        guard let element = focusedElement(pid: pid) else { return .empty }
+        return .focused(element)
+    }
+    func manualAccessibilityState(pid: pid_t) -> AXManualAccessibilityProbeResult { .unsupported }
+    func enableManualAccessibility(pid: pid_t) -> AXManualAccessibilityEnableResult { .failed }
     func readSelectedText(of element: any AXElementToken) -> String? { nil }
     func performPasteMenuAction(for pid: pid_t) -> Bool { false }
     func performDeleteMenuAction(for pid: pid_t) -> Bool { false }
@@ -95,6 +130,7 @@ final class SystemAXElementToken: AXElementToken {
 
 final class SystemWorkspaceBridge: AXWorkspaceBridge {
     private var observer: NSObjectProtocol?
+    private var terminationObserver: NSObjectProtocol?
 
     var isAccessibilityTrusted: Bool {
         AccessibilityWatcher.isAccessibilityTrusted
@@ -126,40 +162,141 @@ final class SystemWorkspaceBridge: AXWorkspaceBridge {
         }
     }
 
+    func observeTermination(_ handler: @escaping (pid_t) -> Void) {
+        stopObservingTermination()
+        terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            else {
+                return
+            }
+            handler(app.processIdentifier)
+        }
+    }
+
+    func stopObservingTermination() {
+        if let terminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver)
+            self.terminationObserver = nil
+        }
+    }
+
     deinit {
         stopObservingActivation()
+        stopObservingTermination()
     }
 }
 
 final class SystemAXBridge: AXBridge {
+    struct AppElementCalls {
+        var setMessagingTimeout: (AXUIElement, Float) -> Void
+        var copyAttributeValue: (AXUIElement, CFString) -> (AXError, CFTypeRef?)
+        var setAttributeValue: (AXUIElement, CFString, CFTypeRef) -> AXError
+
+        static func live() -> AppElementCalls {
+            AppElementCalls(
+                setMessagingTimeout: { element, timeout in
+                    _ = AXUIElementSetMessagingTimeout(element, timeout)
+                },
+                copyAttributeValue: { element, attribute in
+                    var value: CFTypeRef?
+                    let status = AXUIElementCopyAttributeValue(element, attribute, &value)
+                    return (status, value)
+                },
+                setAttributeValue: { element, attribute, value in
+                    AXUIElementSetAttributeValue(element, attribute, value)
+                }
+            )
+        }
+    }
+
     let settlePollInterval: TimeInterval
     let settleMaxAttempts: Int
     let pasteSettleMaxAttempts: Int
+    private let appCalls: AppElementCalls
 
     init(
         settlePollInterval: TimeInterval = 0.005,
         settleMaxAttempts: Int = 10,
-        pasteSettleMaxAttempts: Int = 30
+        pasteSettleMaxAttempts: Int = 30,
+        appCalls: AppElementCalls = .live()
     ) {
         self.settlePollInterval = settlePollInterval
         self.settleMaxAttempts = settleMaxAttempts
         self.pasteSettleMaxAttempts = pasteSettleMaxAttempts
+        self.appCalls = appCalls
     }
 
+    static let defaultMessagingTimeout: Float = 0.3
+    static let manualAXMessagingTimeout: Float = 0.05
+
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
-        let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.3)
-        var focused: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(
-            appElement,
-            kAXFocusedUIElementAttribute as CFString,
-            &focused
-        )
-        guard status == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+        guard case .focused(let element) = readFocusedElement(pid: pid, timeout: Self.defaultMessagingTimeout) else {
             return nil
         }
+        return element
+    }
+
+    func retryFocusedElement(pid: pid_t) -> AXFocusReadResult {
+        readFocusedElement(pid: pid, timeout: Self.manualAXMessagingTimeout)
+    }
+
+    private func readFocusedElement(pid: pid_t, timeout: Float) -> AXFocusReadResult {
+        let appElement = AXUIElementCreateApplication(pid)
+        appCalls.setMessagingTimeout(appElement, timeout)
+        let (status, focused) = appCalls.copyAttributeValue(
+            appElement,
+            kAXFocusedUIElementAttribute as CFString
+        )
+        if status == .cannotComplete {
+            return .cannotComplete
+        }
+        guard status == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            return .empty
+        }
         let element = unsafeBitCast(focused, to: AXUIElement.self)
-        return SystemAXElementToken(element)
+        return .focused(SystemAXElementToken(element))
+    }
+
+    func manualAccessibilityState(pid: pid_t) -> AXManualAccessibilityProbeResult {
+        let appElement = AXUIElementCreateApplication(pid)
+        appCalls.setMessagingTimeout(appElement, Self.manualAXMessagingTimeout)
+        let (status, raw) = appCalls.copyAttributeValue(appElement, "AXManualAccessibility" as CFString)
+        switch status {
+        case .success:
+            guard let raw, CFGetTypeID(raw) == CFBooleanGetTypeID() else {
+                return .unsupported
+            }
+            return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self)) ? .enabled : .disabled
+        case .cannotComplete:
+            return .cannotComplete
+        default:
+            return .unsupported
+        }
+    }
+
+    /// Electron disables renderer accessibility until an AX client flips AXManualAccessibility
+    /// to true (https://www.electronjs.org/docs/latest/tutorial/accessibility).
+    func enableManualAccessibility(pid: pid_t) -> AXManualAccessibilityEnableResult {
+        let appElement = AXUIElementCreateApplication(pid)
+        appCalls.setMessagingTimeout(appElement, Self.manualAXMessagingTimeout)
+        let status = appCalls.setAttributeValue(
+            appElement,
+            "AXManualAccessibility" as CFString,
+            kCFBooleanTrue
+        )
+        switch status {
+        case .success:
+            return .succeeded
+        case .cannotComplete:
+            return .cannotComplete
+        default:
+            return .failed
+        }
     }
 
     func metadata(of element: any AXElementToken) -> AXFieldMetadata {
@@ -521,10 +658,39 @@ public final class AccessibilityWatcher {
 
     public private(set) var isRunning = false
 
+    typealias FocusRetryScheduler = (_ delay: TimeInterval, _ action: @escaping () -> Void) -> (() -> Void)
+
+    static let mainQueueFocusRetryScheduler: FocusRetryScheduler = { delay, action in
+        let workItem = DispatchWorkItem(block: action)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+        return { workItem.cancel() }
+    }
+
+    private enum ManualAXPhase: Equatable {
+        case probe
+        case enable
+        case readFocus(returnToProbeIfEmpty: Bool)
+    }
+
+    private struct ManualAXLoopState {
+        let generation: UInt64
+        let pid: pid_t
+        let bundleID: String
+        var phase: ManualAXPhase
+        var remainingTicks: Int
+        var cancelScheduledTick: (() -> Void)?
+    }
+
     private let workspace: any AXWorkspaceBridge
     private let ax: any AXBridge
     private let observation: any AXObservationBridge
     private let pasteboard: any ScopedPasteboard
+    private let focusRetryMaxAttempts: Int
+    private let focusRetryDelay: TimeInterval
+    private let scheduleFocusRetryWork: FocusRetryScheduler
+    private var manualAXLoop: ManualAXLoopState?
+    private var manualAXGeneration: UInt64 = 0
+    private var manualAXEnabledProcesses: [pid_t: String] = [:]
     private var focusedElement: (any AXElementToken)?
     private var observedPID: pid_t = 0
     private var attachedBundleID: String = ""
@@ -560,6 +726,9 @@ public final class AccessibilityWatcher {
         self.ax = SystemAXBridge()
         self.observation = SystemAXObservation()
         self.pasteboard = pasteboard
+        self.focusRetryMaxAttempts = 15
+        self.focusRetryDelay = 0.1
+        self.scheduleFocusRetryWork = Self.mainQueueFocusRetryScheduler
         configureObservation()
     }
 
@@ -568,19 +737,25 @@ public final class AccessibilityWatcher {
         workspace: any AXWorkspaceBridge,
         ax: any AXBridge,
         observation: any AXObservationBridge,
-        pasteboard: any ScopedPasteboard = SystemScopedPasteboard()
+        pasteboard: any ScopedPasteboard = SystemScopedPasteboard(),
+        focusRetryMaxAttempts: Int = 15,
+        focusRetryDelay: TimeInterval = 0.1,
+        focusRetryScheduler: @escaping FocusRetryScheduler = AccessibilityWatcher.mainQueueFocusRetryScheduler
     ) {
         self.policyProvider = policyProvider
         self.workspace = workspace
         self.ax = ax
         self.observation = observation
         self.pasteboard = pasteboard
+        self.focusRetryMaxAttempts = focusRetryMaxAttempts
+        self.focusRetryDelay = focusRetryDelay
+        self.scheduleFocusRetryWork = focusRetryScheduler
         configureObservation()
     }
 
     private func configureObservation() {
         observation.onFocusChanged = { [weak self] in
-            self?.refreshFocusedElement()
+            self?.refreshFocusedElement(startManualAXLoopIfMissing: false)
         }
         observation.onElementNotification = { [weak self] element, notification in
             self?.handleAXNotification(element: element, notification: notification)
@@ -588,8 +763,10 @@ public final class AccessibilityWatcher {
     }
 
     deinit {
+        cancelManualAXLoop()
         observation.detach()
         workspace.stopObservingActivation()
+        workspace.stopObservingTermination()
     }
 
     public static var isAccessibilityTrusted: Bool {
@@ -606,6 +783,13 @@ public final class AccessibilityWatcher {
         isRunning = true
         workspace.observeActivation { [weak self] app in
             self?.attach(to: app)
+        }
+        workspace.observeTermination { [weak self] pid in
+            guard let self else { return }
+            self.manualAXEnabledProcesses.removeValue(forKey: pid)
+            if self.manualAXLoop?.pid == pid {
+                self.cancelManualAXLoop()
+            }
         }
         attach(to: workspace.frontmostApplication())
     }
@@ -630,13 +814,15 @@ public final class AccessibilityWatcher {
         guard isRunning else { return }
         isRunning = false
         workspace.stopObservingActivation()
+        workspace.stopObservingTermination()
         detachObserver()
+        manualAXEnabledProcesses.removeAll()
         notifyFocusLostIfNeeded()
     }
 
     // MARK: - Attaching
 
-    private func attach(to app: AXAppIdentity?) {
+    private func attach(to app: AXAppIdentity?, refreshFocus: Bool = true) {
         detachObserver()
         notifyFocusLostIfNeeded()
 
@@ -648,10 +834,13 @@ public final class AccessibilityWatcher {
 
         observedPID = app.pid
         attachedBundleID = bundleID
-        refreshFocusedElement()
+        if refreshFocus {
+            refreshFocusedElement(startManualAXLoopIfMissing: true)
+        }
     }
 
     private func detachObserver() {
+        cancelManualAXLoop()
         observation.detach()
         focusedElement = nil
         observedPID = 0
@@ -679,15 +868,24 @@ public final class AccessibilityWatcher {
         notifyFocusLostIfNeeded()
     }
 
-    private func refreshFocusedElement() {
+    private func refreshFocusedElement(startManualAXLoopIfMissing: Bool) {
         guard isRunning, observedPID != 0, isCurrentFrontmostAllowed() else {
+            cancelManualAXLoop()
             clearFocusedField()
             return
         }
         guard let newElement = ax.focusedElement(pid: observedPID) else {
             clearFocusedField()
+            if startManualAXLoopIfMissing {
+                startManualAXLoop(pid: observedPID, bundleID: attachedBundleID)
+            }
             return
         }
+        attachFocusedElement(newElement)
+    }
+
+    private func attachFocusedElement(_ newElement: any AXElementToken) {
+        cancelManualAXLoop()
         if let old = focusedElement, old.isSameElement(as: newElement) {
             return
         }
@@ -720,6 +918,118 @@ public final class AccessibilityWatcher {
         activeSentenceRange = nil
     }
 
+    private func startManualAXLoop(pid: pid_t, bundleID: String) {
+        guard isRunning, pid > 0, pid == observedPID, bundleID == attachedBundleID else { return }
+        guard focusRetryMaxAttempts > 0 else { return }
+        guard isCurrentFrontmostAllowed() else { return }
+        if manualAXLoop != nil {
+            manualAXLoop?.remainingTicks = focusRetryMaxAttempts
+            return
+        }
+
+        manualAXGeneration &+= 1
+        let generation = manualAXGeneration
+        let initialPhase: ManualAXPhase =
+            manualAXEnabledProcesses[pid] == bundleID
+            ? .readFocus(returnToProbeIfEmpty: false)
+            : .probe
+        manualAXLoop = ManualAXLoopState(
+            generation: generation,
+            pid: pid,
+            bundleID: bundleID,
+            phase: initialPhase,
+            remainingTicks: focusRetryMaxAttempts,
+            cancelScheduledTick: nil
+        )
+        scheduleNextManualAXTick(generation: generation)
+    }
+
+    private func scheduleNextManualAXTick(generation: UInt64) {
+        guard let loop = manualAXLoop, loop.generation == generation, loop.remainingTicks > 0 else {
+            cancelManualAXLoop()
+            return
+        }
+        var fired = false
+        let cancel = scheduleFocusRetryWork(focusRetryDelay) { [weak self] in
+            fired = true
+            self?.runManualAXTick(generation: generation)
+        }
+        if !fired, manualAXLoop?.generation == generation {
+            manualAXLoop?.cancelScheduledTick = cancel
+        }
+    }
+
+    private func runManualAXTick(generation: UInt64) {
+        guard var loop = manualAXLoop, loop.generation == generation else { return }
+        loop.cancelScheduledTick = nil
+        guard isRunning,
+            observedPID == loop.pid,
+            attachedBundleID == loop.bundleID,
+            isCurrentFrontmostAllowed()
+        else {
+            cancelManualAXLoop()
+            clearFocusedField()
+            return
+        }
+        loop.remainingTicks -= 1
+        manualAXLoop = loop
+
+        let nextPhase: ManualAXPhase?
+        switch loop.phase {
+        case .probe:
+            switch ax.manualAccessibilityState(pid: loop.pid) {
+            case .disabled:
+                nextPhase = .enable
+            case .enabled:
+                nextPhase = .readFocus(returnToProbeIfEmpty: false)
+            case .cannotComplete:
+                nextPhase = .probe
+            case .unsupported:
+                nextPhase = nil
+            }
+
+        case .enable:
+            switch ax.enableManualAccessibility(pid: loop.pid) {
+            case .succeeded:
+                manualAXEnabledProcesses[loop.pid] = loop.bundleID
+                nextPhase = .readFocus(returnToProbeIfEmpty: false)
+            case .cannotComplete:
+                nextPhase = .readFocus(returnToProbeIfEmpty: true)
+            case .failed:
+                nextPhase = nil
+            }
+
+        case .readFocus(let returnToProbeIfEmpty):
+            switch ax.retryFocusedElement(pid: loop.pid) {
+            case .focused(let element):
+                cancelManualAXLoop()
+                attachFocusedElement(element)
+                return
+            case .empty:
+                clearFocusedField()
+                nextPhase = returnToProbeIfEmpty ? .probe : .readFocus(returnToProbeIfEmpty: false)
+            case .cannotComplete:
+                nextPhase = .readFocus(returnToProbeIfEmpty: returnToProbeIfEmpty)
+            }
+        }
+
+        // Recheck that no callback or re-entry cancelled or replaced this loop during the AX call.
+        guard manualAXLoop?.generation == generation else { return }
+        guard let nextPhase, loop.remainingTicks > 0 else {
+            cancelManualAXLoop()
+            return
+        }
+        manualAXLoop?.phase = nextPhase
+        scheduleNextManualAXTick(generation: generation)
+    }
+
+    private func cancelManualAXLoop() {
+        manualAXGeneration &+= 1
+        let cancel = manualAXLoop?.cancelScheduledTick
+        manualAXLoop = nil
+        cancel?()
+    }
+
     // MARK: - AX notifications
 
     func handleAXNotification(element: AXUIElement, notification: String) {
@@ -729,7 +1039,7 @@ public final class AccessibilityWatcher {
     func handleAXNotification(element: any AXElementToken, notification: String) {
         guard isRunning else { return }
         if notification == (kAXFocusedUIElementChangedNotification as String) {
-            refreshFocusedElement()
+            refreshFocusedElement(startManualAXLoopIfMissing: false)
             return
         }
         guard let focusedElement, focusedElement.isSameElement(as: element) else { return }
@@ -943,10 +1253,14 @@ public final class AccessibilityWatcher {
         guard !policy.isAppExcluded(bundleID) else { return nil }
 
         if front.pid != observedPID || bundleID != attachedBundleID {
-            attach(to: front)
+            attach(to: front, refreshFocus: false)
         }
         guard observedPID == front.pid, attachedBundleID == bundleID else { return nil }
-        guard let element = ax.focusedElement(pid: front.pid) else { return nil }
+        guard let element = ax.focusedElement(pid: front.pid) else {
+            startManualAXLoop(pid: front.pid, bundleID: bundleID)
+            return nil
+        }
+        cancelManualAXLoop()
         guard allowedPolicy(for: element, bundleID: bundleID) != nil else { return nil }
         guard let snapshot = makeAllowedSnapshot(for: element, pid: front.pid, bundleID: bundleID) else {
             return nil
