@@ -111,7 +111,7 @@ def git_changed_files(base: str, head: str) -> tuple[list[str], bool]:
     if not base or not head or base == zero:
         return [], False
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}..{head}"],
+        ["git", "diff", "--no-renames", "--name-only", f"{base}..{head}"],
         capture_output=True,
         text=True,
         check=False,
