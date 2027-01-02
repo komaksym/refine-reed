@@ -65,7 +65,7 @@ rm -rf "$DEST"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$DEST/Contents/Info.plist")" = "true" ] \
     || fail "LSUIElement is not true"
 
-/usr/bin/open -g -j "$DEST"
+/usr/bin/open -g -j "$DEST" --args --background
 PID=""
 for _ in $(seq 1 50); do
     PID="$(pgrep -x RefineReed | head -n1 || true)"

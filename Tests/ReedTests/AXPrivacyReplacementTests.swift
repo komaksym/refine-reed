@@ -551,6 +551,160 @@ struct AXPrivacyReplacementTests {
         observation.triggerElement(element, kAXValueChangedNotification as String)
         #expect(changes.isEmpty)
     }
+
+    @Test("Inline skill pill AX offset is inferred and aligned without touching the pill")
+    func inlineSkillPillSelectionOffsetAligns() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7015, bundleID: "com.apple.Safari")
+        let pill = "t3-pstack:correct"
+        let original = "\(pill) aply the rule on questions."
+        let suggested = "\(pill) apply the rule for questions."
+        let originalLength = (original as NSString).length
+        let selection = NSRange(location: originalLength, length: 0)
+        let element = FakeAXElement(id: "inline-pill-field", value: original, selection: selection)
+        element.selectionOffsetDelta = 1
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+
+        let onRange = (original as NSString).range(of: "on ")
+        element.selection = onRange
+        #expect(ax.readSelectedText(of: element) == "n q")
+        element.selection = selection
+
+        watcher.start()
+
+        let aplyRange = (original as NSString).range(of: "aply")
+        let edits = [
+            SelectiveEdit(id: 0, originalRange: aplyRange, originalText: "aply", replacement: "apply"),
+            SelectiveEdit(id: 1, originalRange: onRange, originalText: "on ", replacement: "for "),
+        ]
+        let newSelection = NSRange(location: (suggested as NSString).length, length: 0)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: originalLength),
+            newText: suggested,
+            selection: newSelection,
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == suggested)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["for ", "apply"])
+        let pillRange = (suggested as NSString).range(of: pill)
+        #expect(pillRange.location == 0)
+        #expect(pillRange.length == (pill as NSString).length)
+        #expect((element.value as NSString).substring(with: pillRange) == pill)
+        #expect(element.value.contains("for questions."))
+        #expect(element.selection == NSRange(location: newSelection.location - 1, length: 0))
+    }
+
+    @Test("Unalignable selected text mismatch fails closed and restores expected selection")
+    func unalignableSelectedTextFailsClosed() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7016, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: 4, length: 0)
+        let element = FakeAXElement(id: "garbage-selection-field", value: original, selection: selection)
+        element.selectedTextOverride = "garbage not in the field"
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.value == original)
+        #expect(element.setValueCalls == [suggested, original])
+        #expect(element.selection == selection)
+        #expect(element.selectedRangeCalls.last == selection)
+    }
+
+    @Test("Lexical no-op setSelectedText during selective edits restores expected selection")
+    func noOpSelectiveSetSelectedTextRestoresSelection() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7017, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "lexical-noop-selective", value: original, selection: selection)
+        element.selectedTextNoOp = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.value == original)
+        #expect(element.selectedTextCalls == ["another"])
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selection == selection)
+    }
+
+    @Test("Lexical no-op setSelectedText during sentence fallback restores expected selection")
+    func noOpSentenceSetSelectedTextRestoresSelection() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7018, bundleID: "com.apple.Safari")
+        let original = "Pierwsze zdanie. Wczoraj poszłem do sklepu. Ostatnie zdanie."
+        let sentenceRange = (original as NSString).range(of: "Wczoraj poszłem do sklepu.")
+        let selection = NSRange(location: sentenceRange.location + sentenceRange.length, length: 0)
+        let element = FakeAXElement(id: "lexical-noop-sentence", value: original, selection: selection)
+        element.selectedTextNoOp = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let newSentence = "Wczoraj poszedłem do sklepu."
+        let newFull = (original as NSString).replacingCharacters(in: sentenceRange, with: newSentence)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: "Wczoraj poszłem do sklepu.",
+            sentenceRange: sentenceRange,
+            newText: newFull,
+            selection: NSRange(location: sentenceRange.location + (newSentence as NSString).length, length: 0)
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.value == original)
+        #expect(element.selectedTextCalls == [newSentence])
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selection == selection)
+    }
 }
 
 @Suite("Watcher and coordinator integration")
