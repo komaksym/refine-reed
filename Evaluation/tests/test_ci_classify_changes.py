@@ -1,4 +1,7 @@
 import importlib.util
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -97,6 +100,52 @@ class CIClassifyChangesTests(unittest.TestCase):
         self.assertFalse(MODULE.gate_passes("success", "true", "cancelled")[0])
         self.assertFalse(MODULE.gate_passes("success", "false", "success")[0])
         self.assertFalse(MODULE.gate_passes("success", "", "skipped")[0])
+
+    def test_rename_from_sources_to_docs_runs_ci(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(
+                    ["git", *args], cwd=repo, text=True
+                ).strip()
+
+            git("init", "-b", "main")
+            git("config", "user.name", "Test User")
+            git("config", "user.email", "test@example.com")
+            git("config", "diff.renames", "true")
+
+            source_file = repo / "Sources" / "Moved.swift"
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text(
+                'public func greeting() -> String { "hello" }\n', encoding="utf-8"
+            )
+            git("add", "Sources/Moved.swift")
+            git("commit", "-m", "add source file")
+            base = git("rev-parse", "HEAD")
+
+            doc_file = repo / "docs" / "Moved.swift"
+            doc_file.parent.mkdir(parents=True)
+            git("mv", "Sources/Moved.swift", "docs/Moved.swift")
+            git("commit", "-m", "move source file into docs")
+            head = git("rev-parse", "HEAD")
+
+            previous_cwd = os.getcwd()
+            try:
+                os.chdir(repo)
+                paths, available = MODULE.git_changed_files(base, head)
+            finally:
+                os.chdir(previous_cwd)
+
+        pr = MODULE.classify(paths, event_name="pull_request", diff_available=available)
+        self.assertTrue(available)
+        self.assertTrue(pr["run_ci"], f"expected run_ci=True for paths={paths!r}")
+
+        push = MODULE.classify(paths, event_name="push", diff_available=available)
+        self.assertTrue(push["run_ci"], f"expected run_ci=True for paths={paths!r}")
+        self.assertTrue(
+            push["run_release"], f"expected run_release=True for paths={paths!r}"
+        )
 
 
 if __name__ == "__main__":
