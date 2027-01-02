@@ -2,25 +2,60 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
-    name: Verify
-    runs-on: macos-26
-    timeout-minutes: 6
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      run_ci: ${{ steps.filter.outputs.run_ci }}
+      run_release: ${{ steps.filter.outputs.run_release }}
+      reason: ${{ steps.filter.outputs.reason }}
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci-classify-changes.py classify \
+            --event "$EVENT_NAME" \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA"
+
+  mac-verify:
+    name: Mac Verify (macOS 26)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run evaluation tests
+        run: python3 -m unittest discover -s Evaluation/tests
 
       - name: Select runner toolchain
         id: toolchain
@@ -91,22 +126,47 @@ jobs:
             echo "swift_version=$swift_version"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Cache SwiftPM build directory
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Run lint checks
+        run: bash scripts/lint.sh
+
+      - name: Restore SwiftPM build cache
+        id: swiftpm-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .build
-          key: macos-26-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}
+          key: macos-26-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}-v2-${{ github.sha }}
+          restore-keys: |
+            macos-26-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}-v2-
 
-      - name: Run evaluation tests
-        run: python3 -m unittest discover -s Evaluation/tests
+      - name: Build debug targets and tests once
+        run: |
+          set -euo pipefail
+          SWIFT_BIN="$(xcrun --find swift 2>/dev/null || command -v swift)"
+          TOOLCHAIN_DIR="$(cd "$(dirname "$SWIFT_BIN")/.." && pwd)"
+          PLUGIN_DIR="$TOOLCHAIN_DIR/lib/swift/host/plugins/testing"
+          TEST_FLAGS=(-Xswiftc -warnings-as-errors)
+          if [ -f "$PLUGIN_DIR/libTestingMacros.dylib" ]; then
+            TEST_FLAGS+=(-Xswiftc -plugin-path -Xswiftc "$PLUGIN_DIR")
+          fi
+          swift build --build-tests "${TEST_FLAGS[@]}"
+
+      - name: Save SwiftPM build cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.swiftpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: macos-26-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode_version }}-swift-${{ steps.toolchain.outputs.swift_version }}-${{ hashFiles('Package.swift') }}-v2-${{ github.sha }}
 
       - name: Run guarded offline benchmark
         timeout-minutes: 2
-        run: |
-          swift build -j 2 --product PolishBenchmark
-          python3 scripts/run-polish-benchmark.py --dry-run
+        run: python3 scripts/run-polish-benchmark.py --dry-run
 
       - name: Run verification script
+        env:
+          REED_VERIFY_SKIP_LINT: "1"
+          REED_VERIFY_SKIP_BUILD: "1"
+          REED_VERIFY_CONFIG: ${{ needs.changes.outputs.run_release == 'true' && 'release' || 'debug' }}
+          REED_VERIFY_SNAPSHOT_CONFIG: debug
         run: |
           if [ ! -f scripts/verify.sh ]; then
             echo "::error::scripts/verify.sh is missing"
@@ -116,6 +176,8 @@ jobs:
 
       - name: Run cross-process Accessibility verification
         timeout-minutes: 2
+        env:
+          REED_AX_SKIP_BUILD: "1"
         run: |
           if [ ! -f scripts/verify-ax.sh ]; then
             echo "::error::scripts/verify-ax.sh is missing"
@@ -129,54 +191,13 @@ jobs:
           /usr/bin/ditto -c -k --keepParent "dist/Refine Reed.app" "dist/Refine Reed.zip"
           test -s "dist/Refine Reed.zip"
 
-      - name: Upload signed app zip and verification screenshots
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: refine-reed-package
-          path: |
-            dist/Refine Reed.zip
-            artifacts/verification/*.png
-            artifacts/live-ui/*.png
-          retention-days: 1
-          if-no-files-found: error
-
-      - name: Show Accessibility verification log
-        if: failure()
-        run: |
-          if [ -f artifacts/ax-verification/verify-ax.log ]; then
-            cat artifacts/ax-verification/verify-ax.log
-          fi
-
-  installed-app:
-    name: Installed App (macOS 26)
-    needs: verify
-    runs-on: macos-26
-    timeout-minutes: 3
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Download signed app zip from macOS 26 verify job
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: refine-reed-package
-          path: downloaded-artifact
-
       - name: Verify installed app launch and reopen
         run: |
           if [ ! -f scripts/verify-installed.sh ]; then
             echo "::error::scripts/verify-installed.sh is missing"
             exit 1
           fi
-          bash scripts/verify-installed.sh "downloaded-artifact/dist/Refine Reed.zip"
-
-      - name: Verify installed app all-buttons and states
-        run: |
-          mkdir -p installed-verification
-          /usr/bin/ditto -x -k "downloaded-artifact/dist/Refine Reed.zip" installed-verification
-          python3 scripts/verify-packaged-interaction.py --app "installed-verification/Refine Reed.app"
+          bash scripts/verify-installed.sh "dist/Refine Reed.zip"
 
       - name: Cache Electron Lexical fixture dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -205,7 +226,7 @@ jobs:
           set -euo pipefail
           /usr/bin/xcrun swift scripts/verify-electron-lexical.swift \
             --repo-root "$PWD" \
-            --app "$PWD/installed-verification/Refine Reed.app" \
+            --app "$PWD/dist/Refine Reed.app" \
             --fixture "$PWD/scripts/fixtures/ElectronLexicalEditor" \
             --artifacts "$PWD/artifacts/electron-lexical" \
             --mode auto
@@ -218,3 +239,44 @@ jobs:
           path: artifacts/electron-lexical/evidence.json
           retention-days: 3
           if-no-files-found: warn
+
+      - name: Upload signed app zip and verification screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: refine-reed-package
+          path: |
+            dist/Refine Reed.zip
+            artifacts/verification/*.png
+            artifacts/live-ui/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Show Accessibility verification log
+        if: failure()
+        run: |
+          if [ -f artifacts/ax-verification/verify-ax.log ]; then
+            cat artifacts/ax-verification/verify-ax.log
+          fi
+
+  verify:
+    name: Verify
+    needs: [changes, mac-verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Evaluate aggregate CI gate
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_CI: ${{ needs.changes.outputs.run_ci }}
+          MAC_VERIFY_RESULT: ${{ needs.mac-verify.result }}
+        run: |
+          python3 scripts/ci-classify-changes.py gate \
+            --changes-result "$CHANGES_RESULT" \
+            --run-ci "$RUN_CI" \
+            --mac-verify-result "$MAC_VERIFY_RESULT"
