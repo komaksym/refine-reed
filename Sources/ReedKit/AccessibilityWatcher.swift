@@ -940,7 +940,40 @@ public final class AccessibilityWatcher {
         on element: any AXElementToken
     ) -> Bool {
         guard range.location >= 0, range.length >= 0 else { return false }
+        let expectedLength = (expectedFieldText as NSString).length
         if range.length == 0 {
+            guard range.location <= expectedLength else { return false }
+            if delta == nil {
+                if expectedLength == 0 {
+                    delta = 0
+                } else {
+                    let anchorRange: NSRange
+                    if range.location < expectedLength {
+                        let anchorLength = min(8, expectedLength - range.location)
+                        anchorRange = NSRange(location: range.location, length: anchorLength)
+                    } else {
+                        let anchorLocation = expectedLength > 1 ? max(1, expectedLength - 8) : 0
+                        anchorRange = NSRange(
+                            location: anchorLocation,
+                            length: expectedLength - anchorLocation
+                        )
+                    }
+                    let anchorText = (expectedFieldText as NSString).substring(with: anchorRange)
+                    guard
+                        selectVerifiedRange(
+                            anchorRange,
+                            expectedSubstring: anchorText,
+                            in: expectedFieldText,
+                            delta: &delta,
+                            on: element
+                        )
+                    else {
+                        return false
+                    }
+                }
+            }
+            let rawLocation = range.location + (delta ?? 0)
+            guard rawLocation >= 0 else { return false }
             let adjusted = offsetSelection(range, by: delta)
             guard ax.setSelectedRange(adjusted, on: element) else { return false }
             return waitForSelection(adjusted, on: element)
@@ -1023,6 +1056,7 @@ public final class AccessibilityWatcher {
 
     private func restoreExpectedSelectionAndRefresh(_ selection: NSRange, on element: any AXElementToken) {
         _ = ax.setSelectedRange(selection, on: element)
+        _ = waitForSelection(selection, on: element)
         refreshBaselineWithoutEmit(element: element)
     }
 

@@ -603,6 +603,84 @@ struct AXPrivacyReplacementTests {
         #expect(element.selection == NSRange(location: newSelection.location - 1, length: 0))
     }
 
+    @Test("Pure insertion alone infers inline pill offset from adjacent anchor")
+    func pureInsertionInfersInlinePillOffsetFromAdjacentAnchor() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7019, bundleID: "com.apple.Safari")
+        let pill = "t3-pstack:correct"
+        let original = "\(pill) Read book now."
+        let suggested = "\(pill) Read the book now."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "pure-insertion-pill-field", value: original, selection: selection)
+        element.selectionOffsetDelta = 1
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 1)
+        #expect(edits.first?.length == 0)
+        let suggestedLength = (suggested as NSString).length
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: suggestedLength, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == suggested)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["the "])
+        #expect(element.selection == NSRange(location: suggestedLength - 1, length: 0))
+    }
+
+    @Test("Pure insertion anchor mismatch fails closed and restores expected selection")
+    func pureInsertionAnchorMismatchFailsClosed() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7020, bundleID: "com.apple.Safari")
+        let pill = "t3-pstack:correct"
+        let original = "\(pill) Read book now."
+        let suggested = "\(pill) Read the book now."
+        let length = (original as NSString).length
+        let selection = NSRange(location: 4, length: 0)
+        let element = FakeAXElement(id: "unalignable-pure-insertion", value: original, selection: selection)
+        element.selectionOffsetDelta = 1
+        element.selectedTextOverride = "garbage not in the field"
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 1)
+        #expect(edits.first?.length == 0)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.value == original)
+        #expect(element.setValueCalls == [suggested, original])
+        #expect(element.selection == selection)
+        #expect(element.selectedRangeCalls.last == selection)
+    }
+
     @Test("Unalignable selected text mismatch fails closed and restores expected selection")
     func unalignableSelectedTextFailsClosed() {
         let (watcher, workspace, ax, _) = makeFakeWatcher()
