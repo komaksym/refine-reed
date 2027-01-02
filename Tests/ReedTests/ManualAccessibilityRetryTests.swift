@@ -156,12 +156,26 @@ struct ManualAccessibilityRetryTests {
         #expect(scheduler.pendingCount == 0)
         #expect(scheduler.cancelledCount == 1)
 
-        // Even if a cancelled callback fires late, the stale generation is ignored.
+        // Return to the same pid and bundle while the old cancelled retry is still queued.
+        // The old callback must be ignored solely by the generation check.
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        let readsBeforeStale = ax.focusedElementReadCalls.count
         ax.focusedByPID[electronApp.pid] = staleEditor
         #expect(scheduler.runNextEvenIfCancelled())
-        #expect(observation.attachedPID == otherApp.pid)
+        #expect(ax.focusedElementReadCalls.count == readsBeforeStale)
+        #expect(observation.attachedPID == electronApp.pid)
         #expect(observation.observed.isEmpty)
         #expect(staleEditor.valueReadCount == 0)
+        #expect(scheduler.pendingCount == 1)
+
+        // The newly armed retry still runs and attaches normally.
+        #expect(scheduler.runNext())
+        #expect(ax.retryFocusedElementReadCalls == [electronApp.pid])
+        #expect(observation.observed.count == 1)
+        #expect(scheduler.pendingCount == 0)
 
         // Stop cancels pending retries as well.
         let secondElectron = AXAppIdentity(pid: 4503, bundleID: "com.example.ElectronTwo")
@@ -221,6 +235,7 @@ struct ManualAccessibilityRetryTests {
             focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
         )
         let electronApp = AXAppIdentity(pid: 4701, bundleID: "com.example.ElectronReadOnly")
+        let otherApp = AXAppIdentity(pid: 4702, bundleID: "com.apple.TextEdit")
         ax.manualAccessibilityByPID[electronApp.pid] = false
         ax.enableManualAccessibilitySucceeds = false
 
@@ -230,5 +245,167 @@ struct ManualAccessibilityRetryTests {
 
         #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
         #expect(scheduler.pendingCount == 0)
+
+        // A later activation may try enabling again until it succeeds once.
+        workspace.activate(otherApp)
+        ax.enableManualAccessibilitySucceeds = true
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid, electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // Once enable succeeds, later activations never set it again for this process.
+        _ = scheduler.runAll()
+        workspace.activate(otherApp)
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid, electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test("Manual AX messaging timeout is capped at 0.05 s and default stays 0.3 s")
+    func manualAXMessagingTimeoutCapped() {
+        #expect(SystemAXBridge.manualAXMessagingTimeout > 0)
+        #expect(SystemAXBridge.manualAXMessagingTimeout <= 0.05)
+        #expect(SystemAXBridge.defaultMessagingTimeout == 0.3)
+    }
+
+    @Test("Retry sequence stops immediately when app returns cannotComplete")
+    func retryStopsOnCannotComplete() {
+        let scheduler = FakeFocusRetryScheduler()
+        let (watcher, workspace, ax, _) = makeFakeWatcher(
+            focusRetryMaxAttempts: 10,
+            focusRetryDelay: 0.1,
+            focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
+        )
+        let electronApp = AXAppIdentity(pid: 4801, bundleID: "com.example.ElectronStalled")
+        let otherApp = AXAppIdentity(pid: 4802, bundleID: "com.apple.TextEdit")
+        ax.manualAccessibilityByPID[electronApp.pid] = false
+        ax.retryFocusedElementResults = [.cannotComplete]
+
+        workspace.frontmost = electronApp
+        watcher.start()
+        #expect(scheduler.pendingCount == 1)
+
+        #expect(scheduler.runNext())
+        #expect(ax.retryFocusedElementReadCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+
+        // Retries stopped due to timeout, so returning does not re-arm a stale pending sequence.
+        workspace.activate(otherApp)
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test("Timed-out enable still retries once per activation and allows re-enable on later activation")
+    func timedOutEnableRetriesAndReattemptsOnLaterActivation() {
+        let scheduler = FakeFocusRetryScheduler()
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(
+            focusRetryMaxAttempts: 3,
+            focusRetryDelay: 0.1,
+            focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
+        )
+        let electronApp = AXAppIdentity(pid: 4901, bundleID: "com.example.ElectronSlowEnable")
+        let otherApp = AXAppIdentity(pid: 4902, bundleID: "com.apple.TextEdit")
+        ax.manualAccessibilityByPID[electronApp.pid] = false
+        ax.enableManualAccessibilityResult = .cannotComplete
+
+        workspace.frontmost = electronApp
+        watcher.start()
+
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // Focus notifications during the same activation never re-enable or restart retries.
+        observation.triggerFocusChanged()
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // A stalled app stops after one retry read.
+        ax.retryFocusedElementResults = [.cannotComplete]
+        #expect(scheduler.runNext())
+        #expect(ax.retryFocusedElementReadCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+
+        // Later activation can retry enabling because the prior enable never succeeded.
+        workspace.activate(otherApp)
+        ax.enableManualAccessibilityResult = .succeeded
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid, electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // Once succeeded, later activations never call enable again.
+        _ = scheduler.runAll()
+        workspace.activate(otherApp)
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid, electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test("Returning while retries are pending re-arms one bounded sequence without re-enabling")
+    func returningWithPendingRetriesRearmsWithoutReenabling() {
+        let scheduler = FakeFocusRetryScheduler()
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(
+            focusRetryMaxAttempts: 3,
+            focusRetryDelay: 0.1,
+            focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
+        )
+        let electronApp = AXAppIdentity(pid: 5001, bundleID: "com.example.ElectronSwitch")
+        let otherApp = AXAppIdentity(pid: 5002, bundleID: "com.apple.TextEdit")
+        ax.manualAccessibilityByPID[electronApp.pid] = false
+
+        workspace.frontmost = electronApp
+        watcher.start()
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // Switch away before retries finish, then return while focus is still nil.
+        workspace.activate(otherApp)
+        #expect(scheduler.pendingCount == 0)
+
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // Extra focus notifications do not start additional sequences.
+        observation.triggerFocusChanged()
+        #expect(scheduler.pendingCount == 1)
+
+        // Exhausting the new sequence runs focusRetryMaxAttempts reads and clears re-arm state.
+        let ran = scheduler.runAll()
+        #expect(ran == 3)
+        #expect(ax.retryFocusedElementReadCalls == [electronApp.pid, electronApp.pid, electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+
+        workspace.activate(otherApp)
+        workspace.activate(electronApp)
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test("Returning after timed-out enable that landed marks succeeded and re-arms without re-enabling")
+    func returningAfterTimedOutEnableThatLandedRearmsWithoutSetting() {
+        let scheduler = FakeFocusRetryScheduler()
+        let (watcher, workspace, ax, _) = makeFakeWatcher(
+            focusRetryMaxAttempts: 3,
+            focusRetryDelay: 0.1,
+            focusRetryScheduler: { delay, action in scheduler.schedule(delay: delay, action: action) }
+        )
+        let electronApp = AXAppIdentity(pid: 5011, bundleID: "com.example.ElectronLanded")
+        let otherApp = AXAppIdentity(pid: 5012, bundleID: "com.apple.TextEdit")
+        ax.manualAccessibilityByPID[electronApp.pid] = false
+        ax.enableManualAccessibilityResult = .cannotComplete
+
+        workspace.frontmost = electronApp
+        watcher.start()
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
+
+        // Simulate the timed-out set landing while user switches away and back.
+        workspace.activate(otherApp)
+        ax.manualAccessibilityByPID[electronApp.pid] = true
+        workspace.activate(electronApp)
+
+        #expect(ax.enableManualAccessibilityCalls == [electronApp.pid])
+        #expect(scheduler.pendingCount == 1)
     }
 }

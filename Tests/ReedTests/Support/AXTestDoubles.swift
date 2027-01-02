@@ -78,10 +78,13 @@ final class FakeAXBridge: AXBridge {
     var performPasteMenuActionCalls: [pid_t] = []
     var performDeleteMenuActionCalls: [pid_t] = []
     var focusedElementReadCalls: [pid_t] = []
+    var retryFocusedElementReadCalls: [pid_t] = []
+    var retryFocusedElementResults: [AXFocusReadResult] = []
     var manualAccessibilityByPID: [pid_t: Bool] = [:]
     var manualAccessibilityReadCalls: [pid_t] = []
     var enableManualAccessibilityCalls: [pid_t] = []
     var enableManualAccessibilitySucceeds = true
+    var enableManualAccessibilityResult: AXManualAccessibilityEnableResult?
     var enableManualAccessibilityUpdatesState = false
 
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
@@ -89,18 +92,30 @@ final class FakeAXBridge: AXBridge {
         return focusedByPID[pid]
     }
 
+    func retryFocusedElement(pid: pid_t) -> AXFocusReadResult {
+        focusedElementReadCalls.append(pid)
+        retryFocusedElementReadCalls.append(pid)
+        if !retryFocusedElementResults.isEmpty {
+            return retryFocusedElementResults.removeFirst()
+        }
+        if let element = focusedByPID[pid] {
+            return .focused(element)
+        }
+        return .empty
+    }
+
     func manualAccessibilityState(pid: pid_t) -> Bool? {
         manualAccessibilityReadCalls.append(pid)
         return manualAccessibilityByPID[pid]
     }
 
-    func enableManualAccessibility(pid: pid_t) -> Bool {
+    func enableManualAccessibility(pid: pid_t) -> AXManualAccessibilityEnableResult {
         enableManualAccessibilityCalls.append(pid)
-        guard enableManualAccessibilitySucceeds else { return false }
-        if enableManualAccessibilityUpdatesState {
+        let result = enableManualAccessibilityResult ?? (enableManualAccessibilitySucceeds ? .succeeded : .failed)
+        if result == .succeeded && enableManualAccessibilityUpdatesState {
             manualAccessibilityByPID[pid] = true
         }
-        return true
+        return result
     }
 
     func metadata(of element: any AXElementToken) -> AXFieldMetadata {
