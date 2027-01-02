@@ -26,6 +26,7 @@ final class FakeAXElement: AXElementToken {
     var setSelectedTextFailureOnCall: Int?
     var selectionOffsetDelta: Int = 0
     var selectedTextNoOp = false
+    var setSelectedTextIgnoresWrite = false
     var selectedTextOverride: String?
     var selectionSettleReads = 0
     var valueSettleReads = 0
@@ -68,9 +69,14 @@ final class FakeAXElement: AXElementToken {
 final class FakeAXBridge: AXBridge {
     var settlePollInterval: TimeInterval = 0
     var settleMaxAttempts = 1
+    var pasteSettleMaxAttempts = 1
     var focusedByPID: [pid_t: FakeAXElement] = [:]
     var onFieldMutated: ((FakeAXElement, String) -> Void)?
     var boundsFailures: Set<String> = []
+    var pasteMenuHandler: ((pid_t) -> Bool)?
+    var deleteMenuHandler: ((pid_t) -> Bool)?
+    var performPasteMenuActionCalls: [pid_t] = []
+    var performDeleteMenuActionCalls: [pid_t] = []
 
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
         focusedByPID[pid]
@@ -179,7 +185,7 @@ final class FakeAXBridge: AXBridge {
             return false
         }
         guard element.setSelectedTextSucceeds else { return false }
-        if element.selectedTextNoOp { return true }
+        if element.selectedTextNoOp || element.setSelectedTextIgnoresWrite { return true }
         let previous = element.value
         let mutable = NSMutableString(string: previous)
         let range = NSRange(
@@ -199,6 +205,126 @@ final class FakeAXBridge: AXBridge {
         element.selection = NSRange(location: min(mutable.length, max(0, caretLocation)), length: 0)
         onFieldMutated?(element, kAXValueChangedNotification as String)
         return true
+    }
+
+    func performPasteMenuAction(for pid: pid_t) -> Bool {
+        performPasteMenuActionCalls.append(pid)
+        return pasteMenuHandler?(pid) ?? false
+    }
+
+    func performDeleteMenuAction(for pid: pid_t) -> Bool {
+        performDeleteMenuActionCalls.append(pid)
+        return deleteMenuHandler?(pid) ?? false
+    }
+
+    @discardableResult
+    func replaceSelection(of element: FakeAXElement, with text: String) -> Bool {
+        let previous = element.value
+        let mutable = NSMutableString(string: previous)
+        let range = NSRange(
+            location: element.selection.location + element.selectionOffsetDelta,
+            length: element.selection.length
+        )
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= mutable.length else {
+            return false
+        }
+        mutable.replaceCharacters(in: range, with: text)
+        element.value = mutable as String
+        if element.valueSettleReads > 0 {
+            element.staleValue = previous
+            element.valueSettleReadsRemaining = element.valueSettleReads
+        }
+        let caretLocation = range.location + (text as NSString).length - element.selectionOffsetDelta
+        element.selection = NSRange(location: min(mutable.length, max(0, caretLocation)), length: 0)
+        onFieldMutated?(element, kAXValueChangedNotification as String)
+        return true
+    }
+
+    func installLexicalMenuHandlers(pasteboard: FakeScopedPasteboard) {
+        pasteMenuHandler = { [weak self, weak pasteboard] pid in
+            guard let self, let pasteboard, let element = self.focusedByPID[pid],
+                let text = pasteboard.currentString
+            else {
+                return false
+            }
+            return self.replaceSelection(of: element, with: text)
+        }
+        deleteMenuHandler = { [weak self] pid in
+            guard let self, let element = self.focusedByPID[pid] else { return false }
+            return self.replaceSelection(of: element, with: "")
+        }
+    }
+}
+
+final class FakeScopedPasteboard: ScopedPasteboard {
+    private(set) var items: [PasteboardSnapshot.Item]
+    private(set) var snapshotCount = 0
+    private(set) var transientWrites: [String] = []
+    private(set) var restoreCount = 0
+    private(set) var rejectedRestoreCount = 0
+    private(set) var changeCount = 0
+    private(set) var lastWrittenTypes: [NSPasteboard.PasteboardType] = []
+
+    init(initialString: String? = nil) {
+        if let initialString {
+            items = [
+                PasteboardSnapshot.Item(
+                    entries: [
+                        PasteboardSnapshot.Entry(type: .string, data: Data(initialString.utf8))
+                    ]
+                )
+            ]
+        } else {
+            items = []
+        }
+    }
+
+    var currentString: String? {
+        for item in items {
+            for entry in item.entries where entry.type == .string {
+                if let value = String(data: entry.data, encoding: .utf8) {
+                    return value
+                }
+            }
+        }
+        return nil
+    }
+
+    func snapshot() -> PasteboardSnapshot {
+        snapshotCount += 1
+        return PasteboardSnapshot(items: items, wasEmpty: items.isEmpty)
+    }
+
+    @discardableResult
+    func writeTransientString(_ text: String) -> Int {
+        transientWrites.append(text)
+        changeCount += 1
+        let transientType = NSPasteboard.PasteboardType(rawValue: "org.nspasteboard.TransientType")
+        let autoGeneratedType = NSPasteboard.PasteboardType(
+            rawValue: "org.nspasteboard.AutoGeneratedType"
+        )
+        lastWrittenTypes = [.string, transientType, autoGeneratedType]
+        items = [
+            PasteboardSnapshot.Item(
+                entries: [
+                    PasteboardSnapshot.Entry(type: .string, data: Data(text.utf8)),
+                    PasteboardSnapshot.Entry(type: transientType, data: Data()),
+                    PasteboardSnapshot.Entry(type: autoGeneratedType, data: Data()),
+                ]
+            )
+        ]
+        return changeCount
+    }
+
+    func restore(_ snapshot: PasteboardSnapshot, expectedChangeCount: Int?) {
+        if let expectedChangeCount, changeCount != expectedChangeCount {
+            rejectedRestoreCount += 1
+            return
+        }
+        restoreCount += 1
+        changeCount += 1
+        items = snapshot.items
+        lastWrittenTypes = []
     }
 }
 
@@ -276,7 +402,8 @@ final class FakeWorkspace: AXWorkspaceBridge {
 }
 
 func makeFakeWatcher(
-    policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() }
+    policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() },
+    pasteboard: any ScopedPasteboard = FakeScopedPasteboard()
 ) -> (
     watcher: AccessibilityWatcher,
     workspace: FakeWorkspace,
@@ -290,7 +417,8 @@ func makeFakeWatcher(
         policyProvider: policyProvider,
         workspace: workspace,
         ax: ax,
-        observation: observation
+        observation: observation,
+        pasteboard: pasteboard
     )
     return (watcher, workspace, ax, observation)
 }

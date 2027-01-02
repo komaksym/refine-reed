@@ -783,6 +783,373 @@ struct AXPrivacyReplacementTests {
         #expect(element.setValueCalls.isEmpty)
         #expect(element.selection == selection)
     }
+
+    @Test("Lexical inline-pill edits align the +1 selection and paste through the transient fallback")
+    func lexicalInlinePillPasteFallbackApplies() {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7021, bundleID: "com.apple.Safari")
+        let pill = "t3-pstack:correct"
+        let original = "\(pill) Let us rething the plan."
+        let suggested = "\(pill) Let us rethink the plan."
+        let originalLength = (original as NSString).length
+        let selection = NSRange(location: originalLength, length: 0)
+        let element = FakeAXElement(id: "lexical-inline-pill", value: original, selection: selection)
+        element.selectionOffsetDelta = 1
+        element.setSelectedTextIgnoresWrite = true
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        ax.installLexicalMenuHandlers(pasteboard: pasteboard)
+        var changes: [FieldSnapshot] = []
+        watcher.onFieldChanged = { changes.append($0) }
+        watcher.start()
+
+        let editRange = (original as NSString).range(of: "rething")
+        let edits = [
+            SelectiveEdit(
+                id: 0,
+                originalRange: editRange,
+                originalText: "rething",
+                replacement: "rethink"
+            )
+        ]
+        let suggestedLength = (suggested as NSString).length
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: originalLength),
+            newText: suggested,
+            selection: NSRange(location: suggestedLength, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == suggested)
+        #expect(element.value.hasPrefix("\(pill) Let us rethink"))
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["rethink"])
+        #expect(ax.performPasteMenuActionCalls == [app.pid])
+        #expect(ax.performDeleteMenuActionCalls.isEmpty)
+        #expect(pasteboard.snapshotCount == 1)
+        #expect(pasteboard.transientWrites == ["rethink"])
+        #expect(pasteboard.restoreCount == 1)
+        #expect(pasteboard.currentString == "original clipboard")
+        #expect(changes.isEmpty)
+        #expect(element.selection == NSRange(location: suggestedLength - 1, length: 0))
+    }
+
+    @Test("Lexical pure deletion uses Edit Delete without touching the clipboard")
+    func lexicalPureDeletionUsesDeleteMenuWithoutClipboard() {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7022, bundleID: "com.apple.Safari")
+        let original = "This is very good."
+        let suggested = "This is good."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "lexical-delete", value: original, selection: selection)
+        element.setSelectedTextIgnoresWrite = true
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        ax.installLexicalMenuHandlers(pasteboard: pasteboard)
+        watcher.start()
+
+        let deleteRange = (original as NSString).range(of: "very ")
+        let edits = [
+            SelectiveEdit(
+                id: 0,
+                originalRange: deleteRange,
+                originalText: "very ",
+                replacement: ""
+            )
+        ]
+        let suggestedLength = (suggested as NSString).length
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: suggestedLength, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == suggested)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == [""])
+        #expect(ax.performDeleteMenuActionCalls == [app.pid])
+        #expect(ax.performPasteMenuActionCalls.isEmpty)
+        #expect(pasteboard.snapshotCount == 0)
+        #expect(pasteboard.transientWrites.isEmpty)
+        #expect(pasteboard.restoreCount == 0)
+        #expect(pasteboard.currentString == "original clipboard")
+        #expect(element.selection == NSRange(location: suggestedLength, length: 0))
+    }
+
+    @Test("Lexical multi-edit apply snapshots the clipboard once and restores it once")
+    func lexicalMultiEditSnapshotsAndRestoresOnce() {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7023, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "lexical-multi-edit", value: original, selection: selection)
+        element.setSelectedTextIgnoresWrite = true
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        ax.installLexicalMenuHandlers(pasteboard: pasteboard)
+        var changes: [FieldSnapshot] = []
+        watcher.onFieldChanged = { changes.append($0) }
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == suggested)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["another", "typo"])
+        #expect(ax.performPasteMenuActionCalls == [app.pid, app.pid])
+        #expect(pasteboard.snapshotCount == 1)
+        #expect(pasteboard.transientWrites == ["another", "typo"])
+        #expect(pasteboard.restoreCount == 1)
+        #expect(pasteboard.currentString == "original clipboard")
+        #expect(element.selection == NSRange(location: (suggested as NSString).length, length: 0))
+        #expect(changes.isEmpty)
+    }
+
+    @Test("Unalignable selection never touches the clipboard or Edit menu actions")
+    func unalignableSelectionNeverTouchesPasteboardOrMenus() {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7024, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: 4, length: 0)
+        let element = FakeAXElement(id: "lexical-unalignable", value: original, selection: selection)
+        element.selectedTextOverride = "garbage not in the field"
+        element.setSelectedTextIgnoresWrite = true
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        ax.installLexicalMenuHandlers(pasteboard: pasteboard)
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.value == original)
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.selection == selection)
+        #expect(ax.performPasteMenuActionCalls.isEmpty)
+        #expect(ax.performDeleteMenuActionCalls.isEmpty)
+        #expect(pasteboard.snapshotCount == 0)
+        #expect(pasteboard.transientWrites.isEmpty)
+        #expect(pasteboard.restoreCount == 0)
+        #expect(pasteboard.currentString == "original clipboard")
+    }
+
+    @Test("Failed paste menu action restores clipboard and expected selection")
+    func pasteFallbackFailureRestoresClipboardAndSelection() {
+        assertPasteFallbackFailure(handler: { _ in false })
+    }
+
+    @Test("No-op paste menu action restores clipboard and expected selection")
+    func pasteFallbackNoOpRestoresClipboardAndSelection() {
+        assertPasteFallbackFailure(handler: { _ in true })
+    }
+
+    @Test("Lexical sentence fallback pastes the verified sentence and restores the clipboard")
+    func lexicalSentenceFallbackPastesAndRestoresClipboard() {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7027, bundleID: "com.apple.Safari")
+        let original = "Pierwsze zdanie. Wczoraj poszłem do sklepu. Ostatnie zdanie."
+        let sentenceRange = (original as NSString).range(of: "Wczoraj poszłem do sklepu.")
+        let selection = NSRange(location: sentenceRange.location + sentenceRange.length, length: 0)
+        let element = FakeAXElement(
+            id: "lexical-sentence-fallback",
+            value: original,
+            selection: selection
+        )
+        element.setSelectedTextIgnoresWrite = true
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        ax.installLexicalMenuHandlers(pasteboard: pasteboard)
+        var changes: [FieldSnapshot] = []
+        watcher.onFieldChanged = { changes.append($0) }
+        watcher.start()
+
+        let newSentence = "Wczoraj poszedłem do sklepu."
+        let newFull = (original as NSString).replacingCharacters(
+            in: sentenceRange,
+            with: newSentence
+        )
+        let newSelection = NSRange(
+            location: sentenceRange.location + (newSentence as NSString).length,
+            length: 0
+        )
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: "Wczoraj poszłem do sklepu.",
+            sentenceRange: sentenceRange,
+            newText: newFull,
+            selection: newSelection
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == newFull)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == [newSentence])
+        #expect(ax.performPasteMenuActionCalls == [app.pid])
+        #expect(ax.performDeleteMenuActionCalls.isEmpty)
+        #expect(pasteboard.snapshotCount == 1)
+        #expect(pasteboard.transientWrites == [newSentence])
+        #expect(pasteboard.restoreCount == 1)
+        #expect(pasteboard.currentString == "original clipboard")
+        #expect(element.selection == newSelection)
+        #expect(changes.isEmpty)
+    }
+
+    @Test("Normal AX apply never touches the clipboard or Edit menu actions")
+    func normalAXApplyNeverUsesPasteboardOrMenus() {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7026, bundleID: "com.apple.TextEdit")
+        let original = "Please fix teh typo."
+        let suggested = "Please fix the typo."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "native-ax-field", value: original, selection: selection)
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 1)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.value == suggested)
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["the"])
+        #expect(ax.performPasteMenuActionCalls.isEmpty)
+        #expect(ax.performDeleteMenuActionCalls.isEmpty)
+        #expect(pasteboard.snapshotCount == 0)
+        #expect(pasteboard.transientWrites.isEmpty)
+        #expect(pasteboard.restoreCount == 0)
+        #expect(pasteboard.currentString == "original clipboard")
+    }
+
+    private func assertPasteFallbackFailure(handler: @escaping (pid_t) -> Bool) {
+        let pasteboard = FakeScopedPasteboard(initialString: "original clipboard")
+        let (watcher, workspace, ax, observation) = makeFakeWatcher(pasteboard: pasteboard)
+        let app = AXAppIdentity(pid: 7025, bundleID: "com.apple.Safari")
+        let original = "Please fix teh typo."
+        let suggested = "Please fix the typo."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "lexical-paste-failure", value: original, selection: selection)
+        element.setSelectedTextIgnoresWrite = true
+        element.setValueIgnoresWrite = true
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        ax.onFieldMutated = { mutated, notification in
+            observation.triggerElement(mutated, notification)
+        }
+        ax.pasteMenuHandler = handler
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 1)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.value == original)
+        #expect(element.selection == selection)
+        #expect(ax.performPasteMenuActionCalls == [app.pid])
+        #expect(ax.performDeleteMenuActionCalls.isEmpty)
+        #expect(pasteboard.snapshotCount == 1)
+        #expect(pasteboard.transientWrites == ["the"])
+        #expect(pasteboard.restoreCount == 1)
+        #expect(pasteboard.currentString == "original clipboard")
+    }
 }
 
 @Suite("Watcher and coordinator integration")

@@ -30,10 +30,15 @@ if [ -n "$secret_hits" ]; then
 fi
 
 # The app must stay event-driven through Accessibility and scoped Carbon hotkeys,
-# not raw input capture, event monitors or clipboard scraping.
-forbidden="$(grep -RInE '\b(CGEventTap|CGEventTapCreate|CGEventTapEnable|CGEventCreate|CGEventPost|CGEventSource|IOHIDManager|NSPasteboard|charactersIgnoringModifiers|addGlobalMonitorForEvents|addLocalMonitorForEvents)\b' Sources 2>/dev/null || true)"
+# not raw input capture, event monitors or clipboard scraping. NSPasteboard is
+# allowed only in the scoped fallback helper that restores the user's clipboard.
+forbidden="$(grep -RInE '\b(CGEventTap[A-Za-z]*|CGEventCreate[A-Za-z]*|CGEventPost[A-Za-z]*|CGEventSource[A-Za-z]*|IOHIDManager|charactersIgnoringModifiers|addGlobalMonitorForEvents|addLocalMonitorForEvents)\b' Sources 2>/dev/null || true)"
 if [ -n "$forbidden" ]; then
     fail "forbidden input or clipboard API usage: $forbidden"
+fi
+pasteboard_hits="$(grep -RInE '\bNSPasteboard[A-Za-z]*\b' Sources 2>/dev/null | grep -v '^Sources/ReedKit/ScopedPasteboardFallback.swift:' || true)"
+if [ -n "$pasteboard_hits" ]; then
+    fail "NSPasteboard outside ScopedPasteboardFallback.swift: $pasteboard_hits"
 fi
 
 if grep -nE '\.characters\b' Sources/ReedKit/SuggestionKeyMonitor.swift >/dev/null 2>&1; then

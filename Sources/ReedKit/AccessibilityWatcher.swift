@@ -32,6 +32,7 @@ protocol AXWorkspaceBridge: AnyObject {
 protocol AXBridge: AnyObject {
     var settlePollInterval: TimeInterval { get }
     var settleMaxAttempts: Int { get }
+    var pasteSettleMaxAttempts: Int { get }
     func focusedElement(pid: pid_t) -> (any AXElementToken)?
     func metadata(of element: any AXElementToken) -> AXFieldMetadata
     func readValue(of element: any AXElementToken) -> String?
@@ -42,12 +43,17 @@ protocol AXBridge: AnyObject {
     func setValue(_ value: String, on element: any AXElementToken) -> Bool
     func setSelectedRange(_ range: NSRange, on element: any AXElementToken) -> Bool
     func setSelectedText(_ text: String, on element: any AXElementToken) -> Bool
+    func performPasteMenuAction(for pid: pid_t) -> Bool
+    func performDeleteMenuAction(for pid: pid_t) -> Bool
 }
 
 extension AXBridge {
     var settlePollInterval: TimeInterval { 0 }
     var settleMaxAttempts: Int { 1 }
+    var pasteSettleMaxAttempts: Int { 1 }
     func readSelectedText(of element: any AXElementToken) -> String? { nil }
+    func performPasteMenuAction(for pid: pid_t) -> Bool { false }
+    func performDeleteMenuAction(for pid: pid_t) -> Bool { false }
 }
 
 protocol AXObservationBridge: AnyObject {
@@ -128,10 +134,16 @@ final class SystemWorkspaceBridge: AXWorkspaceBridge {
 final class SystemAXBridge: AXBridge {
     let settlePollInterval: TimeInterval
     let settleMaxAttempts: Int
+    let pasteSettleMaxAttempts: Int
 
-    init(settlePollInterval: TimeInterval = 0.005, settleMaxAttempts: Int = 10) {
+    init(
+        settlePollInterval: TimeInterval = 0.005,
+        settleMaxAttempts: Int = 10,
+        pasteSettleMaxAttempts: Int = 24
+    ) {
         self.settlePollInterval = settlePollInterval
         self.settleMaxAttempts = settleMaxAttempts
+        self.pasteSettleMaxAttempts = pasteSettleMaxAttempts
     }
 
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
@@ -258,6 +270,46 @@ final class SystemAXBridge: AXBridge {
         ) == .success
     }
 
+    func performPasteMenuAction(for pid: pid_t) -> Bool {
+        let menus = menuBarMenus(for: pid)
+        let allItems = menus.flatMap { $0.items }
+        if let shortcutItem = allItems.first(where: { item in
+            isMenuItem(item)
+                && isMenuItemEnabled(item)
+                && hasCommandCharacter(item, matching: "V")
+                && intAttribute(item, kAXMenuItemCmdModifiersAttribute as String) == 0
+        }) {
+            return pressMenuItem(shortcutItem)
+        }
+        guard let editItems = editMenuItems(in: menus) else { return false }
+        guard
+            let titleItem = editItems.first(where: { item in
+                isMenuItem(item)
+                    && isMenuItemEnabled(item)
+                    && matchesTitle(item, candidates: ["Paste", "Wklej"])
+            })
+        else {
+            return false
+        }
+        return pressMenuItem(titleItem)
+    }
+
+    func performDeleteMenuAction(for pid: pid_t) -> Bool {
+        let menus = menuBarMenus(for: pid)
+        guard let editItems = editMenuItems(in: menus) else { return false }
+        guard
+            let item = editItems.first(where: { item in
+                isMenuItem(item)
+                    && isMenuItemEnabled(item)
+                    && matchesTitle(item, candidates: ["Delete", "Usuń"])
+                    && hasNoDestructiveModifier(item)
+            })
+        else {
+            return false
+        }
+        return pressMenuItem(item)
+    }
+
     private func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
@@ -289,6 +341,107 @@ final class SystemAXBridge: AXBridge {
         guard primaryHeight > 0 else { return nil }
         let y = primaryHeight - origin.y - size.height
         return CGRect(x: origin.x, y: y, width: size.width, height: size.height)
+    }
+
+    private struct MenuSection {
+        let title: String
+        let items: [AXUIElement]
+    }
+
+    private func menuBarMenus(for pid: pid_t) -> [MenuSection] {
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.3)
+        guard let rawMenuBar = copyAttribute(appElement, kAXMenuBarAttribute as String),
+            CFGetTypeID(rawMenuBar) == AXUIElementGetTypeID()
+        else {
+            return []
+        }
+        let menuBar = unsafeBitCast(rawMenuBar, to: AXUIElement.self)
+        var sections: [MenuSection] = []
+        for topLevelItem in elementChildren(of: menuBar) {
+            var submenu: AXUIElement?
+            for child in elementChildren(of: topLevelItem) {
+                if stringAttribute(child, kAXRoleAttribute as String) == (kAXMenuRole as String) {
+                    submenu = child
+                    break
+                }
+            }
+            guard let submenu else { continue }
+            let title = stringAttribute(topLevelItem, kAXTitleAttribute as String) ?? ""
+            sections.append(MenuSection(title: title, items: elementChildren(of: submenu)))
+        }
+        return sections
+    }
+
+    private func editMenuItems(in menus: [MenuSection]) -> [AXUIElement]? {
+        menus.first { section in
+            section.title.caseInsensitiveCompare("Edit") == .orderedSame
+                || section.title.caseInsensitiveCompare("Edycja") == .orderedSame
+        }?.items
+    }
+
+    private func elementChildren(of element: AXUIElement) -> [AXUIElement] {
+        guard let raw = copyAttribute(element, kAXChildrenAttribute as String),
+            CFGetTypeID(raw) == CFArrayGetTypeID()
+        else {
+            return []
+        }
+        let array = unsafeBitCast(raw, to: CFArray.self)
+        let count = CFArrayGetCount(array)
+        var children: [AXUIElement] = []
+        children.reserveCapacity(count)
+        for index in 0..<count {
+            guard let pointer = CFArrayGetValueAtIndex(array, index) else { continue }
+            let child = Unmanaged<AXUIElement>.fromOpaque(pointer).takeUnretainedValue()
+            if CFGetTypeID(child) == AXUIElementGetTypeID() {
+                children.append(child)
+            }
+        }
+        return children
+    }
+
+    private func isMenuItem(_ element: AXUIElement) -> Bool {
+        stringAttribute(element, kAXRoleAttribute as String) == (kAXMenuItemRole as String)
+    }
+
+    private func isMenuItemEnabled(_ element: AXUIElement) -> Bool {
+        boolAttribute(element, kAXEnabledAttribute as String) ?? true
+    }
+
+    private func hasCommandCharacter(_ element: AXUIElement, matching expected: String) -> Bool {
+        guard let value = stringAttribute(element, kAXMenuItemCmdCharAttribute as String) else {
+            return false
+        }
+        return value.caseInsensitiveCompare(expected) == .orderedSame
+    }
+
+    private func matchesTitle(_ element: AXUIElement, candidates: [String]) -> Bool {
+        let title = stringAttribute(element, kAXTitleAttribute as String) ?? ""
+        return candidates.contains { candidate in
+            title.caseInsensitiveCompare(candidate) == .orderedSame
+        }
+    }
+
+    private func hasNoDestructiveModifier(_ element: AXUIElement) -> Bool {
+        let commandChar = stringAttribute(element, kAXMenuItemCmdCharAttribute as String) ?? ""
+        guard !commandChar.isEmpty else { return true }
+        let modifiers = intAttribute(element, kAXMenuItemCmdModifiersAttribute as String) ?? 0
+        return modifiers == 0
+    }
+
+    private func pressMenuItem(_ item: AXUIElement) -> Bool {
+        AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    private func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
+        guard let raw = copyAttribute(element, attribute) else { return nil }
+        guard CFGetTypeID(raw) == CFBooleanGetTypeID() else { return nil }
+        return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self))
+    }
+
+    private func intAttribute(_ element: AXUIElement, _ attribute: String) -> Int? {
+        guard let raw = copyAttribute(element, attribute) else { return nil }
+        return (raw as? NSNumber)?.intValue
     }
 }
 
@@ -373,6 +526,7 @@ public final class AccessibilityWatcher {
     private let workspace: any AXWorkspaceBridge
     private let ax: any AXBridge
     private let observation: any AXObservationBridge
+    private let pasteboard: any ScopedPasteboard
     private var focusedElement: (any AXElementToken)?
     private var observedPID: pid_t = 0
     private var attachedBundleID: String = ""
@@ -399,11 +553,15 @@ public final class AccessibilityWatcher {
         let replacement: String
     }
 
-    public init(policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() }) {
+    public init(
+        policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() },
+        pasteboard: any ScopedPasteboard = SystemScopedPasteboard()
+    ) {
         self.policyProvider = policyProvider
         self.workspace = SystemWorkspaceBridge()
         self.ax = SystemAXBridge()
         self.observation = SystemAXObservation()
+        self.pasteboard = pasteboard
         configureObservation()
     }
 
@@ -411,12 +569,14 @@ public final class AccessibilityWatcher {
         policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() },
         workspace: any AXWorkspaceBridge,
         ax: any AXBridge,
-        observation: any AXObservationBridge
+        observation: any AXObservationBridge,
+        pasteboard: any ScopedPasteboard = SystemScopedPasteboard()
     ) {
         self.policyProvider = policyProvider
         self.workspace = workspace
         self.ax = ax
         self.observation = observation
+        self.pasteboard = pasteboard
         configureObservation()
     }
 
@@ -838,6 +998,14 @@ public final class AccessibilityWatcher {
             pendingReplacementFieldID = nil
         }
 
+        var pasteboardSnapshot: PasteboardSnapshot?
+        var writtenChangeCount: Int?
+        defer {
+            if let snapshot = pasteboardSnapshot {
+                pasteboard.restore(snapshot, expectedChangeCount: writtenChangeCount)
+            }
+        }
+
         let expectedLength = (replacement.expectedText as NSString).length
         var selectionDelta: Int?
 
@@ -871,12 +1039,25 @@ public final class AccessibilityWatcher {
                     failedBeforeMutation = true
                     break
                 }
+                let expectedAfterEdit = NSMutableString(string: expectedValue as String)
+                expectedAfterEdit.replaceCharacters(in: edit.fieldRange, with: edit.replacement)
+                let expectedAfterEditText = expectedAfterEdit as String
+                if !waitForValue(expectedAfterEditText, on: fresh) {
+                    guard
+                        attemptMenuFallback(
+                            replacementText: edit.replacement,
+                            expectedValue: expectedAfterEditText,
+                            snapshot: &pasteboardSnapshot,
+                            writtenChangeCount: &writtenChangeCount,
+                            on: fresh
+                        )
+                    else {
+                        restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
+                        return false
+                    }
+                }
                 mutated = true
                 expectedValue.replaceCharacters(in: edit.fieldRange, with: edit.replacement)
-                guard waitForValue(expectedValue as String, on: fresh) else {
-                    restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
-                    return false
-                }
             }
             if !failedBeforeMutation {
                 let finalSelection = offsetSelection(plan.selection, by: selectionDelta)
@@ -900,9 +1081,19 @@ public final class AccessibilityWatcher {
             delta: &selectionDelta,
             on: fresh
         ), ax.setSelectedText(plan.newSentence, on: fresh) {
-            guard waitForValue(replacement.newText, on: fresh) else {
-                restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
-                return false
+            if !waitForValue(replacement.newText, on: fresh) {
+                guard
+                    attemptMenuFallback(
+                        replacementText: plan.newSentence,
+                        expectedValue: replacement.newText,
+                        snapshot: &pasteboardSnapshot,
+                        writtenChangeCount: &writtenChangeCount,
+                        on: fresh
+                    )
+                else {
+                    restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
+                    return false
+                }
             }
             let finalSelection = offsetSelection(plan.selection, by: selectionDelta)
             if ax.setSelectedRange(finalSelection, on: fresh) {
@@ -930,6 +1121,34 @@ public final class AccessibilityWatcher {
         }
         restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
         return false
+    }
+
+    /// Runs a scoped Edit menu fallback only after a pure AX write was accepted but left the field unchanged.
+    private func attemptMenuFallback(
+        replacementText: String,
+        expectedValue: String,
+        snapshot: inout PasteboardSnapshot?,
+        writtenChangeCount: inout Int?,
+        on element: any AXElementToken
+    ) -> Bool {
+        if replacementText.isEmpty {
+            guard ax.performDeleteMenuAction(for: observedPID) else { return false }
+            return waitForValue(
+                expectedValue,
+                on: element,
+                maxAttempts: ax.pasteSettleMaxAttempts
+            )
+        }
+        if snapshot == nil {
+            snapshot = pasteboard.snapshot()
+        }
+        writtenChangeCount = pasteboard.writeTransientString(replacementText)
+        guard ax.performPasteMenuAction(for: observedPID) else { return false }
+        return waitForValue(
+            expectedValue,
+            on: element,
+            maxAttempts: ax.pasteSettleMaxAttempts
+        )
     }
 
     private func selectVerifiedRange(
@@ -1068,6 +1287,16 @@ public final class AccessibilityWatcher {
 
     private func waitForValue(_ expected: String, on element: any AXElementToken) -> Bool {
         waitForSettle(attempts: ax.settleMaxAttempts, interval: ax.settlePollInterval) {
+            ax.readValue(of: element) == expected
+        }
+    }
+
+    private func waitForValue(
+        _ expected: String,
+        on element: any AXElementToken,
+        maxAttempts: Int
+    ) -> Bool {
+        waitForSettle(attempts: maxAttempts, interval: ax.settlePollInterval) {
             ax.readValue(of: element) == expected
         }
     }
