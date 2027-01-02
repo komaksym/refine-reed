@@ -149,6 +149,24 @@ final class SystemAXBridge: AXBridge {
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.3)
+        if let element = copyFocusedElement(appElement) {
+            return SystemAXElementToken(element)
+        }
+        guard enableManualAccessibilityIfDisabled(appElement) else {
+            return nil
+        }
+        for attempt in 0..<40 {
+            if let element = copyFocusedElement(appElement) {
+                return SystemAXElementToken(element)
+            }
+            if attempt + 1 < 40 {
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+        }
+        return nil
+    }
+
+    private func copyFocusedElement(_ appElement: AXUIElement) -> AXUIElement? {
         var focused: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(
             appElement,
@@ -158,8 +176,21 @@ final class SystemAXBridge: AXBridge {
         guard status == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             return nil
         }
-        let element = unsafeBitCast(focused, to: AXUIElement.self)
-        return SystemAXElementToken(element)
+        return unsafeBitCast(focused, to: AXUIElement.self)
+    }
+
+    /// Electron disables renderer accessibility until an AX client flips AXManualAccessibility
+    /// to true (https://www.electronjs.org/docs/latest/tutorial/accessibility). Leave apps that
+    /// omit the attribute or already enabled it untouched.
+    private func enableManualAccessibilityIfDisabled(_ appElement: AXUIElement) -> Bool {
+        guard let enabled = boolAttribute(appElement, "AXManualAccessibility"), !enabled else {
+            return false
+        }
+        return AXUIElementSetAttributeValue(
+            appElement,
+            "AXManualAccessibility" as CFString,
+            kCFBooleanTrue
+        ) == .success
     }
 
     func metadata(of element: any AXElementToken) -> AXFieldMetadata {

@@ -856,6 +856,7 @@ private func runMode(
             record["before_pills"] = beforePills
             record["before_lexical_json"] = beforeState["lexical_json"] ?? NSNull()
             record["before_selection"] = beforeFieldA["selection"] ?? []
+            record["before_electron_ax_support"] = beforeState["accessibility_support_enabled"] ?? NSNull()
             _ = loaded
 
             guard beforeParagraphs == spec.expectedBeforeParagraphs else {
