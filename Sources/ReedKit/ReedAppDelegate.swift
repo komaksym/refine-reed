@@ -28,6 +28,18 @@ public enum LaunchPresentation {
         !accessibilityTrusted && environment["REED_SKIP_AX_PROMPT"] != "1"
     }
 
+    public static func shouldPresentLaunchWindow(
+        accessibilityTrusted: Bool,
+        hasAPIKey: Bool,
+        arguments: [String],
+        environment: [String: String]
+    ) -> Bool {
+        if arguments.contains("--background") || environment["REED_LAUNCH_BACKGROUND"] == "1" {
+            return needsSetup(accessibilityTrusted: accessibilityTrusted, hasAPIKey: hasAPIKey)
+        }
+        return true
+    }
+
     public static func shouldRegisterLoginItem(isProbe: Bool, environment: [String: String]) -> Bool {
         !isProbe && environment["REED_SKIP_LOGIN_ITEM"] != "1"
     }
@@ -322,6 +334,14 @@ public final class ReedAppDelegate: NSObject, NSApplicationDelegate {
         let model = ensureModel()
         let environment = ProcessInfo.processInfo.environment
         let trusted = AccessibilityWatcher.isAccessibilityTrusted
+        guard
+            LaunchPresentation.shouldPresentLaunchWindow(
+                accessibilityTrusted: trusted,
+                hasAPIKey: model.hasAPIKey,
+                arguments: CommandLine.arguments,
+                environment: environment
+            )
+        else { return }
         showWindow(
             section: LaunchPresentation.initialSection(
                 accessibilityTrusted: trusted,

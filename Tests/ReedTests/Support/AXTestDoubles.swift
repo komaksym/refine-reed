@@ -24,6 +24,9 @@ final class FakeAXElement: AXElementToken {
     var setSelectedRangeSucceeds = true
     var setSelectedTextSucceeds = true
     var setSelectedTextFailureOnCall: Int?
+    var selectionOffsetDelta: Int = 0
+    var selectedTextNoOp = false
+    var selectedTextOverride: String?
     var selectionSettleReads = 0
     var valueSettleReads = 0
     var staleSelection: NSRange?
@@ -108,6 +111,17 @@ final class FakeAXBridge: AXBridge {
         return element.selection
     }
 
+    func readSelectedText(of element: any AXElementToken) -> String? {
+        guard let element = element as? FakeAXElement else { return nil }
+        if let override = element.selectedTextOverride { return override }
+        if element.selection.length == 0 { return "" }
+        let text = element.value as NSString
+        let start = element.selection.location + element.selectionOffsetDelta
+        let length = element.selection.length
+        guard start >= 0, length >= 0, start + length <= text.length else { return "" }
+        return text.substring(with: NSRange(location: start, length: length))
+    }
+
     func readFrame(of element: any AXElementToken) -> CGRect? {
         (element as? FakeAXElement)?.frame
     }
@@ -165,9 +179,13 @@ final class FakeAXBridge: AXBridge {
             return false
         }
         guard element.setSelectedTextSucceeds else { return false }
+        if element.selectedTextNoOp { return true }
         let previous = element.value
         let mutable = NSMutableString(string: previous)
-        let range = element.selection
+        let range = NSRange(
+            location: element.selection.location + element.selectionOffsetDelta,
+            length: element.selection.length
+        )
         guard range.location >= 0, range.length >= 0, range.location + range.length <= mutable.length else {
             return false
         }
@@ -177,7 +195,8 @@ final class FakeAXBridge: AXBridge {
             element.staleValue = previous
             element.valueSettleReadsRemaining = element.valueSettleReads
         }
-        element.selection = NSRange(location: range.location + (text as NSString).length, length: 0)
+        let caretLocation = range.location + (text as NSString).length - element.selectionOffsetDelta
+        element.selection = NSRange(location: min(mutable.length, max(0, caretLocation)), length: 0)
         onFieldMutated?(element, kAXValueChangedNotification as String)
         return true
     }

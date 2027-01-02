@@ -36,6 +36,7 @@ protocol AXBridge: AnyObject {
     func metadata(of element: any AXElementToken) -> AXFieldMetadata
     func readValue(of element: any AXElementToken) -> String?
     func readSelection(of element: any AXElementToken) -> NSRange?
+    func readSelectedText(of element: any AXElementToken) -> String?
     func readFrame(of element: any AXElementToken) -> CGRect?
     func boundsForRange(_ range: NSRange, of element: any AXElementToken) -> CGRect?
     func setValue(_ value: String, on element: any AXElementToken) -> Bool
@@ -46,6 +47,7 @@ protocol AXBridge: AnyObject {
 extension AXBridge {
     var settlePollInterval: TimeInterval { 0 }
     var settleMaxAttempts: Int { 1 }
+    func readSelectedText(of element: any AXElementToken) -> String? { nil }
 }
 
 protocol AXObservationBridge: AnyObject {
@@ -183,6 +185,11 @@ final class SystemAXBridge: AXBridge {
         var range = CFRange()
         guard AXValueGetValue(value, .cfRange, &range) else { return nil }
         return NSRange(location: range.location, length: range.length)
+    }
+
+    func readSelectedText(of element: any AXElementToken) -> String? {
+        guard let token = element as? SystemAXElementToken else { return nil }
+        return stringAttribute(token.raw, kAXSelectedTextAttribute as String)
     }
 
     func readFrame(of element: any AXElementToken) -> CGRect? {
@@ -388,6 +395,7 @@ public final class AccessibilityWatcher {
 
     private struct ValidatedSelectiveEdit {
         let fieldRange: NSRange
+        let originalText: String
         let replacement: String
     }
 
@@ -831,6 +839,7 @@ public final class AccessibilityWatcher {
         }
 
         let expectedLength = (replacement.expectedText as NSString).length
+        var selectionDelta: Int?
 
         // Step A: apply validated word-level edits from the end so earlier offsets stay valid.
         if let edits = validatedSelectiveEdits(replacement.edits, plan: plan, fieldLength: expectedLength) {
@@ -838,11 +847,17 @@ public final class AccessibilityWatcher {
             var failedBeforeMutation = false
             let expectedValue = NSMutableString(string: replacement.expectedText)
             for edit in edits.reversed() {
-                guard ax.setSelectedRange(edit.fieldRange, on: fresh),
-                    waitForSelection(edit.fieldRange, on: fresh)
+                guard
+                    selectVerifiedRange(
+                        edit.fieldRange,
+                        expectedSubstring: edit.originalText,
+                        in: expectedValue as String,
+                        delta: &selectionDelta,
+                        on: fresh
+                    )
                 else {
                     if mutated {
-                        refreshBaselineWithoutEmit(element: fresh)
+                        restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
                         return false
                     }
                     failedBeforeMutation = true
@@ -850,7 +865,7 @@ public final class AccessibilityWatcher {
                 }
                 guard ax.setSelectedText(edit.replacement, on: fresh) else {
                     if mutated {
-                        refreshBaselineWithoutEmit(element: fresh)
+                        restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
                         return false
                     }
                     failedBeforeMutation = true
@@ -859,36 +874,41 @@ public final class AccessibilityWatcher {
                 mutated = true
                 expectedValue.replaceCharacters(in: edit.fieldRange, with: edit.replacement)
                 guard waitForValue(expectedValue as String, on: fresh) else {
-                    refreshBaselineWithoutEmit(element: fresh)
+                    restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
                     return false
                 }
             }
             if !failedBeforeMutation {
-                if ax.setSelectedRange(plan.selection, on: fresh) {
-                    _ = waitForSelection(plan.selection, on: fresh)
+                let finalSelection = offsetSelection(plan.selection, by: selectionDelta)
+                if ax.setSelectedRange(finalSelection, on: fresh) {
+                    _ = waitForSelection(finalSelection, on: fresh)
                 }
                 if waitForValue(replacement.newText, on: fresh) {
-                    commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+                    commitBaseline(text: replacement.newText, selection: finalSelection, fieldID: live.fieldID)
                     return true
                 }
-                refreshBaselineWithoutEmit(element: fresh)
+                restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
                 return false
             }
         }
 
         // Step B: replace only the verified target sentence.
-        if ax.setSelectedRange(plan.sentenceRange, on: fresh),
-            waitForSelection(plan.sentenceRange, on: fresh),
-            ax.setSelectedText(plan.newSentence, on: fresh)
-        {
+        if selectVerifiedRange(
+            plan.sentenceRange,
+            expectedSubstring: plan.oldSentence,
+            in: replacement.expectedText,
+            delta: &selectionDelta,
+            on: fresh
+        ), ax.setSelectedText(plan.newSentence, on: fresh) {
             guard waitForValue(replacement.newText, on: fresh) else {
-                refreshBaselineWithoutEmit(element: fresh)
+                restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
                 return false
             }
-            if ax.setSelectedRange(plan.selection, on: fresh) {
-                _ = waitForSelection(plan.selection, on: fresh)
+            let finalSelection = offsetSelection(plan.selection, by: selectionDelta)
+            if ax.setSelectedRange(finalSelection, on: fresh) {
+                _ = waitForSelection(finalSelection, on: fresh)
             }
-            commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+            commitBaseline(text: replacement.newText, selection: finalSelection, fieldID: live.fieldID)
             return true
         }
 
@@ -897,19 +917,147 @@ public final class AccessibilityWatcher {
         // editors that collapse blank lines fail read-back and get restored.
         let didSetValue = ax.setValue(replacement.newText, on: fresh)
         if didSetValue, waitForValue(replacement.newText, on: fresh) {
-            if ax.setSelectedRange(plan.selection, on: fresh) {
-                _ = waitForSelection(plan.selection, on: fresh)
+            let finalSelection = offsetSelection(plan.selection, by: selectionDelta)
+            if ax.setSelectedRange(finalSelection, on: fresh) {
+                _ = waitForSelection(finalSelection, on: fresh)
             }
-            commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+            commitBaseline(text: replacement.newText, selection: finalSelection, fieldID: live.fieldID)
             return true
         }
         if didSetValue, ax.readValue(of: fresh) != replacement.newText {
             _ = ax.setValue(replacement.expectedText, on: fresh)
             _ = waitForValue(replacement.expectedText, on: fresh)
         }
-        _ = ax.setSelectedRange(replacement.expectedSelection, on: fresh)
-        refreshBaselineWithoutEmit(element: fresh)
+        restoreExpectedSelectionAndRefresh(replacement.expectedSelection, on: fresh)
         return false
+    }
+
+    private func selectVerifiedRange(
+        _ range: NSRange,
+        expectedSubstring: String,
+        in expectedFieldText: String,
+        delta: inout Int?,
+        on element: any AXElementToken
+    ) -> Bool {
+        guard range.location >= 0, range.length >= 0 else { return false }
+        let expectedLength = (expectedFieldText as NSString).length
+        if range.length == 0 {
+            guard range.location <= expectedLength else { return false }
+            if delta == nil {
+                if expectedLength == 0 {
+                    delta = 0
+                } else {
+                    let anchorRange: NSRange
+                    if range.location < expectedLength {
+                        let anchorLength = min(8, expectedLength - range.location)
+                        anchorRange = NSRange(location: range.location, length: anchorLength)
+                    } else {
+                        let anchorLocation = expectedLength > 1 ? max(1, expectedLength - 8) : 0
+                        anchorRange = NSRange(
+                            location: anchorLocation,
+                            length: expectedLength - anchorLocation
+                        )
+                    }
+                    let anchorText = (expectedFieldText as NSString).substring(with: anchorRange)
+                    guard
+                        selectVerifiedRange(
+                            anchorRange,
+                            expectedSubstring: anchorText,
+                            in: expectedFieldText,
+                            delta: &delta,
+                            on: element
+                        )
+                    else {
+                        return false
+                    }
+                }
+            }
+            let rawLocation = range.location + (delta ?? 0)
+            guard rawLocation >= 0 else { return false }
+            let adjusted = offsetSelection(range, by: delta)
+            guard ax.setSelectedRange(adjusted, on: element) else { return false }
+            return waitForSelection(adjusted, on: element)
+        }
+
+        let candidateLocation = max(0, range.location + (delta ?? 0))
+        let candidate = NSRange(location: candidateLocation, length: range.length)
+        guard ax.setSelectedRange(candidate, on: element), waitForSelection(candidate, on: element) else {
+            return false
+        }
+        guard let actual = ax.readSelectedText(of: element) else {
+            return true
+        }
+        if actual == expectedSubstring {
+            return true
+        }
+        guard delta == nil else { return false }
+
+        var candidateDeltas: [Int] = []
+        if let foundLocation = nearestOccurrence(of: actual, in: expectedFieldText, near: range.location) {
+            let inferredDelta = range.location - foundLocation
+            candidateDeltas.append(inferredDelta)
+            for offset in [-1, 1, -2, 2] {
+                let candidateDelta = inferredDelta + offset
+                if !candidateDeltas.contains(candidateDelta) {
+                    candidateDeltas.append(candidateDelta)
+                }
+            }
+        } else {
+            candidateDeltas = [-1, 1, -2, 2]
+        }
+
+        for candidateDelta in candidateDeltas {
+            let location = range.location + candidateDelta
+            guard location >= 0 else { continue }
+            let adjusted = NSRange(location: location, length: range.length)
+            if adjusted == candidate { continue }
+            guard ax.setSelectedRange(adjusted, on: element), waitForSelection(adjusted, on: element) else {
+                continue
+            }
+            guard let selected = ax.readSelectedText(of: element) else { continue }
+            if selected == expectedSubstring {
+                delta = candidateDelta
+                return true
+            }
+        }
+        return false
+    }
+
+    private func nearestOccurrence(of needle: String, in haystack: String, near location: Int) -> Int? {
+        guard !needle.isEmpty else { return nil }
+        let text = haystack as NSString
+        let needleLength = (needle as NSString).length
+        let windowRadius = 64
+        let start = max(0, location - windowRadius)
+        let end = min(text.length, location + needleLength + windowRadius)
+        guard start < end else { return nil }
+        let window = NSRange(location: start, length: end - start)
+        var search = window
+        var bestLocation: Int?
+        var bestDistance = Int.max
+        while search.length > 0 {
+            let found = text.range(of: needle, options: [], range: search)
+            if found.location == NSNotFound { break }
+            let distance = abs(found.location - location)
+            if distance < bestDistance {
+                bestDistance = distance
+                bestLocation = found.location
+            }
+            let nextLocation = found.location + 1
+            if nextLocation >= NSMaxRange(window) { break }
+            search = NSRange(location: nextLocation, length: NSMaxRange(window) - nextLocation)
+        }
+        return bestLocation
+    }
+
+    private func offsetSelection(_ range: NSRange, by delta: Int?) -> NSRange {
+        NSRange(location: max(0, range.location + (delta ?? 0)), length: range.length)
+    }
+
+    private func restoreExpectedSelectionAndRefresh(_ selection: NSRange, on element: any AXElementToken) {
+        _ = ax.setSelectedRange(selection, on: element)
+        _ = waitForSelection(selection, on: element)
+        refreshBaselineWithoutEmit(element: element)
     }
 
     private func waitForSelection(_ expected: NSRange, on element: any AXElementToken) -> Bool {
@@ -975,6 +1123,7 @@ public final class AccessibilityWatcher {
             validated.append(
                 ValidatedSelectiveEdit(
                     fieldRange: NSRange(location: fieldLocation, length: range.length),
+                    originalText: edit.originalText,
                     replacement: edit.replacement
                 )
             )
