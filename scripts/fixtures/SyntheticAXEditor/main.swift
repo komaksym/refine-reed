@@ -4,11 +4,13 @@
 import AppKit
 import Darwin
 import Foundation
+import WebKit
 
 private struct EditorArguments {
     var readyFile: String = ""
     var controlOnly = false
     var onscreen = false
+    var webview = false
     var initialA = ""
     var initialB = ""
     var focus = "a"
@@ -27,6 +29,8 @@ private func parseArguments(_ arguments: [String]) -> EditorArguments {
             parsed.controlOnly = true
         case "--onscreen":
             parsed.onscreen = true
+        case "--webview":
+            parsed.webview = true
         case "--initial-a":
             index += 1
             if index < arguments.count { parsed.initialA = arguments[index] }
@@ -260,11 +264,207 @@ private final class SyntheticTextView: NSTextView {
     }
 }
 
+private final class WebMessageBridge: NSObject, WKScriptMessageHandler {
+    var onMessage: (([String: Any]) -> Void)?
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard let body = message.body as? [String: Any] else { return }
+        if Thread.isMainThread {
+            onMessage?(body)
+        } else {
+            DispatchQueue.main.sync { [weak self] in
+                self?.onMessage?(body)
+            }
+        }
+    }
+}
+
+private let webEditorHTML = #"""
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+html, body { margin: 0; width: 100%; height: 100%; background: #1f232b; color: #f5f7fa; }
+#editor {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 15px -apple-system, BlinkMacSystemFont, sans-serif;
+}
+</style>
+</head>
+<body>
+<div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Composer" spellcheck="false"></div>
+<script>
+(function () {
+  const editor = document.getElementById('editor');
+  let text = '';
+  let selStart = 0;
+  let selEnd = 0;
+  let applying = false;
+  let pasteCount = 0;
+  let deleteCount = 0;
+  let lastPaste = '';
+
+  function postState(type) {
+    try {
+      window.webkit.messageHandlers.editorState.postMessage({
+        type: type || 'state',
+        text: text,
+        selection: [selStart, selEnd],
+        paste_count: pasteCount,
+        delete_count: deleteCount,
+        last_paste: lastPaste
+      });
+    } catch (error) {}
+  }
+
+  function syncSelectionFromDOM() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) return;
+    const startRange = document.createRange();
+    startRange.selectNodeContents(editor);
+    startRange.setEnd(range.startContainer, range.startOffset);
+    const start = startRange.toString().length;
+    const endRange = document.createRange();
+    endRange.selectNodeContents(editor);
+    endRange.setEnd(range.endContainer, range.endOffset);
+    const end = endRange.toString().length;
+    selStart = Math.min(start, end);
+    selEnd = Math.max(start, end);
+  }
+
+  function render(focus) {
+    applying = true;
+    if (focus) {
+      try { editor.focus(); } catch (error) {}
+    }
+    editor.textContent = text;
+    const node = editor.firstChild;
+    const range = document.createRange();
+    const max = text.length;
+    const start = Math.max(0, Math.min(selStart, max));
+    const end = Math.max(start, Math.min(selEnd, max));
+    if (node && node.nodeType === Node.TEXT_NODE) {
+      range.setStart(node, start);
+      range.setEnd(node, end);
+    } else {
+      range.setStart(editor, 0);
+      range.setEnd(editor, 0);
+    }
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    applying = false;
+    postState('state');
+  }
+
+  function replaceSelection(replacement) {
+    syncSelectionFromDOM();
+    const max = text.length;
+    const start = Math.max(0, Math.min(selStart, selEnd, max));
+    const end = Math.max(start, Math.min(Math.max(selStart, selEnd), max));
+    text = text.slice(0, start) + replacement + text.slice(end);
+    selStart = start + replacement.length;
+    selEnd = selStart;
+    render(false);
+  }
+
+  function applyPaste(plain) {
+    lastPaste = String(plain || '');
+    pasteCount += 1;
+    replaceSelection(lastPaste);
+  }
+
+  document.addEventListener('selectionchange', function () {
+    if (applying) return;
+    syncSelectionFromDOM();
+    postState('state');
+  });
+
+  editor.addEventListener('paste', function (event) {
+    event.preventDefault();
+    let plain = '';
+    try {
+      plain = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+    } catch (error) {}
+    applyPaste(plain);
+  });
+
+  // Lexical-style controller: JS owns the document model and rejects raw
+  // insertions, so a direct AX selected-text write cannot mutate the editor.
+  editor.addEventListener('beforeinput', function (event) {
+    event.preventDefault();
+  });
+
+  const observer = new MutationObserver(function () {
+    if (applying) return;
+    const current = editor.textContent || '';
+    if (current !== text) {
+      render(false);
+    }
+  });
+  observer.observe(editor, { childList: true, characterData: true, subtree: true });
+
+  window.__editor = {
+    setText: function (value, selection) {
+      text = String(value).replace(/\r\n?/g, '\n');
+      if (selection && selection.length === 2) {
+        selStart = Math.max(0, Math.min(Number(selection[0]), text.length));
+        selEnd = Math.max(selStart, Math.min(Number(selection[1]), text.length));
+      } else {
+        selStart = text.length;
+        selEnd = text.length;
+      }
+      render(true);
+    },
+    pasteFromMenu: function (plain) {
+      applyPaste(plain);
+    },
+    deleteSelection: function () {
+      deleteCount += 1;
+      replaceSelection('');
+    },
+    focus: function () {
+      render(true);
+    }
+  };
+
+  window.addEventListener('load', function () {
+    postState('ready');
+  });
+  postState('ready');
+})();
+</script>
+</body>
+</html>
+"""#
+
 @MainActor
 private final class EditorWindowController: NSObject, NSApplicationDelegate {
     private let arguments: EditorArguments
     private var panel: SyntheticPanel?
     private var textViews: [String: NSTextView] = [:]
+    private var webView: WKWebView?
+    private var webBridge: WebMessageBridge?
+    private var webText = ""
+    private var webSelection = NSRange(location: 0, length: 0)
+    private var webPasteCount = 0
+    private var webDeleteCount = 0
+    private var webLastPaste = ""
+    private var signaledReady = false
     private var server: LoopbackHTTPServer?
     private var focusedField = "a"
 
@@ -274,6 +474,9 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
+            if arguments.webview {
+                installMainMenu()
+            }
             try buildEditor()
             try startServerAndSignalReady()
         } catch {
@@ -287,24 +490,15 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func buildEditor() throws {
+        if arguments.webview {
+            try buildWebEditor()
+            return
+        }
         if NSApp.isActive {
             NSApp.deactivate()
         }
         let panelOrigin = arguments.onscreen ? NSPoint(x: 120, y: 120) : NSPoint(x: -20_000, y: -20_000)
-        let panel = SyntheticPanel(
-            contentRect: NSRect(origin: panelOrigin, size: NSSize(width: 560, height: 220)),
-            styleMask: [.titled, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.title = "Synthetic AX Editor"
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        let panel = makePanel(origin: panelOrigin)
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: 220))
         let fieldA = makeTextView(frame: NSRect(x: 20, y: 120, width: 520, height: 70))
@@ -347,6 +541,143 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
         return textView
     }
 
+    private func makePanel(origin: NSPoint) -> SyntheticPanel {
+        let panel = SyntheticPanel(
+            contentRect: NSRect(origin: origin, size: NSSize(width: 560, height: 220)),
+            styleMask: [.titled, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Synthetic AX Editor"
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        return panel
+    }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: "SyntheticAXEditor")
+        appMenu.addItem(
+            withTitle: "Quit Synthetic AX Editor",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appMenuItem.submenu = appMenu
+
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.autoenablesItems = false
+        let pasteItem = NSMenuItem(
+            title: "Paste",
+            action: #selector(menuPaste(_:)),
+            keyEquivalent: "v"
+        )
+        pasteItem.target = self
+        pasteItem.keyEquivalentModifierMask = [.command]
+        pasteItem.isEnabled = true
+        editMenu.addItem(pasteItem)
+        let deleteItem = NSMenuItem(
+            title: "Delete",
+            action: #selector(menuDelete(_:)),
+            keyEquivalent: ""
+        )
+        deleteItem.target = self
+        deleteItem.isEnabled = true
+        editMenu.addItem(deleteItem)
+        editMenuItem.submenu = editMenu
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func buildWebEditor() throws {
+        if NSApp.isActive {
+            NSApp.deactivate()
+        }
+        let origin = arguments.onscreen ? NSPoint(x: 120, y: 120) : NSPoint(x: -20_000, y: -20_000)
+        let panel = makePanel(origin: origin)
+        let configuration = WKWebViewConfiguration()
+        let bridge = WebMessageBridge()
+        bridge.onMessage = { [weak self] body in
+            MainActor.assumeIsolated {
+                self?.handleWebState(body)
+            }
+        }
+        configuration.userContentController.add(bridge, name: "editorState")
+        let webView = WKWebView(
+            frame: NSRect(x: 0, y: 0, width: 560, height: 220),
+            configuration: configuration
+        )
+        webView.autoresizingMask = [.width, .height]
+        panel.contentView = webView
+        self.panel = panel
+        self.webView = webView
+        self.webBridge = bridge
+        focusedField = "a"
+        panel.orderFrontRegardless()
+        if !panel.isKeyWindow {
+            panel.makeKey()
+        }
+        _ = panel.makeFirstResponder(webView)
+        panel.displayIfNeeded()
+        if NSApp.isActive {
+            NSApp.deactivate()
+        }
+        _ = webView.loadHTMLString(webEditorHTML, baseURL: nil)
+    }
+
+    @objc private func menuPaste(_ sender: Any?) {
+        if NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender) {
+            return
+        }
+        guard let pasteboardString = NSPasteboard.general.string(forType: .string) else { return }
+        let payload = try? JSONSerialization.data(withJSONObject: ["text": pasteboardString])
+        let raw = payload.flatMap { String(data: $0, encoding: .utf8) } ?? "{\"text\":\"\"}"
+        webView?.evaluateJavaScript("window.__editor && window.__editor.pasteFromMenu(\(raw))", completionHandler: nil)
+    }
+
+    @objc private func menuDelete(_ sender: Any?) {
+        webView?.evaluateJavaScript("window.__editor && window.__editor.deleteSelection()", completionHandler: nil)
+    }
+
+    private func handleWebState(_ body: [String: Any]) {
+        if let text = body["text"] as? String {
+            webText = text
+        }
+        if let selection = body["selection"] as? [Any], selection.count == 2 {
+            let location = (selection[0] as? NSNumber)?.intValue ?? (selection[0] as? Int) ?? 0
+            let length = (selection[1] as? NSNumber)?.intValue ?? (selection[1] as? Int) ?? 0
+            webSelection = NSRange(location: max(0, location), length: max(0, length))
+        }
+        if let count = body["paste_count"] as? NSNumber {
+            webPasteCount = count.intValue
+        } else if let count = body["paste_count"] as? Int {
+            webPasteCount = count
+        }
+        if let count = body["delete_count"] as? NSNumber {
+            webDeleteCount = count.intValue
+        } else if let count = body["delete_count"] as? Int {
+            webDeleteCount = count
+        }
+        if let paste = body["last_paste"] as? String {
+            webLastPaste = paste
+        }
+        if (body["type"] as? String) == "ready" {
+            do {
+                try signalReadyIfNeeded()
+            } catch {
+                writeError("SyntheticAXEditor webview ready failed: \(error)")
+                exit(1)
+            }
+        }
+    }
+
     private func startServerAndSignalReady() throws {
         let server = try LoopbackHTTPServer { [weak self] request in
             guard let self else {
@@ -359,11 +690,20 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
             }
         }
         self.server = server
-        guard let panel else { throw LoopbackServerError.socket("panel missing") }
+        if !arguments.webview {
+            try signalReadyIfNeeded()
+        }
+    }
+
+    private func signalReadyIfNeeded() throws {
+        guard !signaledReady else { return }
+        guard let server, let panel else { throw LoopbackServerError.socket("panel missing") }
+        signaledReady = true
         let payload: [String: Any] = [
             "pid": Int(getpid()),
             "bundle_id": Bundle.main.bundleIdentifier ?? "",
             "mode": "editor",
+            "editor": arguments.webview ? "wkwebview-contenteditable" : "nstextview",
             "bind_host": server.host,
             "bind_port": Int(server.port),
             "window_is_key": panel.isKeyWindow,
@@ -401,6 +741,32 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func statePayload() -> [String: Any] {
+        if arguments.webview {
+            let fields: [String: Any] = [
+                "a": [
+                    "text": webText,
+                    "selection": [webSelection.location, webSelection.length],
+                ]
+            ]
+            return [
+                "ok": true,
+                "pid": Int(getpid()),
+                "bundle_id": Bundle.main.bundleIdentifier ?? "",
+                "mode": "editor",
+                "editor": "wkwebview-contenteditable",
+                "bind_host": server?.host ?? "127.0.0.1",
+                "bind_port": Int(server?.port ?? 0),
+                "is_active": NSApp.isActive,
+                "window_is_key": panel?.isKeyWindow ?? false,
+                "window_is_visible": panel?.isVisible ?? false,
+                "focused_field": focusedField,
+                "frontmost_pid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0),
+                "fields": fields,
+                "paste_count": webPasteCount,
+                "delete_count": webDeleteCount,
+                "last_paste": webLastPaste,
+            ]
+        }
         var fields: [String: Any] = [:]
         for key in ["a", "b"] {
             guard let textView = textViews[key] else { continue }
@@ -419,6 +785,7 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
             "pid": Int(getpid()),
             "bundle_id": Bundle.main.bundleIdentifier ?? "",
             "mode": "editor",
+            "editor": "nstextview",
             "bind_host": server?.host ?? "127.0.0.1",
             "bind_port": Int(server?.port ?? 0),
             "is_active": NSApp.isActive,
@@ -431,11 +798,36 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func handleSetText(_ json: [String: Any]) -> (status: Int, body: Data) {
-        guard let field = json["field"] as? String, let textView = textViews[field] else {
-            return (400, jsonData(["ok": false, "error": "field must be a or b"]))
+        guard let field = json["field"] as? String else {
+            return (400, jsonData(["ok": false, "error": "field is required"]))
         }
         guard let text = json["text"] as? String else {
             return (400, jsonData(["ok": false, "error": "text is required"]))
+        }
+        if arguments.webview {
+            guard field == "a" else {
+                return (400, jsonData(["ok": false, "error": "field must be a"]))
+            }
+            let length = (text as NSString).length
+            var location = length
+            var selectionLength = 0
+            if let raw = json["selection"] as? [Int], raw.count == 2 {
+                location = min(max(0, raw[0]), length)
+                selectionLength = min(max(0, raw[1]), length - location)
+            }
+            webText = text
+            webSelection = NSRange(location: location, length: selectionLength)
+            let payload: [String: Any] = [
+                "text": text,
+                "selection": [location, selectionLength],
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+            let literal = String(data: data, encoding: .utf8) ?? "{}"
+            webView?.evaluateJavaScript("window.__editor && window.__editor.setText(\(literal))", completionHandler: nil)
+            return (200, jsonData(["ok": true, "field": field]))
+        }
+        guard let textView = textViews[field] else {
+            return (400, jsonData(["ok": false, "error": "field must be a or b"]))
         }
         textView.string = text
         let length = (text as NSString).length
@@ -451,6 +843,22 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func handleFocus(_ json: [String: Any]) -> (status: Int, body: Data) {
+        if arguments.webview {
+            if let field = json["field"] as? String, field != "a" {
+                return (400, jsonData(["ok": false, "error": "field must be a"]))
+            }
+            guard let panel, let webView else {
+                return (503, jsonData(["ok": false, "error": "editor unavailable"]))
+            }
+            focusedField = "a"
+            let becameFirstResponder = panel.makeFirstResponder(webView)
+            webView.evaluateJavaScript("window.__editor && window.__editor.focus()", completionHandler: nil)
+            NSAccessibility.post(element: NSApplication.shared, notification: .focusedUIElementChanged)
+            return (
+                200,
+                jsonData(["ok": true, "focused_field": "a", "first_responder": becameFirstResponder])
+            )
+        }
         guard let field = json["field"] as? String, let textView = textViews[field], let panel else {
             return (400, jsonData(["ok": false, "error": "field must be a or b"]))
         }
@@ -461,6 +869,29 @@ private final class EditorWindowController: NSObject, NSApplicationDelegate {
     }
 
     private func handleActivate(_ json: [String: Any]) -> (status: Int, body: Data) {
+        if arguments.webview {
+            if let field = json["field"] as? String, field != "a" {
+                return (400, jsonData(["ok": false, "error": "field must be a"]))
+            }
+            guard let panel, let webView else {
+                return (503, jsonData(["ok": false, "error": "editor unavailable"]))
+            }
+            focusedField = "a"
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            _ = panel.makeFirstResponder(webView)
+            webView.evaluateJavaScript("window.__editor && window.__editor.focus()", completionHandler: nil)
+            NSAccessibility.post(element: NSApplication.shared, notification: .focusedUIElementChanged)
+            return (
+                200,
+                jsonData([
+                    "ok": true,
+                    "focused_field": "a",
+                    "is_active": NSApp.isActive,
+                    "window_is_key": panel.isKeyWindow,
+                ])
+            )
+        }
         guard let panel else {
             return (503, jsonData(["ok": false, "error": "editor unavailable"]))
         }
@@ -555,7 +986,7 @@ private final class ControlOnlyHost {
 private let parsedArguments = parseArguments(CommandLine.arguments)
 if parsedArguments.readyFile.isEmpty {
     writeError(
-        "usage: SyntheticAXEditor --ready-file <path> [--control-only] [--onscreen] [--initial-a text] [--initial-b text] [--focus a|b]"
+        "usage: SyntheticAXEditor --ready-file <path> [--control-only] [--onscreen] [--webview] [--initial-a text] [--initial-b text] [--focus a|b]"
     )
     exit(2)
 }
@@ -574,7 +1005,7 @@ MainActor.assumeIsolated {
         let application = NSApplication.shared
         let delegate = EditorWindowController(arguments: parsedArguments)
         application.delegate = delegate
-        application.setActivationPolicy(.accessory)
+        application.setActivationPolicy(parsedArguments.webview ? .regular : .accessory)
         application.run()
     }
 }

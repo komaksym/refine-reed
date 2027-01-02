@@ -46,7 +46,7 @@ say ""
 say "== 1/4 Build synthetic native editor fixture =="
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-if ! xcrun swiftc -swift-version 5 -warnings-as-errors -framework AppKit "$HELPER_SRC" -o "$HELPER" >> "$LOG" 2>&1; then
+if ! xcrun swiftc -swift-version 5 -warnings-as-errors -framework AppKit -framework WebKit "$HELPER_SRC" -o "$HELPER" >> "$LOG" 2>&1; then
     tail -n 60 "$LOG" >&2
     fail "synthetic editor helper failed to compile"
 fi
