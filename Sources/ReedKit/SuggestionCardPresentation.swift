@@ -57,6 +57,7 @@ public enum SuggestionCardBuilder {
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
+        paragraph.paragraphSpacing = 6
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: ReedTheme.inkNS,

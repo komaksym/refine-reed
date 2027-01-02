@@ -106,6 +106,19 @@ public final class WavyContainerView: NSView {
         return ceil(used.height) + 4
     }
 
+    static func fittingHeight(for attributed: NSAttributedString, width: CGFloat) -> CGFloat {
+        guard width > 0, width.isFinite else { return 0 }
+        let storage = NSTextStorage(attributedString: attributed)
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = true
+        storage.addLayoutManager(layoutManager)
+        layoutManager.addTextContainer(container)
+        layoutManager.ensureLayout(for: container)
+        return ceil(layoutManager.usedRect(for: container).height) + 4
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
     }

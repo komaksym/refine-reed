@@ -573,6 +573,79 @@ enum ReedSnapshotRenderer {
             opaque: false,
             to: directory.appendingPathComponent("card-long-dark.png")
         )
+        let multilineLongOriginal =
+            "Yesterday i went to the market and buyed fresh bread for the dinner. "
+            + "The baker was very kind and gave us an extra loaf for free. "
+            + "We walked back home along the river and enjoyed the morning sun.\n\n"
+            + "My freind asked me too bring a bottle of water, but i forgot it at home. "
+            + "She laughed and handed me her spare bottle before we left. "
+            + "The walk to the office took only ten minutes today.\n\n"
+            + "We sat outside becuase the weather was beautyfull, and we definately enjoyed planning our next trip. "
+            + "Everyone agreed that the weekend had been calm and productive. "
+            + "We decided to meet again next Friday after work."
+        let multilineLongSuggested =
+            "Yesterday I went to the market and bought fresh bread for dinner. "
+            + "The baker was very kind and gave us an extra loaf for free. "
+            + "We walked back home along the river and enjoyed the morning sun.\n\n"
+            + "My friend asked me to bring a bottle of water, but I forgot it at home. "
+            + "She laughed and handed me her spare bottle before we left. "
+            + "The walk to the office took only ten minutes today.\n\n"
+            + "We sat outside because the weather was beautiful, and we definitely enjoyed planning our next trip. "
+            + "Everyone agreed that the weekend had been calm and productive. "
+            + "We decided to meet again next Friday after work."
+        let multilineLongSuggestion = Suggestion(
+            original: multilineLongOriginal,
+            suggested: multilineLongSuggested,
+            explanation: "Fixed spelling, grammar, and punctuation across three paragraphs.",
+            category: .spelling,
+            edits: TextDiff.edits(original: multilineLongOriginal, suggestion: multilineLongSuggested),
+            selection: NSRange(location: (multilineLongOriginal as NSString).length, length: 0),
+            revision: 4,
+            language: .english
+        )
+        let multilineLongPresentation = SuggestionCardBuilder.build(
+            suggestion: multilineLongSuggestion,
+            enabledEditIDs: Set(multilineLongSuggestion.edits.map(\.id)),
+            showWhy: false
+        )
+        let multilineLongEditor = SuggestionCardBuilder.attributedEditorText(
+            original: multilineLongSuggestion.original,
+            edits: multilineLongSuggestion.edits.filter { multilineLongPresentation.enabledEditIDs.contains($0.id) }
+        )
+        try render(
+            CardScenarioView(
+                presentation: multilineLongPresentation,
+                editorText: multilineLongEditor,
+                canvasHeight: 820,
+                scheme: .light,
+                documentTitle: "Morning note.md",
+                languageLabel: "English",
+                maxDiffHeight: SuggestionCardLayout.maxDiffHeight,
+                maxChipsHeight: SuggestionCardLayout.maxChipsHeight,
+                editorHeight: 280
+            ),
+            size: CGSize(width: 860, height: 820),
+            scheme: .light,
+            opaque: false,
+            to: directory.appendingPathComponent("card-multiline-long.png")
+        )
+        try render(
+            CardScenarioView(
+                presentation: multilineLongPresentation,
+                editorText: multilineLongEditor,
+                canvasHeight: 820,
+                scheme: .dark,
+                documentTitle: "Morning note.md",
+                languageLabel: "English",
+                maxDiffHeight: SuggestionCardLayout.maxDiffHeight,
+                maxChipsHeight: SuggestionCardLayout.maxChipsHeight,
+                editorHeight: 280
+            ),
+            size: CGSize(width: 860, height: 820),
+            scheme: .dark,
+            opaque: false,
+            to: directory.appendingPathComponent("card-multiline-long-dark.png")
+        )
         try render(
             ErrorCardScenarioView(scheme: .light),
             size: CGSize(width: 860, height: 360),
@@ -729,7 +802,7 @@ enum ReedSnapshotRenderer {
         )
 
         let summary = """
-            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-error.png, card-error-dark.png, card-pending.png, card-pending-dark.png, card-clean.png, card-clean-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
+            Snapshots: insights.png, insights-light.png, insights-window-dark.png, coaching.png, coaching-light.png, settings.png, settings-dark.png, settings-light.png, settings-window-light.png, card.png, card-dark.png, card-why.png, card-why-dark.png, card-long.png, card-long-dark.png, card-multiline-long.png, card-multiline-long-dark.png, card-error.png, card-error-dark.png, card-pending.png, card-pending-dark.png, card-clean.png, card-clean-dark.png, first-run.png, first-run-light.png, first-run-granted.png, first-run-granted-light.png, insights-full-dark.png, insights-full-light.png, coaching-full-dark.png, coaching-full-light.png, settings-full-dark.png, settings-full-light.png, card-disabled-dark.png, card-disabled-light.png, insights-error-dark.png, insights-error-light.png, controls-states-dark.png, controls-states-light.png
             Window: 800x735pt (insights 800x992pt, first-run 760x620pt, full 800x3000pt / 800x2600pt / 800x2400pt, controls 1400x860pt) · Sidebar: 220pt · Model: \(config.modelID)
             """
         try summary.write(
@@ -865,6 +938,9 @@ private struct CardScenarioView: View {
     let scheme: ColorScheme
     var documentTitle: String = "List do Ani.md"
     var languageLabel: String = "Polish"
+    var maxDiffHeight: CGFloat? = nil
+    var maxChipsHeight: CGFloat? = nil
+    var editorHeight: CGFloat = 196
 
     private var cardBorder: Color {
         Color(nsColor: ReedTheme.borderNS)
@@ -917,6 +993,8 @@ private struct CardScenarioView: View {
             VStack(spacing: 12) {
                 SuggestionCardView(
                     presentation: presentation,
+                    maxDiffHeight: maxDiffHeight,
+                    maxChipsHeight: maxChipsHeight,
                     onApply: {},
                     onDismiss: {},
                     onToggleWhy: {},
@@ -975,7 +1053,7 @@ private struct CardScenarioView: View {
             }
             .padding(16)
         }
-        .frame(width: 520, height: 196)
+        .frame(width: 520, height: editorHeight)
         .background(editorBody)
         .clipShape(RoundedRectangle(cornerRadius: ReedTheme.Radius.panel, style: .continuous))
         .overlay(

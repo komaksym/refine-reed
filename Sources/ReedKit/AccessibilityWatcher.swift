@@ -30,6 +30,8 @@ protocol AXWorkspaceBridge: AnyObject {
 }
 
 protocol AXBridge: AnyObject {
+    var settlePollInterval: TimeInterval { get }
+    var settleMaxAttempts: Int { get }
     func focusedElement(pid: pid_t) -> (any AXElementToken)?
     func metadata(of element: any AXElementToken) -> AXFieldMetadata
     func readValue(of element: any AXElementToken) -> String?
@@ -39,6 +41,11 @@ protocol AXBridge: AnyObject {
     func setValue(_ value: String, on element: any AXElementToken) -> Bool
     func setSelectedRange(_ range: NSRange, on element: any AXElementToken) -> Bool
     func setSelectedText(_ text: String, on element: any AXElementToken) -> Bool
+}
+
+extension AXBridge {
+    var settlePollInterval: TimeInterval { 0 }
+    var settleMaxAttempts: Int { 1 }
 }
 
 protocol AXObservationBridge: AnyObject {
@@ -117,6 +124,14 @@ final class SystemWorkspaceBridge: AXWorkspaceBridge {
 }
 
 final class SystemAXBridge: AXBridge {
+    let settlePollInterval: TimeInterval
+    let settleMaxAttempts: Int
+
+    init(settlePollInterval: TimeInterval = 0.005, settleMaxAttempts: Int = 10) {
+        self.settlePollInterval = settlePollInterval
+        self.settleMaxAttempts = settleMaxAttempts
+    }
+
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.3)
@@ -821,10 +836,10 @@ public final class AccessibilityWatcher {
         if let edits = validatedSelectiveEdits(replacement.edits, plan: plan, fieldLength: expectedLength) {
             var mutated = false
             var failedBeforeMutation = false
+            let expectedValue = NSMutableString(string: replacement.expectedText)
             for edit in edits.reversed() {
                 guard ax.setSelectedRange(edit.fieldRange, on: fresh),
-                    let selected = ax.readSelection(of: fresh),
-                    selected == edit.fieldRange
+                    waitForSelection(edit.fieldRange, on: fresh)
                 else {
                     if mutated {
                         refreshBaselineWithoutEmit(element: fresh)
@@ -842,11 +857,17 @@ public final class AccessibilityWatcher {
                     break
                 }
                 mutated = true
+                expectedValue.replaceCharacters(in: edit.fieldRange, with: edit.replacement)
+                guard waitForValue(expectedValue as String, on: fresh) else {
+                    refreshBaselineWithoutEmit(element: fresh)
+                    return false
+                }
             }
             if !failedBeforeMutation {
-                _ = ax.setSelectedRange(plan.selection, on: fresh)
-                let readBack = ax.readValue(of: fresh)
-                if readBack == nil || readBack == replacement.newText {
+                if ax.setSelectedRange(plan.selection, on: fresh) {
+                    _ = waitForSelection(plan.selection, on: fresh)
+                }
+                if waitForValue(replacement.newText, on: fresh) {
                     commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
                     return true
                 }
@@ -857,13 +878,13 @@ public final class AccessibilityWatcher {
 
         // Step B: replace only the verified target sentence.
         if ax.setSelectedRange(plan.sentenceRange, on: fresh),
-            let selected = ax.readSelection(of: fresh),
-            selected == plan.sentenceRange,
+            waitForSelection(plan.sentenceRange, on: fresh),
             ax.setSelectedText(plan.newSentence, on: fresh)
         {
-            let selectionOK = ax.setSelectedRange(plan.selection, on: fresh)
-            let readBack = ax.readValue(of: fresh)
-            let valueOK = readBack == nil || readBack == replacement.newText
+            let selectionOK =
+                ax.setSelectedRange(plan.selection, on: fresh)
+                && waitForSelection(plan.selection, on: fresh)
+            let valueOK = waitForValue(replacement.newText, on: fresh)
             if selectionOK && valueOK {
                 commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
                 return true
@@ -872,22 +893,51 @@ public final class AccessibilityWatcher {
             return false
         }
 
-        // Step C: whole-field replacement is only safe for single-line fields.
-        let isMultiline =
-            replacement.expectedText.contains(where: { $0.isNewline })
-            || replacement.newText.contains(where: { $0.isNewline })
-        if !isMultiline, ax.setValue(replacement.newText, on: fresh) {
-            _ = ax.setSelectedRange(plan.selection, on: fresh)
-            let readBack = ax.readValue(of: fresh)
-            if readBack == nil || readBack == replacement.newText {
-                commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
-                return true
+        // Step C: whole-field replacement is accepted only when the field reads
+        // back the replacement verbatim. Plain multiline <textarea>s succeed;
+        // editors that collapse blank lines fail read-back and get restored.
+        let didSetValue = ax.setValue(replacement.newText, on: fresh)
+        if didSetValue, waitForValue(replacement.newText, on: fresh) {
+            if ax.setSelectedRange(plan.selection, on: fresh) {
+                _ = waitForSelection(plan.selection, on: fresh)
             }
-            refreshBaselineWithoutEmit(element: fresh)
-            return false
+            commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+            return true
+        }
+        if didSetValue, ax.readValue(of: fresh) != replacement.newText {
+            _ = ax.setValue(replacement.expectedText, on: fresh)
+            _ = waitForValue(replacement.expectedText, on: fresh)
         }
         _ = ax.setSelectedRange(replacement.expectedSelection, on: fresh)
         refreshBaselineWithoutEmit(element: fresh)
+        return false
+    }
+
+    private func waitForSelection(_ expected: NSRange, on element: any AXElementToken) -> Bool {
+        waitForSettle(attempts: ax.settleMaxAttempts, interval: ax.settlePollInterval) {
+            ax.readSelection(of: element) == expected
+        }
+    }
+
+    private func waitForValue(_ expected: String, on element: any AXElementToken) -> Bool {
+        waitForSettle(attempts: ax.settleMaxAttempts, interval: ax.settlePollInterval) {
+            ax.readValue(of: element) == expected
+        }
+    }
+
+    private func waitForSettle(
+        attempts: Int,
+        interval: TimeInterval,
+        _ condition: () -> Bool
+    ) -> Bool {
+        let totalAttempts = max(1, attempts)
+        let pollInterval = max(0, interval)
+        for attempt in 0..<totalAttempts {
+            if condition() { return true }
+            if attempt + 1 < totalAttempts, pollInterval > 0 {
+                Thread.sleep(forTimeInterval: pollInterval)
+            }
+        }
         return false
     }
 

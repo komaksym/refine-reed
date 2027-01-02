@@ -5,6 +5,7 @@ public struct SuggestionCardView: View {
     public let presentation: SuggestionCardPresentation
     public let cardWidth: CGFloat
     public let maxDiffHeight: CGFloat?
+    public let maxChipsHeight: CGFloat?
     public let onApply: () -> Void
     public let onDismiss: () -> Void
     public let onToggleWhy: () -> Void
@@ -14,6 +15,7 @@ public struct SuggestionCardView: View {
         presentation: SuggestionCardPresentation,
         cardWidth: CGFloat = 420,
         maxDiffHeight: CGFloat? = nil,
+        maxChipsHeight: CGFloat? = nil,
         onApply: @escaping () -> Void,
         onDismiss: @escaping () -> Void,
         onToggleWhy: @escaping () -> Void,
@@ -22,16 +24,22 @@ public struct SuggestionCardView: View {
         self.presentation = presentation
         self.cardWidth = cardWidth
         self.maxDiffHeight = maxDiffHeight
+        self.maxChipsHeight = maxChipsHeight
         self.onApply = onApply
         self.onDismiss = onDismiss
         self.onToggleWhy = onToggleWhy
         self.onToggleEdit = onToggleEdit
     }
 
+    private var headerText: String {
+        guard presentation.edits.count > 1 else { return presentation.headerTitle }
+        return "\(presentation.headerTitle) · \(presentation.edits.count) edits"
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: ReedTheme.Spacing.rowGap) {
             HStack(alignment: .center, spacing: ReedTheme.Spacing.sm) {
-                Text(presentation.headerTitle)
+                Text(headerText)
                     .font(ReedTheme.Fonts.captionMedium)
                     .foregroundStyle(ReedTheme.secondaryInk)
                 Spacer(minLength: ReedTheme.Spacing.sm)
@@ -109,20 +117,55 @@ public struct SuggestionCardView: View {
         .accessibilityIdentifier("card.suggestion")
     }
 
+    private var effectiveDiffCap: CGFloat {
+        maxDiffHeight ?? SuggestionCardLayout.maxDiffHeight
+    }
+
+    private var diffExceedsCap: Bool {
+        let contentWidth = max(1, cardWidth - 2 * ReedTheme.Spacing.lg)
+        return WavyContainerView.fittingHeight(
+            for: presentation.attributedDiff,
+            width: contentWidth
+        ) > effectiveDiffCap
+    }
+
     @ViewBuilder private var diffView: some View {
-        if let maxDiffHeight {
+        if diffExceedsCap {
             ScrollView(.vertical, showsIndicators: true) {
                 WavyDiffView(attributedText: presentation.attributedDiff)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: maxDiffHeight)
+            .frame(maxHeight: effectiveDiffCap)
         } else {
             WavyDiffView(attributedText: presentation.attributedDiff)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var editToggles: some View {
+    private var effectiveChipsCap: CGFloat {
+        maxChipsHeight ?? SuggestionCardLayout.maxChipsHeight
+    }
+
+    private var chipsOverflowCap: Bool {
+        let contentWidth = max(1, cardWidth - 2 * ReedTheme.Spacing.lg)
+        return SuggestionCardLayout.chipFlowHeight(
+            labels: presentation.edits.map { editChipLabel($0) },
+            availableWidth: contentWidth
+        ) > effectiveChipsCap
+    }
+
+    @ViewBuilder private var editToggles: some View {
+        if chipsOverflowCap {
+            ScrollView(.vertical, showsIndicators: true) {
+                editChipFlow
+            }
+            .frame(maxHeight: effectiveChipsCap)
+        } else {
+            editChipFlow
+        }
+    }
+
+    private var editChipFlow: some View {
         EditChipFlowLayout(spacing: ReedTheme.Spacing.sm) {
             ForEach(presentation.edits) { edit in
                 let enabled = presentation.enabledEditIDs.contains(edit.id)
@@ -309,6 +352,17 @@ struct ExplanationBullets: View {
 }
 
 public struct SuggestionErrorCardView: View {
+    public static let checkTitle = "Could not check text"
+    public static let replaceTitle = "Could not replace text"
+
+    public static func title(for error: WatcherError) -> String {
+        if case .applyFailed = error {
+            return replaceTitle
+        }
+        return checkTitle
+    }
+
+    public let title: String
     public let message: String
     public let isMissingKey: Bool
     public let cardWidth: CGFloat
@@ -317,6 +371,7 @@ public struct SuggestionErrorCardView: View {
     public let onOpenSettings: () -> Void
 
     public init(
+        title: String = SuggestionErrorCardView.checkTitle,
         message: String,
         isMissingKey: Bool,
         cardWidth: CGFloat = 420,
@@ -324,6 +379,7 @@ public struct SuggestionErrorCardView: View {
         onRetry: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
+        self.title = title
         self.message = message
         self.isMissingKey = isMissingKey
         self.cardWidth = cardWidth
@@ -338,7 +394,7 @@ public struct SuggestionErrorCardView: View {
                 Image(systemName: isMissingKey ? "key.horizontal" : "exclamationmark.triangle.fill")
                     .font(ReedTheme.Fonts.bodyMedium)
                     .foregroundStyle(ReedTheme.removed)
-                Text("Could not check text")
+                Text(title)
                     .font(ReedTheme.Fonts.rowTitleMedium)
                     .foregroundStyle(ReedTheme.ink)
             }

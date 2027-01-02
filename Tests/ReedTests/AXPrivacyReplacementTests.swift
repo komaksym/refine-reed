@@ -331,8 +331,8 @@ struct AXPrivacyReplacementTests {
         #expect(changes.isEmpty)
     }
 
-    @Test("Multiline replacement refuses whole-field setValue when range selection fails")
-    func multilineRefusesWholeFieldSetValue() {
+    @Test("Collapsing multiline setValue is rejected and restored when range selection fails")
+    func multilineRefusesCollapsingSetValue() {
         let (watcher, workspace, ax, _) = makeFakeWatcher()
         let app = AXAppIdentity(pid: 7009, bundleID: "com.apple.Safari")
         let original = "First line with a tpyo.\n\nSecond line has anothr error."
@@ -341,6 +341,7 @@ struct AXPrivacyReplacementTests {
         let selection = NSRange(location: length, length: 0)
         let element = FakeAXElement(id: "multiline-refusal", value: original, selection: selection)
         element.setSelectedRangeSucceeds = false
+        element.setValueTransform = { $0.replacingOccurrences(of: "\n\n", with: "\n") }
         workspace.frontmost = app
         ax.focusedByPID[app.pid] = element
         watcher.start()
@@ -360,9 +361,118 @@ struct AXPrivacyReplacementTests {
         )
 
         #expect(watcher.replaceFocusedText(replacement) == false)
-        #expect(element.setValueCalls.isEmpty)
+        #expect(element.setValueCalls == [suggested, original])
         #expect(element.selectedTextCalls.isEmpty)
-        #expect(element.value == original)
+        #expect(element.value == original.replacingOccurrences(of: "\n\n", with: "\n"))
+        #expect(element.value != suggested)
+        #expect(watcher.replaceFocusedText(replacement) == false)
+        #expect(element.setValueCalls == [suggested, original])
+    }
+
+    @Test("Faithful multiline textarea setValue succeeds when range selection fails")
+    func multilineTextareaFallsBackToFaithfulSetValue() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7012, bundleID: "com.google.Chrome")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "multiline-textarea", value: original, selection: selection)
+        element.setSelectedRangeSucceeds = false
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.setValueCalls == [suggested])
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.value == suggested)
+    }
+
+    @Test("Selective edits wait for delayed selection and value settle")
+    func selectiveEditsWaitForDelayedSettle() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7013, bundleID: "com.apple.Safari")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "settle-selection", value: original, selection: selection)
+        element.setValueIgnoresWrite = true
+        element.selectionSettleReads = 2
+        element.valueSettleReads = 1
+        ax.settleMaxAttempts = 5
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        #expect(edits.count == 2)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.setValueCalls.isEmpty)
+        #expect(element.selectedTextCalls == ["another", "typo"])
+        #expect(element.value == suggested)
+        #expect(element.selection == NSRange(location: (suggested as NSString).length, length: 0))
+    }
+
+    @Test("Whole-field setValue waits for delayed value settle")
+    func setValueWaitsForDelayedValueSettle() {
+        let (watcher, workspace, ax, _) = makeFakeWatcher()
+        let app = AXAppIdentity(pid: 7014, bundleID: "com.google.Chrome")
+        let original = "First line with a tpyo.\n\nSecond line has anothr error."
+        let suggested = "First line with a typo.\n\nSecond line has another error."
+        let length = (original as NSString).length
+        let selection = NSRange(location: length, length: 0)
+        let element = FakeAXElement(id: "settle-value", value: original, selection: selection)
+        element.setSelectedRangeSucceeds = false
+        element.valueSettleReads = 2
+        ax.settleMaxAttempts = 5
+        workspace.frontmost = app
+        ax.focusedByPID[app.pid] = element
+        watcher.start()
+
+        let edits = TextDiff.edits(original: original, suggestion: suggested)
+        let replacement = TextReplacement(
+            fieldID: "\(app.pid):\(element.elementHash)",
+            appBundleID: app.bundleID ?? "",
+            expectedText: original,
+            expectedSelection: selection,
+            expectedSentence: original,
+            sentenceRange: NSRange(location: 0, length: length),
+            newText: suggested,
+            selection: NSRange(location: (suggested as NSString).length, length: 0),
+            edits: edits
+        )
+
+        #expect(watcher.replaceFocusedText(replacement))
+        #expect(element.setValueCalls == [suggested])
+        #expect(element.selectedTextCalls.isEmpty)
+        #expect(element.value == suggested)
     }
 
     @Test("Single-line replacement falls back to setValue when range selection fails")

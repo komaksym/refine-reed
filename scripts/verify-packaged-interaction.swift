@@ -2329,6 +2329,10 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
             )
         }
         usleep(250_000)
+        evidence["live_multiline_card_png_bytes"] = try captureLiveUIScreenshot(
+            named: "live-multiline-card.png",
+            in: liveUI
+        )
         postKey(48, flags: [])
         let multilineApplied = waitFor(timeout: 3.0) {
             (try? onDemandEditorState(port: editorPort))?.fields["a"] == multilineSuggested
@@ -2377,8 +2381,13 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
 
         let liveUIScreenshotNames = [
             "live-checking.png", "live-suggesting.png", "live-applied.png", "live-clean.png",
-            "live-multiline-applied.png",
+            "live-multiline-card.png", "live-multiline-applied.png",
         ]
+        guard liveUIScreenshotNames.count == 6 else {
+            throw VerificationFailure(
+                message: "expected 6 live UI screenshots, got \(liveUIScreenshotNames.count)"
+            )
+        }
         evidence["live_multiline_applied_png_bytes"] = try captureLiveUIScreenshot(
             named: "live-multiline-applied.png",
             in: liveUI

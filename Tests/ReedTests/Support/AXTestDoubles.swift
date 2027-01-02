@@ -24,6 +24,12 @@ final class FakeAXElement: AXElementToken {
     var setSelectedRangeSucceeds = true
     var setSelectedTextSucceeds = true
     var setSelectedTextFailureOnCall: Int?
+    var selectionSettleReads = 0
+    var valueSettleReads = 0
+    var staleSelection: NSRange?
+    var selectionSettleReadsRemaining = 0
+    var staleValue: String?
+    var valueSettleReadsRemaining = 0
 
     init(
         id: String,
@@ -57,6 +63,8 @@ final class FakeAXElement: AXElementToken {
 }
 
 final class FakeAXBridge: AXBridge {
+    var settlePollInterval: TimeInterval = 0
+    var settleMaxAttempts = 1
     var focusedByPID: [pid_t: FakeAXElement] = [:]
     var onFieldMutated: ((FakeAXElement, String) -> Void)?
     var boundsFailures: Set<String> = []
@@ -83,12 +91,20 @@ final class FakeAXBridge: AXBridge {
     func readValue(of element: any AXElementToken) -> String? {
         guard let element = element as? FakeAXElement else { return nil }
         element.valueReadCount += 1
+        if element.valueSettleReadsRemaining > 0 {
+            element.valueSettleReadsRemaining -= 1
+            return element.staleValue ?? element.value
+        }
         return element.value
     }
 
     func readSelection(of element: any AXElementToken) -> NSRange? {
         guard let element = element as? FakeAXElement else { return nil }
         element.selectionReadCount += 1
+        if element.selectionSettleReadsRemaining > 0 {
+            element.selectionSettleReadsRemaining -= 1
+            return element.staleSelection ?? element.selection
+        }
         return element.selection
     }
 
@@ -109,7 +125,12 @@ final class FakeAXBridge: AXBridge {
         element.setValueCalls.append(value)
         guard element.setValueSucceeds else { return false }
         if element.setValueIgnoresWrite { return true }
+        let previous = element.value
         element.value = element.setValueTransform?(value) ?? value
+        if element.valueSettleReads > 0 {
+            element.staleValue = previous
+            element.valueSettleReadsRemaining = element.valueSettleReads
+        }
         onFieldMutated?(element, kAXValueChangedNotification as String)
         return true
     }
@@ -122,7 +143,12 @@ final class FakeAXBridge: AXBridge {
         guard range.location >= 0, range.length >= 0, range.location + range.length <= length else {
             return false
         }
-        let changed = element.selection != range
+        let previous = element.selection
+        let changed = previous != range
+        if changed && element.selectionSettleReads > 0 {
+            element.staleSelection = previous
+            element.selectionSettleReadsRemaining = element.selectionSettleReads
+        }
         element.selection = range
         if changed {
             onFieldMutated?(element, kAXSelectedTextChangedNotification as String)
@@ -139,13 +165,18 @@ final class FakeAXBridge: AXBridge {
             return false
         }
         guard element.setSelectedTextSucceeds else { return false }
-        let mutable = NSMutableString(string: element.value)
+        let previous = element.value
+        let mutable = NSMutableString(string: previous)
         let range = element.selection
         guard range.location >= 0, range.length >= 0, range.location + range.length <= mutable.length else {
             return false
         }
         mutable.replaceCharacters(in: range, with: text)
         element.value = mutable as String
+        if element.valueSettleReads > 0 {
+            element.staleValue = previous
+            element.valueSettleReadsRemaining = element.valueSettleReads
+        }
         element.selection = NSRange(location: range.location + (text as NSString).length, length: 0)
         onFieldMutated?(element, kAXValueChangedNotification as String)
         return true
