@@ -6,6 +6,7 @@ public struct SuggestionCardView: View {
     public let cardWidth: CGFloat
     public let maxDiffHeight: CGFloat?
     public let maxChipsHeight: CGFloat?
+    public let maxExplanationHeight: CGFloat?
     public let onApply: () -> Void
     public let onDismiss: () -> Void
     public let onToggleWhy: () -> Void
@@ -16,6 +17,7 @@ public struct SuggestionCardView: View {
         cardWidth: CGFloat = 420,
         maxDiffHeight: CGFloat? = nil,
         maxChipsHeight: CGFloat? = nil,
+        maxExplanationHeight: CGFloat? = nil,
         onApply: @escaping () -> Void,
         onDismiss: @escaping () -> Void,
         onToggleWhy: @escaping () -> Void,
@@ -25,6 +27,7 @@ public struct SuggestionCardView: View {
         self.cardWidth = cardWidth
         self.maxDiffHeight = maxDiffHeight
         self.maxChipsHeight = maxChipsHeight
+        self.maxExplanationHeight = maxExplanationHeight
         self.onApply = onApply
         self.onDismiss = onDismiss
         self.onToggleWhy = onToggleWhy
@@ -74,7 +77,7 @@ public struct SuggestionCardView: View {
                     Text(presentation.explanationHeading)
                         .font(ReedTheme.Fonts.captionMedium)
                         .foregroundStyle(ReedTheme.secondaryInk)
-                    ExplanationBullets(text: presentation.explanation)
+                    explanationContent
                 }
             }
 
@@ -139,6 +142,27 @@ public struct SuggestionCardView: View {
         } else {
             WavyDiffView(attributedText: presentation.attributedDiff)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var explanationExceedsCap: Bool {
+        guard let maxExplanationHeight else { return false }
+        let contentWidth = max(1, cardWidth - 2 * ReedTheme.Spacing.lg)
+        return SuggestionCardLayout.explanationHeight(
+            for: presentation.explanation,
+            availableWidth: contentWidth
+        ) > maxExplanationHeight
+    }
+
+    @ViewBuilder private var explanationContent: some View {
+        if let maxExplanationHeight, explanationExceedsCap {
+            ScrollView(.vertical, showsIndicators: true) {
+                ExplanationBullets(text: presentation.explanation)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: maxExplanationHeight)
+        } else {
+            ExplanationBullets(text: presentation.explanation)
         }
     }
 

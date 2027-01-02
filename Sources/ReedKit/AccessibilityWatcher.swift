@@ -881,16 +881,15 @@ public final class AccessibilityWatcher {
             waitForSelection(plan.sentenceRange, on: fresh),
             ax.setSelectedText(plan.newSentence, on: fresh)
         {
-            let selectionOK =
-                ax.setSelectedRange(plan.selection, on: fresh)
-                && waitForSelection(plan.selection, on: fresh)
-            let valueOK = waitForValue(replacement.newText, on: fresh)
-            if selectionOK && valueOK {
-                commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
-                return true
+            guard waitForValue(replacement.newText, on: fresh) else {
+                refreshBaselineWithoutEmit(element: fresh)
+                return false
             }
-            refreshBaselineWithoutEmit(element: fresh)
-            return false
+            if ax.setSelectedRange(plan.selection, on: fresh) {
+                _ = waitForSelection(plan.selection, on: fresh)
+            }
+            commitBaseline(text: replacement.newText, selection: plan.selection, fieldID: live.fieldID)
+            return true
         }
 
         // Step C: whole-field replacement is accepted only when the field reads

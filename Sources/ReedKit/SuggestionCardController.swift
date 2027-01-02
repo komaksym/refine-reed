@@ -28,6 +28,78 @@ public enum SuggestionCardLayout {
     public static let maxCardHeight: CGFloat = 460
     public static let maxDiffHeight: CGFloat = 200
     public static let maxChipsHeight: CGFloat = 80
+    public static let minDiffHeight: CGFloat = 80
+    public static let minChipsHeight: CGFloat = 44
+    public static let maxExplanationHeight: CGFloat = 88
+
+    public struct Caps: Equatable {
+        public let diffHeight: CGFloat?
+        public let chipsHeight: CGFloat?
+        public let explanationHeight: CGFloat?
+
+        public init(
+            diffHeight: CGFloat? = nil,
+            chipsHeight: CGFloat? = nil,
+            explanationHeight: CGFloat? = nil
+        ) {
+            self.diffHeight = diffHeight
+            self.chipsHeight = chipsHeight
+            self.explanationHeight = explanationHeight
+        }
+
+        public static let defaults = Caps()
+
+        public func tighteningChips() -> Caps {
+            Caps(
+                diffHeight: diffHeight,
+                chipsHeight: SuggestionCardLayout.minChipsHeight,
+                explanationHeight: explanationHeight
+            )
+        }
+
+        public func tighteningDiff() -> Caps {
+            Caps(
+                diffHeight: SuggestionCardLayout.minDiffHeight,
+                chipsHeight: chipsHeight,
+                explanationHeight: explanationHeight
+            )
+        }
+    }
+
+    public static func overflowCaps(
+        naturalHeight: CGFloat,
+        maxHeight: CGFloat,
+        explanationVisible: Bool
+    ) -> Caps {
+        let excess = max(0, ceil(naturalHeight) - maxHeight)
+        return Caps(
+            diffHeight: max(minDiffHeight, maxDiffHeight - excess),
+            chipsHeight: maxChipsHeight,
+            explanationHeight: explanationVisible ? maxExplanationHeight : nil
+        )
+    }
+
+    static func explanationHeight(for text: String, availableWidth: CGFloat) -> CGFloat {
+        let bullets = SuggestionCardBuilder.bullets(from: text)
+        guard !bullets.isEmpty else { return 0 }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = ReedTheme.Spacing.line
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: ReedTheme.NSFonts.body,
+            .paragraphStyle: paragraph,
+        ]
+        let textWidth = max(1, availableWidth - ReedTheme.Size.iconColumn - ReedTheme.Spacing.sm)
+        var total: CGFloat = 0
+        for bullet in bullets {
+            let rect = (bullet as NSString).boundingRect(
+                with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attributes
+            )
+            total += ceil(rect.height)
+        }
+        return total + CGFloat(max(0, bullets.count - 1)) * ReedTheme.Spacing.sm
+    }
 
     public static func fittedSize(
         preferredWidth: CGFloat,
@@ -129,7 +201,7 @@ public final class SuggestionCardController {
             lastSuggestionRevision = nil
             lastPresentation = nil
             currentShowWhy = false
-            let builder: (CGFloat, CGFloat?, CGFloat?) -> AnyView = { width, _, _ in
+            let builder: (CGFloat, SuggestionCardLayout.Caps) -> AnyView = { width, _ in
                 AnyView(SuggestionNoticeCardView(message: reason.noticeMessage, cardWidth: width))
             }
             present(preferredWidth: SuggestionCardLayout.compactWidth, builder)
@@ -138,7 +210,7 @@ public final class SuggestionCardController {
             lastSuggestionRevision = nil
             lastPresentation = nil
             currentShowWhy = false
-            let builder: (CGFloat, CGFloat?, CGFloat?) -> AnyView = { width, _, _ in
+            let builder: (CGFloat, SuggestionCardLayout.Caps) -> AnyView = { width, _ in
                 AnyView(SuggestionPendingCardView(cardWidth: width))
             }
             present(preferredWidth: SuggestionCardLayout.compactWidth, builder)
@@ -156,6 +228,7 @@ public final class SuggestionCardController {
             lastPresentation = presentation
             present(
                 preferredWidth: SuggestionCardLayout.preferredWidth,
+                explanationVisible: presentation.explanationVisible,
                 makeSuggestionContentBuilder(presentation: presentation, coordinator: coordinator)
             )
 
@@ -163,7 +236,7 @@ public final class SuggestionCardController {
             lastSuggestionRevision = nil
             lastPresentation = nil
             currentShowWhy = false
-            let builder: (CGFloat, CGFloat?, CGFloat?) -> AnyView = { width, _, _ in
+            let builder: (CGFloat, SuggestionCardLayout.Caps) -> AnyView = { width, _ in
                 AnyView(SuggestionCleanCardView(cardWidth: width))
             }
             present(preferredWidth: SuggestionCardLayout.compactWidth, builder)
@@ -178,7 +251,7 @@ public final class SuggestionCardController {
                 isMissingKey = false
             }
             let title = SuggestionErrorCardView.title(for: error)
-            let builder: (CGFloat, CGFloat?, CGFloat?) -> AnyView = { [weak self, weak coordinator] width, _, _ in
+            let builder: (CGFloat, SuggestionCardLayout.Caps) -> AnyView = { [weak self, weak coordinator] width, _ in
                 let content = SuggestionErrorCardView(
                     title: title,
                     message: error.message,
@@ -224,13 +297,14 @@ public final class SuggestionCardController {
     private func makeSuggestionContentBuilder(
         presentation: SuggestionCardPresentation,
         coordinator: SuggestionCoordinator
-    ) -> (CGFloat, CGFloat?, CGFloat?) -> AnyView {
-        { width, maxDiffHeight, maxChipsHeight in
+    ) -> (CGFloat, SuggestionCardLayout.Caps) -> AnyView {
+        { width, caps in
             let content = SuggestionCardView(
                 presentation: presentation,
                 cardWidth: width,
-                maxDiffHeight: maxDiffHeight,
-                maxChipsHeight: maxChipsHeight,
+                maxDiffHeight: caps.diffHeight,
+                maxChipsHeight: caps.chipsHeight,
+                maxExplanationHeight: caps.explanationHeight,
                 onApply: { [weak coordinator] in coordinator?.acceptSuggestion() },
                 onDismiss: { [weak coordinator] in coordinator?.dismiss() },
                 onToggleWhy: { [weak self, weak coordinator] in
@@ -296,7 +370,8 @@ public final class SuggestionCardController {
 
     private func present(
         preferredWidth: CGFloat = SuggestionCardLayout.preferredWidth,
-        _ builder: @escaping (CGFloat, CGFloat?, CGFloat?) -> AnyView
+        explanationVisible: Bool = false,
+        _ builder: @escaping (CGFloat, SuggestionCardLayout.Caps) -> AnyView
     ) {
         let visible = visibleFrame(containing: lastAnchor)
         let width = SuggestionCardLayout.fittedSize(
@@ -321,48 +396,27 @@ public final class SuggestionCardController {
 
         let (panel, effect) = ensurePanel()
         let hosting = ensureHosting(in: effect)
-        // Propose a generous height so SwiftUI measures the intrinsic card height
-        // instead of compressing the root view into the old window height.
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
-        hosting.rootView = builder(width, nil, nil)
-        hosting.needsLayout = true
-        hosting.layoutSubtreeIfNeeded()
-        var naturalHeight = hosting.fittingSize.height
-        if !naturalHeight.isFinite || naturalHeight < 20 {
-            naturalHeight = hosting.intrinsicContentSize.height
-        }
-        if !naturalHeight.isFinite || naturalHeight < 20 {
-            naturalHeight = 120
-        }
         let maxHeight = min(
             SuggestionCardLayout.maxCardHeight,
             max(160, visible.height - 2 * SuggestionCardLayout.margin)
         )
-        var diffCap: CGFloat?
-        var chipsCap: CGFloat?
-        if ceil(naturalHeight) > maxHeight {
-            diffCap = min(SuggestionCardLayout.maxDiffHeight, max(100, maxHeight - 210))
-            chipsCap = SuggestionCardLayout.maxChipsHeight
-            hosting.rootView = builder(width, diffCap, chipsCap)
-            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
-            hosting.needsLayout = true
-            hosting.layoutSubtreeIfNeeded()
-            var capped = hosting.fittingSize.height
-            if !capped.isFinite || capped < 20 {
-                capped = 120
-            }
-            naturalHeight = capped
-        }
+        let measured = SuggestionCardMeasurer.bounded(
+            width: width,
+            maxHeight: maxHeight,
+            explanationVisible: explanationVisible,
+            hosting: hosting,
+            builder: builder
+        )
         let size = SuggestionCardLayout.fittedSize(
             preferredWidth: width,
-            naturalHeight: naturalHeight,
+            naturalHeight: measured.height,
             visible: visible
         )
         let frame = SuggestionCardLayout.positionedFrame(size: size, anchor: lastAnchor, visible: visible)
         panel.setFrame(frame, display: true)
         effect.frame = NSRect(origin: .zero, size: size)
         hosting.frame = NSRect(origin: .zero, size: size)
-        hosting.rootView = builder(width, diffCap, chipsCap)
+        hosting.rootView = builder(width, measured.caps)
         effect.needsDisplay = true
         hosting.needsDisplay = true
         hosting.needsLayout = true
@@ -393,5 +447,56 @@ public final class SuggestionCardController {
             return main.visibleFrame
         }
         return NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+}
+
+@MainActor
+enum SuggestionCardMeasurer {
+    static func measure(
+        width: CGFloat,
+        hosting: NSHostingView<AnyView>,
+        caps: SuggestionCardLayout.Caps,
+        builder: (CGFloat, SuggestionCardLayout.Caps) -> AnyView
+    ) -> CGFloat {
+        // Propose a generous height so SwiftUI measures the intrinsic card height
+        // instead of compressing the root view into the old window height.
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2_000)
+        hosting.rootView = builder(width, caps)
+        hosting.needsLayout = true
+        hosting.layoutSubtreeIfNeeded()
+        var height = hosting.fittingSize.height
+        if !height.isFinite || height < 20 {
+            height = hosting.intrinsicContentSize.height
+        }
+        if !height.isFinite || height < 20 {
+            height = 120
+        }
+        return height
+    }
+
+    static func bounded(
+        width: CGFloat,
+        maxHeight: CGFloat,
+        explanationVisible: Bool,
+        hosting: NSHostingView<AnyView>,
+        builder: (CGFloat, SuggestionCardLayout.Caps) -> AnyView
+    ) -> (height: CGFloat, caps: SuggestionCardLayout.Caps) {
+        let initial = measure(width: width, hosting: hosting, caps: .defaults, builder: builder)
+        guard ceil(initial) > maxHeight else { return (initial, .defaults) }
+        var caps = SuggestionCardLayout.overflowCaps(
+            naturalHeight: initial,
+            maxHeight: maxHeight,
+            explanationVisible: explanationVisible
+        )
+        var height = measure(width: width, hosting: hosting, caps: caps, builder: builder)
+        if ceil(height) > maxHeight {
+            caps = caps.tighteningChips()
+            height = measure(width: width, hosting: hosting, caps: caps, builder: builder)
+        }
+        if ceil(height) > maxHeight {
+            caps = caps.tighteningDiff()
+            height = measure(width: width, hosting: hosting, caps: caps, builder: builder)
+        }
+        return (height, caps)
     }
 }
