@@ -420,7 +420,11 @@ html, body { margin: 0; width: 100%; height: 100%; background: #1f232b; color: #
 
   window.__editor = {
     setText: function (value, selection) {
-      text = String(value).replace(/\r\n?/g, '\n');
+      if (value && typeof value === 'object') {
+        if (Array.isArray(value.selection)) selection = value.selection;
+        value = value.text;
+      }
+      text = String(value == null ? '' : value).replace(/\r\n?/g, '\n');
       if (selection && selection.length === 2) {
         selStart = Math.max(0, Math.min(Number(selection[0]), text.length));
         selEnd = Math.max(selStart, Math.min(Number(selection[1]), text.length));
