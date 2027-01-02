@@ -9,6 +9,7 @@
 // dialog. It never presses Return, clicks Save, or prints the synthetic paste
 // text.
 
+import AppKit
 import ApplicationServices
 import Carbon
 import CoreGraphics
@@ -158,6 +159,24 @@ private func copyToPasteboard(_ text: String) throws {
     guard result.status == 0 else {
         throw VerificationFailure(message: "ephemeral pasteboard write failed with exit \(result.status)")
     }
+}
+
+private let clipboardSentinel = "REED_CLIPBOARD_SENTINEL"
+
+@discardableResult
+private func setClipboardSentinel(_ text: String = clipboardSentinel) -> Int {
+    let pasteboard = NSPasteboard.general
+    _ = pasteboard.clearContents()
+    _ = pasteboard.setString(text, forType: .string)
+    return pasteboard.changeCount
+}
+
+private func clipboardString() -> String? {
+    NSPasteboard.general.string(forType: .string)
+}
+
+private func clipboardChangeCount() -> Int {
+    NSPasteboard.general.changeCount
 }
 
 private func refinePIDs() -> Set<Int32> {
@@ -1235,6 +1254,9 @@ private struct OnDemandEditorState {
     let frontmostPID: Int
     let fields: [String: String]
     let selections: [String: NSRange]
+    let pasteCount: Int
+    let deleteCount: Int
+    let lastPaste: String
 
     init?(json: [String: Any]) {
         guard
@@ -1261,11 +1283,15 @@ private struct OnDemandEditorState {
         self.frontmostPID = frontmostPID
         self.fields = parsedFields
         self.selections = parsedSelections
+        self.pasteCount = json["paste_count"] as? Int ?? 0
+        self.deleteCount = json["delete_count"] as? Int ?? 0
+        self.lastPaste = json["last_paste"] as? String ?? ""
     }
 
     var summary: String {
         "pid=\(pid) active=\(isActive) key=\(windowIsKey) focused=\(focusedField ?? "nil") "
-            + "frontmost_pid=\(frontmostPID) text=\(fields["a"] ?? "")"
+            + "frontmost_pid=\(frontmostPID) text=\(fields["a"] ?? "") "
+            + "paste_count=\(pasteCount) last_paste=\(lastPaste)"
     }
 }
 
@@ -1481,7 +1507,7 @@ private func buildOnDemandEditorFixture(repoRoot: URL, destination: URL) throws 
         "/usr/bin/xcrun",
         [
             "swiftc", "-swift-version", "5", "-warnings-as-errors",
-            "-framework", "AppKit", source.path, "-o", binary.path,
+            "-framework", "AppKit", "-framework", "WebKit", source.path, "-o", binary.path,
         ]
     )
     guard compile.status == 0, fileManager.isExecutableFile(atPath: binary.path) else {
@@ -1719,6 +1745,12 @@ private final class OnDemandMockOpenRouter: @unchecked Sendable {
                 "Capitalize the sentence and proper noun, fix the spelling of name, and add a period.",
                 "spelling"
             )
+        } else if userText.contains("Please fix teh typo in the composer.") {
+            content = Self.suggestionJSON(
+                "t3-pstack:correct Please fix the typo in the composer.",
+                "Fixed the spelling in the composer text.",
+                "spelling"
+            )
         } else {
             content = Self.suggestionJSON(originalText, "No changes.", "style")
         }
@@ -1870,6 +1902,8 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         try fileManager.createDirectory(at: home, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
+        let sentinelChangeCount = setClipboardSentinel()
+        evidence["native_clipboard_sentinel_before"] = clipboardString() ?? ""
 
         let editorBinary = try buildOnDemandEditorFixture(repoRoot: options.repoRoot, destination: fixtureDirectory)
         evidence["fixture_built"] = true
@@ -2399,6 +2433,19 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         evidence["clean_auto_dismissed"] = true
         evidence["mock_requests"] = mock.requestCount
         evidence["text_final"] = stateAfterMultilineTab.fields["a"] ?? ""
+        let nativeClipboardString = clipboardString() ?? ""
+        let nativeClipboardChangeCount = clipboardChangeCount()
+        guard nativeClipboardString == clipboardSentinel,
+            nativeClipboardChangeCount == sentinelChangeCount
+        else {
+            throw VerificationFailure(
+                message: "native NSTextView scenario touched the sentinel clipboard "
+                    + "(value=\(nativeClipboardString), change_count=\(nativeClipboardChangeCount), "
+                    + "expected_change_count=\(sentinelChangeCount))"
+            )
+        }
+        evidence["native_ax_clipboard_untouched"] = true
+        evidence["native_clipboard_sentinel_after"] = nativeClipboardString
         evidence["passed"] = true
         evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
         try? writeJSON(evidence, to: evidenceURL)
@@ -2411,7 +2458,8 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
                 + "card_after_tab=false clean_card_visible=true clean_auto_dismissed=true "
                 + "multiline_text_after_tab=\"\(stateAfterMultilineTab.fields["a"]?.replacingOccurrences(of: "\n", with: "\\n") ?? "")\" "
                 + "multiline_blank_lines_preserved=true "
-                + "live_ui_screenshots=\(liveUIScreenshotNames.count) mock_requests=\(mock.requestCount)"
+                + "live_ui_screenshots=\(liveUIScreenshotNames.count) mock_requests=\(mock.requestCount) "
+                + "native_ax_clipboard_untouched=true"
         )
         fflush(stdout)
         return 0
@@ -2432,6 +2480,310 @@ private func runOnDemandVerification(_ options: VerifierOptions) -> Int32 {
         }
         if !stdoutText.isEmpty { writeStandardError("on-demand: app stdout:\n\(stdoutText)") }
         if !stderrText.isEmpty { writeStandardError("on-demand: app stderr:\n\(stderrText)") }
+        return 1
+    }
+}
+
+private func runWebViewVerification(_ options: VerifierOptions) -> Int32 {
+    let fileManager = FileManager.default
+    let artifacts = options.artifactsURL.appendingPathComponent("webview")
+    let home = artifacts.appendingPathComponent("home")
+    let tmp = artifacts.appendingPathComponent("tmp")
+    let fixtureDirectory = artifacts.appendingPathComponent("fixture")
+    let editorLog = artifacts.appendingPathComponent("editor.log")
+    let appStdout = artifacts.appendingPathComponent("activation.stdout.log")
+    let appStderr = artifacts.appendingPathComponent("activation.stderr.log")
+    let evidenceURL = artifacts.appendingPathComponent("evidence.json")
+    let stateFile = artifacts.appendingPathComponent("app-state.json")
+    var evidence: [String: Any] = [
+        "hosted": true,
+        "passed": false,
+        "suite": "packaged-webview-contenteditable",
+        "webview": true,
+    ]
+    var server: OnDemandMockOpenRouter?
+    var editorProcess: Process?
+    var editorLogHandle: FileHandle?
+    var appProcess: Process?
+    var appStdoutHandle: FileHandle?
+    var appStderrHandle: FileHandle?
+
+    defer {
+        onDemandStopProcess(editorProcess)
+        try? editorLogHandle?.close()
+        onDemandStopProcess(appProcess)
+        try? appStdoutHandle?.close()
+        try? appStderrHandle?.close()
+        server?.stop()
+    }
+
+    do {
+        if fileManager.fileExists(atPath: artifacts.path) {
+            try fileManager.removeItem(at: artifacts)
+        }
+        try fileManager.createDirectory(at: artifacts, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: home, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
+        setClipboardSentinel()
+        evidence["clipboard_sentinel_before"] = clipboardString() ?? ""
+
+        let editorBinary = try buildOnDemandEditorFixture(repoRoot: options.repoRoot, destination: fixtureDirectory)
+        evidence["fixture_built"] = true
+
+        let mock = try OnDemandMockOpenRouter()
+        server = mock
+        evidence["mock_bind_port"] = Int(mock.port)
+
+        let readyURL = artifacts.appendingPathComponent("editor-ready.json")
+        guard fileManager.createFile(atPath: editorLog.path, contents: nil) else {
+            throw VerificationFailure(message: "could not create WebKit fixture log file")
+        }
+        let logHandle = try FileHandle(forWritingTo: editorLog)
+        editorLogHandle = logHandle
+        let editor = Process()
+        editor.executableURL = editorBinary
+        editor.arguments = ["--ready-file", readyURL.path, "--onscreen", "--focus", "a", "--webview"]
+        editor.standardOutput = logHandle
+        editor.standardError = logHandle
+        do {
+            try editor.run()
+        } catch {
+            throw VerificationFailure(
+                message: "could not launch WKWebView SyntheticAXEditor fixture: \(error.localizedDescription)"
+            )
+        }
+        editorProcess = editor
+        let editorPID = editor.processIdentifier
+        evidence["editor_pid"] = Int(editorPID)
+
+        guard
+            let ready = onDemandWaitForJSONFile(at: readyURL, timeout: 8.0),
+            let readyPID = ready["pid"] as? Int, readyPID == Int(editorPID),
+            let mode = ready["mode"] as? String, mode == "editor",
+            let readyEditor = ready["editor"] as? String, readyEditor == "wkwebview-contenteditable",
+            let bindHost = ready["bind_host"] as? String, bindHost == "127.0.0.1",
+            let bindPort = ready["bind_port"] as? Int, (1...65_535).contains(bindPort)
+        else {
+            let log = logText(at: editorLog)
+            throw VerificationFailure(
+                message: "WKWebView fixture did not write a valid ready file: "
+                    + "\(onDemandReadJSONFile(at: readyURL) ?? [:]) log=\(log.suffix(400))"
+            )
+        }
+        let editorPort = bindPort
+        evidence["editor_bind"] = "127.0.0.1:\(editorPort)"
+
+        let launchEnvironment: [String: String] = [
+            "HOME": home.path,
+            "CFFIXED_USER_HOME": home.path,
+            "TMPDIR": tmp.path,
+            "REED_SKIP_AX_PROMPT": "1",
+            "REED_SKIP_LOGIN_ITEM": "1",
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "github-hosted",
+            "REED_TEST_OPENROUTER_OVERRIDE": "1",
+            "REED_TEST_OPENROUTER_ENDPOINT": mock.endpointURLString,
+            "REED_TEST_OPENROUTER_API_KEY": "fixture-key-not-real",
+            "REED_TEST_STATE_FILE": stateFile.path,
+        ]
+        guard fileManager.createFile(atPath: appStdout.path, contents: nil),
+            fileManager.createFile(atPath: appStderr.path, contents: nil)
+        else {
+            throw VerificationFailure(message: "could not create packaged app log files for WebKit scenario")
+        }
+        let stdoutHandle = try FileHandle(forWritingTo: appStdout)
+        let stderrHandle = try FileHandle(forWritingTo: appStderr)
+        appStdoutHandle = stdoutHandle
+        appStderrHandle = stderrHandle
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "REED_FORCE_UNTRUSTED_FOR_TEST")
+        for (key, value) in launchEnvironment { environment[key] = value }
+        let app = Process()
+        app.executableURL = options.appURL.appendingPathComponent("Contents/MacOS/RefineReed")
+        app.environment = environment
+        app.standardOutput = stdoutHandle
+        app.standardError = stderrHandle
+        do {
+            try app.run()
+        } catch {
+            throw VerificationFailure(
+                message: "could not launch the packaged app executable for WebKit scenario: \(error.localizedDescription)"
+            )
+        }
+        appProcess = app
+        let appPID = app.processIdentifier
+        evidence["app_pid"] = Int(appPID)
+
+        guard onDemandWaitForMainWindow(pid: appPID, timeout: 10.0) else {
+            throw VerificationFailure(
+                message: "packaged app did not show its launch window for WebKit scenario "
+                    + "(windows=\(onDemandWindowSummary(for: appPID)); stderr=\(logText(at: appStderr).suffix(400)))"
+            )
+        }
+        evidence["main_window_present"] = true
+
+        _ = try onDemandEnsureEditorFrontmost(editorPID: editorPID, port: editorPort, timeout: 8.0)
+        let original = "t3-pstack:correct Please fix teh typo in the composer."
+        let expected = "t3-pstack:correct Please fix the typo in the composer."
+        let expectedInsert = "the"
+        _ = try onDemandHTTPJSON(
+            port: editorPort,
+            method: "POST",
+            path: "/text",
+            body: [
+                "field": "a",
+                "text": original,
+                "selection": [(original as NSString).length, 0],
+            ]
+        )
+        let textLoaded = waitFor(timeout: 2.0) {
+            (try? onDemandEditorState(port: editorPort))?.fields["a"] == original
+        }
+        guard textLoaded else {
+            throw VerificationFailure(
+                message: "could not load the WebKit composer text: "
+                    + "\((try? onDemandEditorState(port: editorPort))?.summary ?? "no state") "
+                    + "editor_log=\(logText(at: editorLog).suffix(400))"
+            )
+        }
+        _ = try onDemandEnsureEditorFrontmost(editorPID: editorPID, port: editorPort, timeout: 4.0)
+        usleep(300_000)
+        let axEditor = AXUIElementCreateApplication(editorPID)
+        _ = AXUIElementSetMessagingTimeout(axEditor, 2.0)
+        var observedRole = ""
+        var observedValue = ""
+        let axReady = waitFor(timeout: 2.0) {
+            guard let focused = axElementAttribute(axEditor, "AXFocusedUIElement") else { return false }
+            observedRole = axString(focused, "AXRole") ?? ""
+            observedValue = axString(focused, "AXValue") ?? ""
+            return ["AXTextArea", "AXTextField", "AXComboBox"].contains(observedRole)
+                && observedValue == original
+        }
+        guard axReady else {
+            throw VerificationFailure(
+                message: "WKWebView contenteditable did not expose editable AX role/value: "
+                    + "role=\"\(observedRole)\" value=\"\(observedValue)\" expected=\"\(original)\" "
+                    + "editor_log=\(logText(at: editorLog).suffix(400))"
+            )
+        }
+        evidence["webview_ax_role"] = observedRole
+
+        postKey(CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
+        let gotRequest = waitFor(timeout: 2.0) { mock.requestCount == 1 }
+        guard gotRequest else {
+            throw VerificationFailure(
+                message: "Control+Shift+Space did not trigger one mock request from the WKWebView composer: "
+                    + "requests=\(mock.requests) state=\((try? onDemandEditorState(port: editorPort))?.summary ?? "no state") "
+                    + "windows=\(onDemandWindowSummary(for: appPID))"
+            )
+        }
+        evidence["request_observed"] = true
+        _ = waitFor(timeout: 1.5) { !onDemandCardWindows(for: appPID).isEmpty }
+        mock.releaseResponse()
+        let diffVisible = waitFor(timeout: 3.0) {
+            guard let state = onDemandReadJSONFile(at: stateFile),
+                (state["phase"] as? String) == "suggesting",
+                (state["card_visible"] as? Bool) == true
+            else { return false }
+            return !onDemandCardWindows(for: appPID).isEmpty
+        }
+        guard diffVisible else {
+            throw VerificationFailure(
+                message: "WKWebView suggestion card did not appear: "
+                    + "state=\(onDemandReadJSONFile(at: stateFile) ?? [:]) "
+                    + "requests=\(mock.requests) windows=\(onDemandWindowSummary(for: appPID)) "
+                    + "stderr=\(logText(at: appStderr).suffix(400))"
+            )
+        }
+        usleep(250_000)
+
+        postKey(48, flags: [])
+        let replaced = waitFor(timeout: 3.0) {
+            (try? onDemandEditorState(port: editorPort))?.fields["a"] == expected
+        }
+        guard replaced else {
+            let state = try? onDemandEditorState(port: editorPort)
+            throw VerificationFailure(
+                message: "Tab did not replace text in the WKWebView contenteditable composer: "
+                    + "expected=\"\(expected)\", got=\"\(state?.fields["a"] ?? "")\" "
+                    + "state=\(state?.summary ?? "no state") requests=\(mock.requests) "
+                    + "clipboard=\"\(clipboardString() ?? "")\""
+            )
+        }
+        let stateAfterTab = try onDemandEditorState(port: editorPort)
+        guard stateAfterTab.fields["a"] == expected else {
+            throw VerificationFailure(
+                message: "WKWebView composer text after Tab was \"\(stateAfterTab.fields["a"] ?? "")\", "
+                    + "expected \"\(expected)\""
+            )
+        }
+        guard stateAfterTab.pasteCount >= 1 else {
+            throw VerificationFailure(
+                message: "WKWebView contenteditable did not receive a paste event; pure AX or fallback was skipped: "
+                    + "\(stateAfterTab.summary)"
+            )
+        }
+        guard stateAfterTab.lastPaste == expectedInsert else {
+            throw VerificationFailure(
+                message: "WKWebView paste handler saw unexpected clipboard text: "
+                    + "last_paste=\"\(stateAfterTab.lastPaste)\", expected=\"\(expectedInsert)\""
+            )
+        }
+        let clipboardRestored = waitFor(timeout: 2.0) { clipboardString() == clipboardSentinel }
+        let clipboardAfter = clipboardString() ?? ""
+        guard clipboardRestored, clipboardAfter == clipboardSentinel else {
+            throw VerificationFailure(
+                message: "WKWebView replacement did not restore the sentinel clipboard: "
+                    + "clipboard=\"\(clipboardAfter)\", expected=\"\(clipboardSentinel)\""
+            )
+        }
+        _ = waitFor(timeout: 2.0) { onDemandCardWindows(for: appPID).isEmpty }
+        usleep(350_000)
+        guard mock.requestCount == 1 else {
+            throw VerificationFailure(
+                message: "WKWebView replacement triggered an unexpected extra mock request: \(mock.requests)"
+            )
+        }
+
+        evidence["original_text"] = original
+        evidence["text_after_tab"] = stateAfterTab.fields["a"] ?? ""
+        evidence["webview_contenteditable_replaced"] = true
+        evidence["paste_count"] = stateAfterTab.pasteCount
+        evidence["delete_count"] = stateAfterTab.deleteCount
+        evidence["last_paste"] = stateAfterTab.lastPaste
+        evidence["clipboard_sentinel_after"] = clipboardAfter
+        evidence["clipboard_restored"] = true
+        evidence["mock_requests"] = mock.requestCount
+        evidence["passed"] = true
+        evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        try? writeJSON(evidence, to: evidenceURL)
+        print(
+            "on-demand: PASS app=\"\(options.appURL.lastPathComponent)\" editor_frontmost=true "
+                + "webview_contenteditable=true webview_contenteditable_replaced=true "
+                + "clipboard_restored=true text_after_tab=\"\(stateAfterTab.fields["a"] ?? "")\" "
+                + "paste_count=\(stateAfterTab.pasteCount) last_paste=\"\(stateAfterTab.lastPaste)\" "
+                + "mock_requests=\(mock.requestCount)"
+        )
+        fflush(stdout)
+        return 0
+    } catch {
+        let message = (error as? VerificationFailure)?.message ?? error.localizedDescription
+        onDemandStopProcess(appProcess)
+        appProcess = nil
+        let stdoutText = logText(at: appStdout)
+        let stderrText = logText(at: appStderr)
+        evidence["passed"] = false
+        evidence["error"] = message
+        evidence["mock_requests_observed"] = server?.requests ?? []
+        evidence["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        try? writeJSON(evidence, to: evidenceURL)
+        writeStandardError("webview: FAILED: \(message)")
+        if let server {
+            writeStandardError("webview: mock requests: \(server.requests)")
+        }
+        if !stdoutText.isEmpty { writeStandardError("webview: app stdout:\n\(stdoutText)") }
+        if !stderrText.isEmpty { writeStandardError("webview: app stderr:\n\(stderrText)") }
         return 1
     }
 }
@@ -3467,7 +3819,9 @@ private func main() -> Int32 {
     let options = parseOptions()
     let baseStatus = runVerification(options)
     guard baseStatus == 0 else { return baseStatus }
-    return runOnDemandVerification(options)
+    let onDemandStatus = runOnDemandVerification(options)
+    guard onDemandStatus == 0 else { return onDemandStatus }
+    return runWebViewVerification(options)
 }
 
 exit(main())
