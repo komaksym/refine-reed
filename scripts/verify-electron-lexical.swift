@@ -939,6 +939,21 @@ private func runMode(
                 record["after_cmd_a_lexical_selection"] = ((afterSelState["fields"] as? [String: Any])?["a"] as? [String: Any])?["selection"] ?? []
             }
 
+            if spec.name == "plain_multi_paragraph_caret" {
+                let lexicalSelection = (beforeFieldA["selection"] as? [NSNumber])?.map(\.intValue) ?? []
+                let axSelection = (axProbe["selected_range"] as? [NSNumber])?.map(\.intValue) ?? []
+                guard lexicalSelection.count == 2, lexicalSelection[1] == 0,
+                    axSelection.count == 2, axSelection[1] == 0
+                else {
+                    record["verdict"] = "FAIL"
+                    record["reason"] = "Expected collapsed caret selection (length 0) before hotkey: lexical=\(lexicalSelection) ax=\(axSelection)"
+                    scenarioResults.append(record)
+                    print("electron-lexical[\(mode)][\(spec.name)]: FAIL reason=\"\(record["reason"] ?? "")\"")
+                    fflush(stdout)
+                    continue
+                }
+            }
+
             // Trigger Refine Reed on-demand check.
             postKey(CGKeyCode(kVK_Space), flags: [.maskControl, .maskShift])
             let gotRequest = waitFor(timeout: 3.0) { mock.requestCount >= 1 }
