@@ -6,6 +6,7 @@ DerivedData/
 *.xcresult/
 dist/
 artifacts/
+node_modules/
 
 # Secrets and local environment
 .env
