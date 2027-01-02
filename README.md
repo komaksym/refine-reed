@@ -39,3 +39,5 @@ Tests never call live OpenRouter, register login items, touch a real Keychain, o
 - `Evaluation/fixtures` — synthetic Polish and English correction quality fixtures with `Evaluation/score.py` and `Evaluation/tests/`.
 - `scripts/` — packaging, lint, and verification entry points.
 - `docs/adr/` — architecture decisions, including `0004-always-on-polish-and-english-watcher.md`.
+
+<!-- ci-docs-skip-probe -->
