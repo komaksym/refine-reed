@@ -77,9 +77,30 @@ final class FakeAXBridge: AXBridge {
     var deleteMenuHandler: ((pid_t) -> Bool)?
     var performPasteMenuActionCalls: [pid_t] = []
     var performDeleteMenuActionCalls: [pid_t] = []
+    var focusedElementReadCalls: [pid_t] = []
+    var manualAccessibilityByPID: [pid_t: Bool] = [:]
+    var manualAccessibilityReadCalls: [pid_t] = []
+    var enableManualAccessibilityCalls: [pid_t] = []
+    var enableManualAccessibilitySucceeds = true
+    var enableManualAccessibilityUpdatesState = false
 
     func focusedElement(pid: pid_t) -> (any AXElementToken)? {
-        focusedByPID[pid]
+        focusedElementReadCalls.append(pid)
+        return focusedByPID[pid]
+    }
+
+    func manualAccessibilityState(pid: pid_t) -> Bool? {
+        manualAccessibilityReadCalls.append(pid)
+        return manualAccessibilityByPID[pid]
+    }
+
+    func enableManualAccessibility(pid: pid_t) -> Bool {
+        enableManualAccessibilityCalls.append(pid)
+        guard enableManualAccessibilitySucceeds else { return false }
+        if enableManualAccessibilityUpdatesState {
+            manualAccessibilityByPID[pid] = true
+        }
+        return true
     }
 
     func metadata(of element: any AXElementToken) -> AXFieldMetadata {
@@ -377,8 +398,11 @@ final class FakeWorkspace: AXWorkspaceBridge {
     var trusted = true
     var frontmost: AXAppIdentity?
     var activationHandler: ((AXAppIdentity?) -> Void)?
+    var terminationHandler: ((pid_t) -> Void)?
     var observeActivationCount = 0
     var stopObservingCount = 0
+    var observeTerminationCount = 0
+    var stopObservingTerminationCount = 0
 
     var isAccessibilityTrusted: Bool {
         trusted
@@ -398,15 +422,91 @@ final class FakeWorkspace: AXWorkspaceBridge {
         activationHandler = nil
     }
 
+    func observeTermination(_ handler: @escaping (pid_t) -> Void) {
+        observeTerminationCount += 1
+        terminationHandler = handler
+    }
+
+    func stopObservingTermination() {
+        stopObservingTerminationCount += 1
+        terminationHandler = nil
+    }
+
     func activate(_ identity: AXAppIdentity?) {
         frontmost = identity
         activationHandler?(identity)
+    }
+
+    func terminate(_ pid: pid_t) {
+        terminationHandler?(pid)
+    }
+}
+
+final class FakeFocusRetryScheduler {
+    private struct Entry {
+        let id: Int
+        let delay: TimeInterval
+        var cancelled = false
+        let action: () -> Void
+    }
+
+    private var nextID = 0
+    private var entries: [Entry] = []
+    private(set) var scheduledDelays: [TimeInterval] = []
+    private(set) var cancelledCount = 0
+
+    var pendingCount: Int {
+        entries.filter { !$0.cancelled }.count
+    }
+
+    func schedule(delay: TimeInterval, action: @escaping () -> Void) -> () -> Void {
+        let id = nextID
+        nextID += 1
+        scheduledDelays.append(delay)
+        entries.append(Entry(id: id, delay: delay, action: action))
+        return { [weak self] in
+            guard let self, let index = self.entries.firstIndex(where: { $0.id == id }),
+                !self.entries[index].cancelled
+            else {
+                return
+            }
+            self.entries[index].cancelled = true
+            self.cancelledCount += 1
+        }
+    }
+
+    @discardableResult
+    func runNext() -> Bool {
+        guard let index = entries.firstIndex(where: { !$0.cancelled }) else { return false }
+        let entry = entries.remove(at: index)
+        entry.action()
+        return true
+    }
+
+    @discardableResult
+    func runNextEvenIfCancelled() -> Bool {
+        guard !entries.isEmpty else { return false }
+        let entry = entries.removeFirst()
+        entry.action()
+        return true
+    }
+
+    func runAll(limit: Int = 100) -> Int {
+        var count = 0
+        while count < limit, runNext() {
+            count += 1
+        }
+        return count
     }
 }
 
 func makeFakeWatcher(
     policyProvider: @escaping () -> ExclusionPolicy = { ExclusionPolicy() },
-    pasteboard: any ScopedPasteboard = FakeScopedPasteboard()
+    pasteboard: any ScopedPasteboard = FakeScopedPasteboard(),
+    focusRetryMaxAttempts: Int = 10,
+    focusRetryDelay: TimeInterval = 0.1,
+    focusRetryScheduler: @escaping AccessibilityWatcher.FocusRetryScheduler =
+        AccessibilityWatcher.mainQueueFocusRetryScheduler
 ) -> (
     watcher: AccessibilityWatcher,
     workspace: FakeWorkspace,
@@ -421,7 +521,10 @@ func makeFakeWatcher(
         workspace: workspace,
         ax: ax,
         observation: observation,
-        pasteboard: pasteboard
+        pasteboard: pasteboard,
+        focusRetryMaxAttempts: focusRetryMaxAttempts,
+        focusRetryDelay: focusRetryDelay,
+        focusRetryScheduler: focusRetryScheduler
     )
     return (watcher, workspace, ax, observation)
 }
